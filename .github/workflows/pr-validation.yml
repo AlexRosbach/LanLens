@@ -76,6 +76,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile Windows agent with the installer compiler
+        id: native_compile
         shell: powershell
         run: |
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -118,6 +119,7 @@ jobs:
         shell: powershell
         run: ./backend/tests/windows_agent_control.ps1
       - name: Verify native tray controls and service authentication
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         shell: powershell
         run: ./backend/tests/windows_agent_tray.ps1
       - name: Retain native tray previews
@@ -129,6 +131,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Verify explicit untrusted certificate option
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         shell: powershell
         run: |
           [Reflection.Assembly]::LoadFrom("$env:RUNNER_TEMP\LanLensAgent.exe") | Out-Null

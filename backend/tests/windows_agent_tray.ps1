@@ -69,7 +69,21 @@ public static class TrayNativeTest
     private static Dictionary<string, object> ParseTokenRequest() { return TrayFixtureClient.Parse("{\"command\":\"change_server\",\"serverUrl\":\"https://example.test\",\"token\":\"synthetic-secret-never-send\"}"); }
 }
 '@
-Add-Type -TypeDefinition $source -ReferencedAssemblies $TrayExecutable, 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll', 'System.Core.dll'
+# Windows PowerShell 5's Add-Type can treat an absolute .exe reference as an
+# assembly display name and reject it before compiling. The Framework compiler
+# accepts a managed executable through /reference; load only the resulting test
+# library here. The production tray assembly remains the same compiled artifact.
+$fixtureDirectory = Join-Path $env:RUNNER_TEMP ('lanlens-tray-fixture-' + [Guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($fixtureDirectory) | Out-Null
+$fixtureSource = Join-Path $fixtureDirectory 'TrayNativeFixture.cs'
+$fixtureAssembly = Join-Path $fixtureDirectory 'TrayNativeFixture.dll'
+[IO.File]::WriteAllText($fixtureSource, $source, (New-Object Text.UTF8Encoding -ArgumentList $false))
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path -LiteralPath $compiler)) { $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+if (-not (Test-Path -LiteralPath $compiler)) { throw 'The .NET Framework C# compiler is required for native tray tests.' }
+& $compiler /nologo /target:library "/out:$fixtureAssembly" "/reference:$TrayExecutable" /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll $fixtureSource
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fixtureAssembly)) { throw 'The native tray test fixture could not be compiled.' }
+[Reflection.Assembly]::LoadFrom($fixtureAssembly) | Out-Null
 
 function Assert-Tray([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Control($Form, [string]$Name) { [TrayNativeTest]::Find($Form, $Name) }

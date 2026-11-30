@@ -2,7 +2,11 @@ $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $assembly = Join-Path $env:RUNNER_TEMP 'LanLensAgent.exe'
 [Reflection.Assembly]::LoadFrom($assembly) | Out-Null
-Add-Type -Path (Join-Path $PSScriptRoot 'windows_agent_control.cs') -ReferencedAssemblies @($assembly, 'System.dll', 'System.Core.dll', 'System.Web.Extensions.dll', 'System.ServiceProcess.dll')
+$testAssembly = Join-Path $env:RUNNER_TEMP 'LanLensAgentControlTests.dll'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $compiler /nologo /target:library /out:$testAssembly /reference:$assembly /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll (Join-Path $PSScriptRoot 'windows_agent_control.cs')
+if ($LASTEXITCODE -ne 0) { throw 'The native agent control regression harness did not compile.' }
+[Reflection.Assembly]::LoadFrom($testAssembly) | Out-Null
 $root = Join-Path ([IO.Path]::GetTempPath()) ('LanLens-control-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 $certificate = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\CurrentUser\My

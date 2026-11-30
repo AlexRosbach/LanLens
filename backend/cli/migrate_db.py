@@ -1071,28 +1071,29 @@ def migrate():
 
         # A nullable observation preserves compatibility with agents that do
         # not yet report whether their schedule is managed locally or centrally.
-        for column, sql_type in (
-            ("schedule_owner", "VARCHAR(16)"),
-            ("effective_report_interval_minutes", "INTEGER"),
-            ("effective_schedule_mode", "VARCHAR(16)"),
-            ("effective_schedule_days", "VARCHAR(32)"),
-            ("effective_schedule_time", "VARCHAR(5)"),
-            ("schedule_timezone", "VARCHAR(128)"),
-            ("agent_version", "VARCHAR(64)"),
-            ("agent_build", "VARCHAR(128)"),
-            ("agent_release_id", "VARCHAR(64)"),
-            ("update_capable", "BOOLEAN NOT NULL DEFAULT FALSE"),
-            ("update_request_id", "VARCHAR(32)"),
-            ("update_release_id", "VARCHAR(64)"),
-            ("update_version", "VARCHAR(64)"),
-            ("update_build", "VARCHAR(128)"),
-            ("update_status", "VARCHAR(16)"),
-            ("update_error_code", "VARCHAR(32)"),
-            ("update_requested_at", "TIMESTAMP"),
-            ("update_updated_at", "TIMESTAMP"),
+        # Keep each DDL statement literal; identifiers never come from data.
+        for column, statement in (
+            ("schedule_owner", text("ALTER TABLE windows_agents ADD COLUMN schedule_owner VARCHAR(16)")),
+            ("effective_report_interval_minutes", text("ALTER TABLE windows_agents ADD COLUMN effective_report_interval_minutes INTEGER")),
+            ("effective_schedule_mode", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_mode VARCHAR(16)")),
+            ("effective_schedule_days", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_days VARCHAR(32)")),
+            ("effective_schedule_time", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_time VARCHAR(5)")),
+            ("schedule_timezone", text("ALTER TABLE windows_agents ADD COLUMN schedule_timezone VARCHAR(128)")),
+            ("agent_version", text("ALTER TABLE windows_agents ADD COLUMN agent_version VARCHAR(64)")),
+            ("agent_build", text("ALTER TABLE windows_agents ADD COLUMN agent_build VARCHAR(128)")),
+            ("agent_release_id", text("ALTER TABLE windows_agents ADD COLUMN agent_release_id VARCHAR(64)")),
+            ("update_capable", text("ALTER TABLE windows_agents ADD COLUMN update_capable BOOLEAN NOT NULL DEFAULT FALSE")),
+            ("update_request_id", text("ALTER TABLE windows_agents ADD COLUMN update_request_id VARCHAR(32)")),
+            ("update_release_id", text("ALTER TABLE windows_agents ADD COLUMN update_release_id VARCHAR(64)")),
+            ("update_version", text("ALTER TABLE windows_agents ADD COLUMN update_version VARCHAR(64)")),
+            ("update_build", text("ALTER TABLE windows_agents ADD COLUMN update_build VARCHAR(128)")),
+            ("update_status", text("ALTER TABLE windows_agents ADD COLUMN update_status VARCHAR(16)")),
+            ("update_error_code", text("ALTER TABLE windows_agents ADD COLUMN update_error_code VARCHAR(32)")),
+            ("update_requested_at", text("ALTER TABLE windows_agents ADD COLUMN update_requested_at TIMESTAMP")),
+            ("update_updated_at", text("ALTER TABLE windows_agents ADD COLUMN update_updated_at TIMESTAMP")),
         ):
             if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", column):
-                conn.execute(text(f"ALTER TABLE windows_agents ADD COLUMN {column} {sql_type}"))
+                conn.execute(statement)
                 print(f"Migration: added windows_agents.{column}")
 
         # ── v1.7.0 ── Saved device queries and custom dashboards ──────────

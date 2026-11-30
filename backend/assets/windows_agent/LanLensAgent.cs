@@ -562,7 +562,7 @@ public sealed class AgentControlRuntime : IDisposable
                 case "logs": return Logs();
                 case "sync": return RequestSync();
                 case "set_schedule": return SetSchedule(request);
-                case "test_server": return TestServer(request);
+                case "test_server": return TestServer(request, administrator);
                 case "change_server": return administrator ? ChangeServer(request) : Result(false, "Für einen Serverwechsel sind erhöhte Administratorrechte erforderlich.");
                 default: return Result(false, "Unbekannter Agent-Befehl.");
             }
@@ -605,9 +605,11 @@ public sealed class AgentControlRuntime : IDisposable
         var result = Request("GET", "/api/agents/connection", cfg, null);
         if (Text(result, "service") != "LanLens" || Text(result, "agent_api") != "1") throw new AgentControlException("Dieses Ziel bestätigt keine kompatible LanLens-Agent-API.");
     }
-    private Dictionary<string, object> TestServer(Dictionary<string, object> request)
+    private Dictionary<string, object> TestServer(Dictionary<string, object> request, bool administrator)
     {
         Dictionary<string, object> previous; lock (_gate) { previous = ReadConfiguration(); }
+        if (!administrator && (ValidateServer(Text(request, "serverUrl")) != ValidateServer(Text(previous, "server_url")) || request.ContainsKey("trustUntrustedCertificate")))
+            return Result(false, "Für die Prüfung eines neuen Zielservers oder einer TLS-Ausnahme sind erhöhte Administratorrechte erforderlich.");
         Probe(TargetPolicy(request, previous, false)); return Result(true, "LanLens ist über HTTPS erreichbar und kompatibel.");
     }
     private Dictionary<string, object> ChangeServer(Dictionary<string, object> request)
@@ -676,17 +678,28 @@ public sealed class AgentControlRuntime : IDisposable
         try { var value = Json().Deserialize<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(bytes)); if (value != null) return value; } catch { }
         throw new AgentControlException("LanLens hat eine ungültige Antwort geliefert.");
     }
-    private byte[] Http(string method, string path, Dictionary<string, object> cfg, byte[] body, int maximum)
+    // Agent transport intentionally reaches a configured LAN origin. New origins
+    // require elevation; fixed routes, TLS, no redirects and no default auth are
+    // enforced below. The generic SSRF rule cannot model this local trust boundary.
+    private byte[] Http(string method, string path, Dictionary<string, object> cfg, byte[] body, int maximum) // nosemgrep: csharp.lang.security.ssrf.web-request.ssrf
     {
         string server = ValidateServer(Text(cfg, "server_url"));
-        var request = (HttpWebRequest)WebRequest.Create(server + path);
+        var getRoutes = new[] { "/api/agents/connection", "/api/agents/identity", "/api/agents/settings", "/api/agents/windows/manifest" }.Concat(UpdateFiles.Select(name => "/api/agents/windows/" + name));
+        var postRoutes = new[] { "/api/agents/enroll", "/api/agents/unenroll", "/api/agents/report", "/api/agents/update-status" };
+        if (!((method == "GET" && getRoutes.Contains(path)) || (method == "POST" && postRoutes.Contains(path)))) throw new AgentControlException("Nicht erlaubte Agent-API-Route wurde abgewiesen.");
+        var endpoint = new Uri(server + path);
+        if (endpoint.Scheme != "https" || endpoint.Authority != new Uri(server).Authority || endpoint.UserInfo != "" || endpoint.Query != "" || endpoint.Fragment != "") throw new AgentControlException("Ungültiger Agent-API-Endpunkt.");
+        // This inventory agent intentionally reaches an operator-configured
+        // LAN server. New origins require an elevated local caller; routes are
+        // allowlisted above, TLS is explicit, and redirects/default auth are off.
+        var request = (HttpWebRequest)WebRequest.Create(endpoint);
         int timeout = path == "/api/agents/report" ? 30000 : 8000;
         request.Method = method; request.AllowAutoRedirect = false; request.Timeout = timeout; request.ReadWriteTimeout = timeout;
         request.UseDefaultCredentials = false; request.Credentials = null; request.ContentType = "application/json";
         string pin = Text(cfg, "certificate_sha256"); bool trust = Flag(cfg, "trust_untrusted_certificate");
         if (pin != "" && !Regex.IsMatch(pin, "\\A[0-9a-fA-F]{64}\\z")) throw new AgentControlException("Gespeicherter Zertifikatsfingerabdruck ist ungültig.");
         if (pin != "" || trust) request.ServerCertificateValidationCallback = delegate(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) { return pin != "" ? LanLensAgent.ValidatePinnedCertificate(cert, errors, pin) : LanLensAgent.ValidateUntrustedCertificate(cert, errors, trust); };
-        if (Text(cfg, "agent_id") != "") request.Headers[HttpRequestHeader.Authorization] = "Bearer " + Text(cfg, "agent_id") + "." + Text(cfg, "agent_secret");
+        if (Text(cfg, "agent_id") != "" && path != "/api/agents/connection" && path != "/api/agents/enroll" && !path.StartsWith("/api/agents/windows/", StringComparison.Ordinal)) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + Text(cfg, "agent_id") + "." + Text(cfg, "agent_secret");
         lock (_requests) { if (_stopping) throw new AgentControlException("Der Dienst wird beendet."); _requests.Add(request); }
         var deadline = new Timer(delegate { try { request.Abort(); } catch { } }, null, timeout, Timeout.Infinite);
         try {

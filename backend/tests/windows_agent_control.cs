@@ -176,6 +176,8 @@ public static class LanLensControlTests
                             Check(Ok(Pipe(pipeName, schedule)), "Standard user could not save a local schedule");
                             Check(Ok(Pipe(pipeName, Request("sync"))), "Standard user could not queue a sync");
                             Check(!Ok(Pipe(pipeName, Change(target))) && target.Count("/api/agents/enroll") == 0, "Non-elevated caller changed enrollment");
+                            var unprivilegedProbe = Request("test_server"); unprivilegedProbe["serverUrl"] = target.Address;
+                            Check(!Ok(Pipe(pipeName, unprivilegedProbe)) && target.Count("/api/agents/connection") == 0, "Standard user directed the privileged service to an arbitrary new origin");
                         }
                     } finally { CloseHandle(token); }
                     Check(Convert.ToString(Read(directory)["schedule_owner"]) == "local", "Local ownership was not persisted");
@@ -227,7 +229,7 @@ public static class LanLensControlTests
                 runtime.Start(false); var strict = Change(target); strict.Remove("trustUntrustedCertificate");
                 Check(!Ok(runtime.Handle(strict, true)), "A new server inherited the old untrusted-certificate exception");
                 target.Redirect = old.Address + "/redirect-target"; var probe = Request("test_server"); probe["serverUrl"] = target.Address; probe["trustUntrustedCertificate"] = true;
-                Check(!Ok(runtime.Handle(probe, false)) && old.Count("/redirect-target") == 0, "HTTPS probe followed a redirect"); target.Redirect = null;
+                Check(!Ok(runtime.Handle(probe, true)) && old.Count("/redirect-target") == 0, "HTTPS probe followed a redirect"); target.Redirect = null;
                 bool committedBeforeRevoke = false; old.BeforeUnenroll = delegate { committedBeforeRevoke = Convert.ToString(Read(switchRoot)["server_url"]) == target.Address; };
                 Dictionary<string, object> changed; string pipeName = "LanLensAgent.Switch." + Guid.NewGuid().ToString("N");
                 using (var pipe = new AgentControlPipe(pipeName, runtime)) { pipe.Start(); changed = Pipe(pipeName, Change(target)); }
