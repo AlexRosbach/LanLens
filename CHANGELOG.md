@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 — Build 20261130.0014
+
+### Changed
+- Custom Dashboards now use the full workspace width: saved views are a compact horizontal strip and wide result tables can be scrolled horizontally.
+- Settings now start in a focused homelab mode. Advanced navigation for automation, lifecycle, inventory, database, integrations and diagnostics appears only after enabling Advanced View.
+
 ## 1.7.0 — Build 20261130.0013
 
 ### Inventory, CMDB and virtualization

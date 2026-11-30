@@ -507,6 +507,10 @@ export default function Settings() {
   }, [])
 
   useEffect(() => {
+    if (settings && !settings.advanced_view_enabled && ['automation', 'lifecycle', 'inventory', 'database', 'cmdb', 'debug'].includes(activeSection)) {
+      setActiveSection('system')
+      return
+    }
     if (settings && (!settings.advanced_view_enabled || !settings.show_cmdb_integrations) && activeSection === 'cmdb') {
       setActiveSection('system')
     }
@@ -1631,14 +1635,16 @@ export default function Settings() {
 
   const settingSections = [
     { key: 'system' as const, label: t('system') },
-    { key: 'features' as const, label: t('feature_visibility_tab') },
     { key: 'network' as const, label: t('network_discovery') },
-    { key: 'automation' as const, label: t('automation_settings_tab') },
-    { key: 'lifecycle' as const, label: t('lifecycle_settings_tab') },
     { key: 'notifications' as const, label: t('notifications') },
-    { key: 'inventory' as const, label: t('inventory_tools_title') },
     { key: 'backup' as const, label: t('backup_restore') },
-    { key: 'database' as const, label: t('database') },
+    { key: 'features' as const, label: 'Features & advanced' },
+    ...(current.advanced_view_enabled ? [
+      { key: 'automation' as const, label: t('automation_settings_tab') },
+      { key: 'lifecycle' as const, label: t('lifecycle_settings_tab') },
+      { key: 'inventory' as const, label: t('inventory_tools_title') },
+      { key: 'database' as const, label: t('database') },
+    ] : []),
     ...(current.advanced_view_enabled && current.show_cmdb_integrations ? [{ key: 'cmdb' as const, label: t('cmdb_tab') }] : []),
     ...(current.advanced_view_enabled && current.show_debug_tools ? [{ key: 'debug' as const, label: t('debug_tab') }] : []),
   ]
@@ -1990,10 +1996,30 @@ export default function Settings() {
           {t('feature_visibility_tab')}
         </h2>
         <div className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold text-text-base mb-1">{t('feature_visibility_title')}</h2>
-            <p className="text-sm text-text-subtle">{t('feature_visibility_description')}</p>
-          </div>
+          <Card className="border-primary/30 bg-primary-dim/20">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div><h2 className="text-lg font-semibold text-text-base">Homelab-first, enterprise when needed</h2><p className="mt-1 max-w-3xl text-sm text-text-subtle">Keep the navigation focused on discovery, devices, notifications and backups. Enable Advanced View only when you need automation, lifecycle controls, integrations, diagnostics or large-environment tooling.</p></div>
+              <ToggleSwitch checked={current.advanced_view_enabled} label={t('advanced_view_enabled')} description="" onChange={(checked) => setSettings({
+                ...current,
+                advanced_view_enabled: checked,
+                show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
+                show_services_nav: checked ? current.show_services_nav : false,
+                show_applications_nav: checked ? current.show_applications_nav : false,
+                show_vsphere: checked ? current.show_vsphere : false,
+                show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
+                show_network_topology_nav: checked ? current.show_network_topology_nav : false,
+                show_plugin_api: checked ? current.show_plugin_api : false,
+                show_passive_discovery: checked ? current.show_passive_discovery : false,
+                show_mdns_discovery: checked ? current.show_mdns_discovery : false,
+                show_ssdp_discovery: checked ? current.show_ssdp_discovery : false,
+                show_tls_checks: checked ? current.show_tls_checks : false,
+                show_ping_history: checked ? current.show_ping_history : false,
+                show_debug_tools: checked ? current.show_debug_tools : false,
+                show_custom_dashboards: checked ? current.show_custom_dashboards : false,
+              })} />
+            </div>
+          </Card>
+          <div><h2 className="text-lg font-semibold text-text-base mb-1">{t('feature_visibility_title')}</h2><p className="text-sm text-text-subtle">{t('feature_visibility_description')}</p></div>
           {featureGroups.map((group) => (
             <Card key={group.id}>
               <div className="mb-4">
@@ -2001,7 +2027,7 @@ export default function Settings() {
                 <p className="mt-1 text-xs text-text-subtle">{group.description}</p>
               </div>
               <div className="grid gap-3 lg:grid-cols-2">
-                {group.items.map((item) => (
+                {group.items.filter((item) => item.key !== 'advanced').map((item) => (
                   <ToggleSwitch
                     key={item.key}
                     checked={item.checked}
