@@ -457,7 +457,7 @@ public sealed class AgentServerForm : Form
     private readonly Label _message;
     private readonly Button _test, _apply, _cancel;
     private readonly Panel _viewport;
-    private readonly TableLayoutPanel _content;
+    private readonly Panel _content, _actions;
     private bool _busy, _layingOut;
     public bool Succeeded { get; private set; }
     public bool OutcomeUnknown { get; private set; }
@@ -468,8 +468,7 @@ public sealed class AgentServerForm : Form
         Font = new Font("Segoe UI", 9.5f); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(590, 500); MinimumSize = new Size(540, 440); StartPosition = FormStartPosition.CenterScreen;
         _viewport = new Panel { Name = "ServerViewport", Dock = DockStyle.Fill, Padding = new Padding(22), AutoScroll = true };
-        _content = new TableLayoutPanel { Name = "ServerContent", ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Location = new Point(22, 22) };
-        _content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _content = new Panel { Name = "ServerContent", Margin = Padding.Empty, Location = new Point(22, 22) };
         var root = _content;
         root.Controls.Add(TrayUi.Label("ChangeHeading", T("Mit einem neuen Server verbinden", "Connect to a new server"), true));
         root.Controls.Add(TrayUi.Label("ChangeHint", T("Die bisherige Verbindung bleibt erhalten, bis Registrierung und Geräteidentität am neuen Server geprüft wurden und die neue Konfiguration gespeichert ist.", "The current connection is kept until enrollment and device identity are verified with the new server and the new configuration is saved."), false));
@@ -478,41 +477,69 @@ public sealed class AgentServerForm : Form
         root.Controls.Add(TrayUi.Label("TokenCaption", T("Registrierungstoken des neuen Servers", "Enrollment token from the new server"), false));
         _token = new TextBox { Name = "EnrollmentToken", Dock = DockStyle.Fill, UseSystemPasswordChar = true, MaxLength = 512, AutoCompleteMode = AutoCompleteMode.None, AccessibleName = T("Registrierungstoken", "Enrollment token") }; root.Controls.Add(_token);
         _trust = new CheckBox { Name = "TrustUntrustedCertificate", AutoSize = false, Dock = DockStyle.Fill, Text = T("Nicht vertrauenswürdiges Zertifikat für dieses Ziel bewusst zulassen", "Explicitly trust an untrusted certificate for this server"), CheckAlign = ContentAlignment.TopLeft, TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0, 12, 0, 8) }; root.Controls.Add(_trust);
-        var buttons = new FlowLayoutPanel { Name = "ServerActions", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty };
+        _actions = new Panel { Name = "ServerActions", Margin = Padding.Empty };
+        var buttons = _actions;
         _test = TrayUi.Button("TestNewServer", T("Verbindung &prüfen", "&Test connection"), false); _test.Click += async delegate { await TestAsync(); };
         _apply = TrayUi.Button("ApplyServer", T("&Registrieren und wechseln", "&Enroll and switch"), true); _apply.Click += async delegate { if (Succeeded) Close(); else await ChangeAsync(); };
         _cancel = TrayUi.Button("CancelServer", T("&Abbrechen", "&Cancel"), false); _cancel.Click += delegate { Close(); };
         buttons.Controls.AddRange(new Control[] { _test, _apply, _cancel }); root.Controls.Add(buttons);
         _message = TrayUi.Label("ServerResult", T("Der Token wird ausschließlich an den bestätigten lokalen Agent-Dienst übergeben.", "The token is sent only to the authenticated local agent service."), false); _message.ForeColor = TrayUi.Muted; root.Controls.Add(_message);
+        foreach (Control control in root.Controls) {
+            control.Dock = DockStyle.None; control.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            var label = control as Label;
+            if (label != null) { label.AutoSize = false; label.TextChanged += delegate { LayoutContent(); }; label.FontChanged += delegate { LayoutContent(); }; }
+        }
+        foreach (Button button in new[] { _test, _apply, _cancel }) {
+            button.TextChanged += delegate { LayoutContent(); };
+            button.VisibleChanged += delegate { LayoutContent(); };
+        }
         _viewport.Controls.Add(_content); Controls.Add(_viewport);
-        _viewport.ClientSizeChanged += delegate { LayoutContent(); };
+        _viewport.SizeChanged += delegate { LayoutContent(); };
         LayoutContent();
         AcceptButton = _apply; CancelButton = _cancel;
         FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; _message.Text = T("Bitte warte auf die Bestätigung. Der Serverwechsel wird noch geprüft.", "Please wait for confirmation. The server change is still being checked."); } else _token.Clear(); };
-        Shown += async delegate { try { var reply = await _client.RequestAsync(TrayUi.Command("status")); if (!IsDisposed && _server.Text.Length == 0) _server.Text = TrayUi.Text(reply, "serverUrl"); } catch { } };
+        Shown += async delegate { LayoutContent(); try { var reply = await _client.RequestAsync(TrayUi.Command("status")); if (!IsDisposed && _server.Text.Length == 0) _server.Text = TrayUi.Text(reply, "serverUrl"); } catch { } };
     }
     private string T(string de, string en) { return TrayUi.T(_german, de, en); }
     private void LayoutContent() {
-        if (_layingOut || _content == null || _trust == null) return;
+        if (_layingOut || IsDisposed || _content == null || _trust == null || _actions == null) return;
         _layingOut = true;
-        _content.SuspendLayout();
+        _viewport.SuspendLayout(); _content.SuspendLayout();
         try {
-            // Reserve a vertical scrollbar gutter even before one is needed.
-            // Never use DisplayRectangle.Width: it includes overflowing content
-            // and would let a long label widen the dialog's scrollable area.
-            int width = Math.Max(1, _viewport.ClientSize.Width - _viewport.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
-            _content.MinimumSize = new Size(width, 0);
-            _content.MaximumSize = new Size(width, 0);
-            _content.Width = width;
+            // This dialog has one explicitly measured column. Avoid AutoSize
+            // and Min/MaxSize feedback while WinForms adds/removes scrollbars.
+            // Width is stable whether the reserved vertical gutter is in use.
+            int width = Math.Max(1, _viewport.Width - _viewport.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
+            int top = 0;
             foreach (Control control in _content.Controls) {
                 int available = Math.Max(1, width - control.Margin.Horizontal);
-                if (control is FlowLayoutPanel) control.MinimumSize = new Size(available, 0);
-                control.MaximumSize = new Size(available, 0);
+                int height;
+                if (control == _actions) {
+                    int left = 0, rowTop = 0, rowHeight = 0;
+                    foreach (Button button in new[] { _test, _apply, _cancel }) {
+                        if (!button.Visible) continue;
+                        Size size = button.GetPreferredSize(Size.Empty);
+                        int occupied = size.Width + button.Margin.Horizontal;
+                        if (left > 0 && left + occupied > available) { rowTop += rowHeight; left = 0; rowHeight = 0; }
+                        button.SetBounds(left + button.Margin.Left, rowTop + button.Margin.Top, size.Width, size.Height);
+                        left += occupied; rowHeight = Math.Max(rowHeight, size.Height + button.Margin.Vertical);
+                    }
+                    height = rowTop + rowHeight;
+                } else if (control == _trust) {
+                    int textWidth = Math.Max(1, available - SystemInformation.MenuCheckSize.Width - 8);
+                    Size measured = TextRenderer.MeasureText(_trust.Text, _trust.Font, new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                    height = Math.Max(SystemInformation.MenuCheckSize.Height, measured.Height) + 6;
+                } else {
+                    height = control.GetPreferredSize(new Size(available, 0)).Height;
+                }
+                control.SetBounds(control.Margin.Left, top + control.Margin.Top, available, height);
+                top += height + control.Margin.Vertical;
             }
-            int textWidth = Math.Max(1, width - _trust.Margin.Horizontal - SystemInformation.MenuCheckSize.Width - 8);
-            var measured = TextRenderer.MeasureText(_trust.Text, _trust.Font, new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-            _trust.Height = Math.Max(SystemInformation.MenuCheckSize.Height, measured.Height) + 6;
-        } finally { _content.ResumeLayout(true); _layingOut = false; }
+            int scrollTop = Math.Max(0, -_viewport.AutoScrollPosition.Y);
+            _content.SetBounds(_viewport.Padding.Left, _viewport.Padding.Top - scrollTop, width, top);
+            _viewport.AutoScrollMinSize = new Size(0, top + _viewport.Padding.Vertical);
+            _viewport.AutoScrollPosition = new Point(0, scrollTop);
+        } finally { _content.ResumeLayout(false); _viewport.ResumeLayout(true); _layingOut = false; }
     }
     protected override void WndProc(ref Message message) { if (message.Msg == TrayNative.ShowMessage) { Show(); WindowState = FormWindowState.Normal; Activate(); return; } base.WndProc(ref message); }
     protected override void Dispose(bool disposing) { if (disposing && Icon != null) Icon.Dispose(); base.Dispose(disposing); }

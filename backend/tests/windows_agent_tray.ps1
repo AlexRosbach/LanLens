@@ -53,32 +53,44 @@ public static class TrayNativeTest
         if (controls.Length != 1) throw new Exception("Expected one control: " + name);
         return controls[0];
     }
+    public static string ServerLayoutDetails(Form form) {
+        var viewport = (Panel)Find(form, "ServerViewport");
+        var content = Find(form, "ServerContent");
+        var actions = Find(form, "ServerActions");
+        var children = new List<string>();
+        foreach (Control child in content.Controls) children.Add(child.Name + "=" + child.Bounds);
+        foreach (Control child in actions.Controls) children.Add(child.Name + "=" + child.Bounds);
+        return " Form.Size=" + form.Size + "; viewport.ClientSize=" + viewport.ClientSize
+            + "; viewport.DisplayRectangle=" + viewport.DisplayRectangle + "; Content.Bounds=" + content.Bounds
+            + "; AutoScrollPosition=" + viewport.AutoScrollPosition + "; horizontal=" + viewport.HorizontalScroll.Visible
+            + "; vertical=" + viewport.VerticalScroll.Visible + "; controls: " + String.Join("; ", children);
+    }
     public static void AssertServerLayout(Form form) {
         form.PerformLayout(); Application.DoEvents();
         var viewport = (Panel)Find(form, "ServerViewport");
         if (viewport.HorizontalScroll.Visible || viewport.AutoScrollPosition.X != 0)
-            throw new Exception("Server dialog requires horizontal scrolling");
+            throw new Exception("Server dialog requires horizontal scrolling." + ServerLayoutDetails(form));
         foreach (string name in new[] { "ChangeHeading", "ChangeHint", "NewServerCaption", "NewServer", "TokenCaption", "EnrollmentToken", "TrustUntrustedCertificate", "TestNewServer", "ApplyServer", "CancelServer", "ServerResult" }) {
             Control control = Find(form, name);
             Rectangle bounds = viewport.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
             if (bounds.Left < viewport.Padding.Left - 1 || bounds.Right > viewport.ClientSize.Width - viewport.Padding.Right + 1)
-                throw new Exception("Server dialog clips the sides of " + name);
+                throw new Exception("Server dialog clips the sides of " + name + "." + ServerLayoutDetails(form));
             if (control.Bottom > control.Parent.ClientSize.Height + 1)
-                throw new Exception("Server dialog clips a wrapped control: " + name);
+                throw new Exception("Server dialog clips a wrapped control: " + name + "." + ServerLayoutDetails(form));
             var label = control as Label;
             if (label != null && label.GetPreferredSize(new Size(label.Width, 0)).Height > label.Height + 1)
-                throw new Exception("Server dialog clips wrapped text: " + name);
+                throw new Exception("Server dialog clips wrapped text: " + name + "." + ServerLayoutDetails(form));
         }
         var hint = Find(form, "ChangeHint");
-        if (hint.Height <= hint.Font.Height) throw new Exception("Server explanation did not wrap to the available width");
+        if (hint.Height <= hint.Font.Height) throw new Exception("Server explanation did not wrap to the available width." + ServerLayoutDetails(form));
         foreach (string name in new[] { "NewServer", "EnrollmentToken", "TrustUntrustedCertificate", "TestNewServer", "ApplyServer", "CancelServer" }) {
             Control control = Find(form, name);
             viewport.ScrollControlIntoView(control); Application.DoEvents();
             Rectangle bounds = viewport.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
             if (viewport.HorizontalScroll.Visible || viewport.AutoScrollPosition.X != 0 || bounds.Left < 0 || bounds.Right > viewport.ClientSize.Width)
-                throw new Exception("Focusing " + name + " shifts the dialog horizontally");
+                throw new Exception("Focusing " + name + " shifts the dialog horizontally." + ServerLayoutDetails(form));
             if (bounds.Top < 0 || bounds.Bottom > viewport.ClientSize.Height)
-                throw new Exception("Server action cannot be scrolled fully into view: " + name);
+                throw new Exception("Server action cannot be scrolled fully into view: " + name + "." + ServerLayoutDetails(form));
         }
         viewport.AutoScrollPosition = Point.Empty; Application.DoEvents();
     }
@@ -237,12 +249,12 @@ try {
     Assert-Tray ($serverClient.Count('change_server') -eq 0 -and (Control $dialog 'EnrollmentToken').Text -eq 'too-short') 'An invalid token reached the service or was discarded before the user could correct it.'
     (Control $dialog 'EnrollmentToken').Clear()
     Assert-Tray ((Control $dialog 'EnrollmentToken').UseSystemPasswordChar -and -not (Control $dialog 'TrustUntrustedCertificate').Checked) 'Token visibility or TLS default is unsafe.'
-    [TrayNativeTest]::AssertServerLayout($dialog)
     Screenshot $dialog 'server-switch-en.png'
+    [TrayNativeTest]::AssertServerLayout($dialog)
     $normalDialogSize = $dialog.Size
     $dialog.Size = $dialog.MinimumSize; Pump
-    [TrayNativeTest]::AssertServerLayout($dialog)
     Screenshot $dialog 'server-switch-en-minimum.png'
+    [TrayNativeTest]::AssertServerLayout($dialog)
     $dialog.Size = $normalDialogSize; Pump
     (Control $dialog 'TestNewServer').PerformClick(); Pump
     Assert-Tray ($serverClient.Last('test_server')['trustUntrustedCertificate'] -eq $false) 'New-server test inherited an insecure TLS policy.'
@@ -265,12 +277,12 @@ try {
 $germanDialog = New-Object AgentServerForm((New-Object TrayFixtureClient), $true)
 try {
     $germanDialog.Show(); Pump
-    [TrayNativeTest]::AssertServerLayout($germanDialog)
     Screenshot $germanDialog 'server-switch-de.png'
+    [TrayNativeTest]::AssertServerLayout($germanDialog)
     $germanDialog.Size = $germanDialog.MinimumSize; Pump
     (Control $germanDialog 'ApplyServer').PerformClick(); Pump
-    [TrayNativeTest]::AssertServerLayout($germanDialog)
     Screenshot $germanDialog 'server-switch-de-minimum.png'
+    [TrayNativeTest]::AssertServerLayout($germanDialog)
 } finally { $germanDialog.Dispose() }
 
 $lostClient = New-Object TrayFixtureClient
