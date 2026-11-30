@@ -32,9 +32,9 @@ function Invoke-LanLensInstallerRequest {
         return (@{ agent_id = $state.ActiveId; agent_secret = $state.ActiveSecret } | ConvertTo-Json -Compress)
     }
     if ($Uri.EndsWith('/LanLensAgent.ico') -and $OutFile) { Copy-Item -LiteralPath $state.IconPath -Destination $OutFile; return }
-    if ($Uri.EndsWith('/LanLensAgent.cs')) {
+    if ($Uri.EndsWith('/LanLensAgent.cs') -or $Uri.EndsWith('/LanLensAgentTray.cs')) {
         $state.Downloads++
-        return ('public static class Entry { public static void Main() { System.Console.WriteLine(' + $state.Downloads + '); } }')
+        return ('public static class Entry' + $state.Downloads + ' { [System.STAThread] public static void Main() { } }')
     }
     if ($Uri.EndsWith('/uninstall.ps1')) { return '# fixture uninstaller' }
     throw 'Unexpected download endpoint.'
@@ -49,6 +49,9 @@ function Register-LanLensUninstaller {
     }
 }
 '@
+$trayRegistrationStub = @'
+function Register-LanLensTray { $global:LanLensInstallerTest.TrayRegistrations++ }
+'@
 $processStub = @'
 function Get-LanLensAgentProcess {
     $process = New-Object PSObject
@@ -62,7 +65,7 @@ function Get-LanLensAgentProcess {
     return $process
 }
 '@
-$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Get-LanLensAgentProcess' = $processStub }
+$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Register-LanLensTray' = $trayRegistrationStub; 'Get-LanLensAgentProcess' = $processStub }
 $functions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $replacements.ContainsKey($node.Name) }, $true))
 if ($functions.Count -ne $replacements.Count) { throw 'Installer boundary functions were not found.' }
 foreach ($function in ($functions | Sort-Object { $_.Extent.StartOffset } -Descending)) {
@@ -140,7 +143,7 @@ function Assert-Fails([scriptblock]$Action, [string]$Expected) {
 $originalProgramData = $env:ProgramData
 $testDirectory = Join-Path ([IO.Path]::GetTempPath()) ('LanLens-installer-test-' + [Guid]::NewGuid().ToString('N'))
 $global:LanLensInstallerTest = @{
-    EnrollCalls = 0; EnrollAccepted = 0; Downloads = 0; Registrations = 0; HasService = $false
+    EnrollCalls = 0; EnrollAccepted = 0; Downloads = 0; Registrations = 0; TrayRegistrations = 0; HasService = $false
     Running = $false; FailStartOnce = $false; FailRegistrationOnce = $false
     IdentityStatus = 200; IdentityChecks = 0; IdentityMac = '00:11:22:33:44:55'; IdentityPlatform = 'windows'
     ActiveId = ''; ActiveSecret = ''; LastEnrollMac = ''; MutateSettingsOnStop = $false
@@ -162,11 +165,12 @@ try {
     $installDirectory = Split-Path $configFile
     $installedIcon = Join-Path $installDirectory 'LanLensAgent.ico'
     Assert-True (Test-Path $installedIcon) 'The app icon was not installed.'
-    Assert-True ($global:LanLensInstallerTest.AclCalls.Count -eq 2) 'Expected directory traversal and icon read ACLs.'
+    Assert-True ($global:LanLensInstallerTest.AclCalls.Count -eq 3) 'Expected directory, tray-settings and icon ACLs.'
     foreach ($acl in $global:LanLensInstallerTest.AclCalls) {
         $users = @($acl.Options | Where-Object { $_ -like '*S-1-5-32-545*' })
         Assert-True ($users.Count -eq 1) 'Expected one explicit Users permission per icon-related ACL.'
         if ($acl.Path -eq $installDirectory) { Assert-True ($users[0] -ceq '*S-1-5-32-545:(X)') 'Directory permission must allow traverse only, without inheritance.' }
+        elseif ($acl.Path -eq (Join-Path $installDirectory 'tray-settings.json')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:M') 'Tray settings must be user-writable without exposing agent credentials.' }
         elseif ($acl.Path -eq $installedIcon) { Assert-True ($users[0] -ceq '*S-1-5-32-545:R') 'The icon must grant read access only.' }
         else { throw 'Users permissions were applied to a private agent file.' }
     }

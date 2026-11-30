@@ -61,6 +61,9 @@ jobs:
           $iconFile = (Resolve-Path 'backend/assets/windows_agent/LanLensAgent.ico').Path
           & $compiler /nologo /target:exe /out:"$env:RUNNER_TEMP\LanLensAgent.exe" /win32icon:$iconFile /r:System.ServiceProcess.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Net.Http.dll $sourceFile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $traySourceFile = (Resolve-Path 'backend/assets/windows_agent/LanLensAgentTray.cs').Path
+          & $compiler /nologo /target:winexe /out:"$env:RUNNER_TEMP\LanLensAgentTray.exe" /win32icon:$iconFile /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll $traySourceFile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Type -AssemblyName System.Drawing
           $embeddedIcon = [Drawing.Icon]::ExtractAssociatedIcon("$env:RUNNER_TEMP\LanLensAgent.exe")
           if (-not $embeddedIcon) { throw 'Compiled agent has no Windows icon.' }
