@@ -67,7 +67,7 @@ def request_json(url, *, credential=None, payload=None):
         return result
 
 
-def run(command, timeout=30, truncate=False):
+def run(command, timeout=30):
     """Bound execution time and bytes before buffering collector output."""
     process = None
     completed = False
@@ -91,9 +91,6 @@ def run(command, timeout=30, truncate=False):
                     size += len(chunk)
                     if size > MAX_OUTPUT:
                         LOGGER.warning("Collector output limit exceeded: %s", os.path.basename(command[0]))
-                        if truncate:
-                            prefix = (b"".join(chunks) + chunk)[:MAX_OUTPUT]
-                            return prefix.rsplit(b"\n", 1)[0].decode("utf-8", errors="replace").strip() if b"\n" in prefix else ""
                         return ""
                     chunks.append(chunk)
         process.wait(timeout=max(0.01, deadline - time.monotonic()))
@@ -189,12 +186,16 @@ def software():
         command = ["apk", "info", "-v"]
     else:
         return None
-    output = run(command, truncate=True)
+    output = run(command)
     if not output:
         LOGGER.warning("Software collector returned no data; the previous software observation is retained")
         return None
+    lines = output.splitlines()
+    if len(lines) > 2000:
+        LOGGER.warning("Software inventory exceeds 2000 packages; the previous software observation is retained")
+        return None
     result = []
-    for line in output.splitlines()[:2000]:
+    for line in lines:
         values = line.split("\t")
         if not values or not values[0]:
             continue
@@ -400,12 +401,19 @@ def normalise_schedule(config):
 def seconds_until_next_weekly_run(days, schedule_time, now=None):
     """Return seconds until the next configured local weekday/time."""
     now = now or datetime.now()
+    # Convert local wall times through the OS timezone rules before subtracting.
+    # Wall-clock subtraction is an hour wrong across a DST transition. fold=0
+    # selects the first autumn occurrence and advances a spring gap forward.
+    current_timestamp = now.timestamp()
+    if now.tzinfo is not None:
+        now = now.astimezone()
     hour, minute = (int(part) for part in schedule_time.split(":", 1))
     for offset in range(8):
         candidate_day = now.date() + timedelta(days=offset)
         candidate = datetime.combine(candidate_day, datetime.min.time()).replace(hour=hour, minute=minute)
-        if candidate.weekday() in days and candidate > now:
-            return max(1, int((candidate - now).total_seconds()))
+        delay = candidate.timestamp() - current_timestamp
+        if candidate.weekday() in days and delay > 0:
+            return max(1, int(delay))
     # Defensive fallback: a valid schedule should always match within a week.
     return 24 * 60 * 60
 

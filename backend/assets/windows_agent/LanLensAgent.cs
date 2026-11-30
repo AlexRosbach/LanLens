@@ -129,10 +129,18 @@ public class LanLensAgent : ServiceBase
             var temp = ConfigPath + ".tmp";
             File.WriteAllText(temp, _json.Serialize(cfg));
             File.Replace(temp, ConfigPath, null);
+            List<Dictionary<string, string>> software;
+            bool softwareCollected = true;
+            try { software = InstalledSoftware(); }
+            catch {
+                software = new List<Dictionary<string, string>>();
+                softwareCollected = false;
+                Log("WARN", "Installed software collection unavailable or exceeds 2000 applications; previous software inventory will be retained");
+            }
             var payload = new Dictionary<string, object> {
                 { "sequence", cfg["sequence"] }, { "hostname", Environment.MachineName }, { "primary_mac", adapter["MACAddress"].ToString() },
                 { "os_info", os == null ? "Windows" : String.Format("{0} {1}", os["Caption"], os["Version"]) },
-                { "kernel_version", os == null ? "" : Convert.ToString(os["BuildNumber"]) }, { "ip_addresses", ips }, { "software", InstalledSoftware() },
+                { "kernel_version", os == null ? "" : Convert.ToString(os["BuildNumber"]) }, { "ip_addresses", ips }, { "software", software }, { "software_collected", softwareCollected },
                 { "findings", AgentFindings() }, { "platform", "windows" }
             };
             object trustValue;
@@ -181,10 +189,11 @@ public class LanLensAgent : ServiceBase
         }
         catch (Exception ex) { Log("ERROR", stage + ": " + ex.GetType().Name); }
         finally {
-            Log("INFO", "Next report in " + interval + " minutes");
+            var delay = NextDelay(configuration, interval);
+            Log("INFO", "Next report in " + Math.Ceiling(delay.TotalMinutes) + " minutes");
             Interlocked.Exchange(ref _reporting, 0);
             if (!_stopping) {
-                try { _timer.Change(NextDelay(configuration, interval), Timeout.InfiniteTimeSpan); }
+                try { _timer.Change(delay, Timeout.InfiniteTimeSpan); }
                 catch (ObjectDisposedException) { }
             }
         }
@@ -192,10 +201,15 @@ public class LanLensAgent : ServiceBase
 
     private static TimeSpan NextDelay(Dictionary<string, object> cfg, int interval)
     {
-        return CalculateNextDelay(cfg, interval, DateTime.Now);
+        return CalculateNextDelay(cfg, interval, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
     }
 
     public static TimeSpan CalculateNextDelay(Dictionary<string, object> cfg, int interval, DateTime now)
+    {
+        return CalculateNextDelay(cfg, interval, new DateTimeOffset(now), TimeZoneInfo.Local);
+    }
+
+    public static TimeSpan CalculateNextDelay(Dictionary<string, object> cfg, int interval, DateTimeOffset now, TimeZoneInfo zone)
     {
         object mode;
         if (cfg == null || !cfg.TryGetValue("schedule_mode", out mode) || Convert.ToString(mode) != "weekly") return TimeSpan.FromMinutes(interval);
@@ -204,7 +218,26 @@ public class LanLensAgent : ServiceBase
         var timeText = cfg.TryGetValue("schedule_time", out timeValue) ? Convert.ToString(timeValue) : "";
         TimeSpan time; var days = daysText.Split(',').Select(x => { int day; return Int32.TryParse(x, out day) ? day : -1; }).Where(day => day >= 0 && day <= 6).Distinct().ToList();
         if (days.Count == 0 || !TimeSpan.TryParseExact(timeText, @"hh\:mm", null, out time)) return TimeSpan.FromMinutes(interval);
-        for (var offset = 0; offset <= 7; offset++) { var candidate = now.Date.AddDays(offset).Add(time); var weekday = ((int)candidate.DayOfWeek + 6) % 7; if (days.Contains(weekday) && candidate > now) return candidate - now; }
+        var localNow = TimeZoneInfo.ConvertTime(now, zone);
+        for (var offset = 0; offset <= 7; offset++) {
+            var candidate = DateTime.SpecifyKind(localNow.Date.AddDays(offset).Add(time), DateTimeKind.Unspecified);
+            var weekday = ((int)candidate.DayOfWeek + 6) % 7;
+            if (!days.Contains(weekday)) continue;
+            if (zone.IsInvalidTime(candidate)) {
+                // Preserve the requested minute through a spring-forward gap:
+                // 02:30 becomes 03:30 for a one-hour daylight-saving change.
+                var before = candidate; var after = candidate;
+                for (var minute = 0; minute <= 1440 && zone.IsInvalidTime(before); minute++) before = before.AddMinutes(-1);
+                for (var minute = 0; minute <= 1440 && zone.IsInvalidTime(after); minute++) after = after.AddMinutes(1);
+                if (zone.IsInvalidTime(before) || zone.IsInvalidTime(after)) return TimeSpan.FromMinutes(interval);
+                candidate = candidate.Add(zone.GetUtcOffset(after) - zone.GetUtcOffset(before));
+            }
+            // The greater UTC offset is the first of a repeated local time.
+            // Once it has passed, do not run again in the repeated hour.
+            var utcOffset = zone.IsAmbiguousTime(candidate) ? zone.GetAmbiguousTimeOffsets(candidate).Max() : zone.GetUtcOffset(candidate);
+            var occurrence = new DateTimeOffset(candidate, utcOffset);
+            if (occurrence > now) return occurrence - now;
+        }
         return TimeSpan.FromMinutes(interval);
     }
 
@@ -308,18 +341,28 @@ public class LanLensAgent : ServiceBase
 
     private static List<Dictionary<string, string>> InstalledSoftware()
     {
+        using (var native = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"))
+        using (var wow = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"))
+            return CollectInstalledSoftware(new[] { native, wow });
+    }
+
+    public static List<Dictionary<string, string>> CollectInstalledSoftware(IEnumerable<RegistryKey> roots)
+    {
         var result = new List<Dictionary<string, string>>();
-        foreach (var root in new[] { Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"), Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall") })
+        var sources = 0;
+        foreach (var root in roots)
         {
             if (root == null) continue;
+            sources++;
             foreach (var name in root.GetSubKeyNames()) using (var app = root.OpenSubKey(name))
             {
                 var display = app == null ? null : app.GetValue("DisplayName") as string;
                 if (String.IsNullOrWhiteSpace(display)) continue;
+                if (result.Count >= 2000) throw new InvalidDataException("Installed software exceeds the report limit");
                 result.Add(new Dictionary<string, string> { { "name", display }, { "version", Convert.ToString(app.GetValue("DisplayVersion")) }, { "publisher", Convert.ToString(app.GetValue("Publisher")) } });
-                if (result.Count >= 2000) return result;
             }
         }
+        if (sources == 0) throw new InvalidDataException("Installed software registry sources unavailable");
         return result;
     }
 

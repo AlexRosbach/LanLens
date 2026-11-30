@@ -136,3 +136,30 @@ def test_linux_status_output_uses_safe_fields_only():
     assert "server_url" in output.getvalue()
     assert "agent_secret" not in output.getvalue()
     assert "never-log-this-secret" not in output.getvalue()
+
+
+@pytest.mark.parametrize("count", [2000, 2001])
+def test_software_inventory_never_turns_a_package_limit_into_uninstalls(count, caplog):
+    output = "\n".join(f"package-{index}\t1.0\tamd64" for index in range(count))
+    with patch.object(agent.shutil, "which", return_value="/usr/bin/dpkg-query"), \
+         patch.object(agent, "run", return_value=output), caplog.at_level(logging.WARNING):
+        packages = agent.software()
+    if count == 2000:
+        assert len(packages) == 2000
+    else:
+        assert packages is None
+        assert "previous software observation is retained" in caplog.text
+
+
+def test_bounded_package_process_does_not_publish_a_truncated_snapshot(caplog):
+    import subprocess
+    import sys
+    original = subprocess.Popen
+    def collector(_command, **kwargs):
+        return original([sys.executable, "-c", "print('package\\t1.0\\tamd64\\n' * 100)"], **kwargs)
+    with patch.object(agent.shutil, "which", return_value="/usr/bin/dpkg-query"), \
+         patch.object(agent, "MAX_OUTPUT", 128), \
+         patch.object(agent.subprocess, "Popen", side_effect=collector), caplog.at_level(logging.WARNING):
+        assert agent.software() is None
+    assert "Collector output limit exceeded" in caplog.text
+    assert "previous software observation is retained" in caplog.text

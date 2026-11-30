@@ -115,14 +115,6 @@ function sc.exe {
     if ($Operation -eq 'create') { $global:LanLensInstallerTest.HasService = $true }
     elseif ($Operation -notin @('description', 'failure')) { throw 'Unexpected service command.' }
 }
-function icacls {
-    param([string]$Path, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Options)
-    $global:LanLensInstallerTest.AclCalls += [pscustomobject]@{ Path = $Path; Options = $Options }
-    # Apply the real ACL to this isolated directory. The runtime regression also
-    # impersonates a standard user, so permission strings alone cannot pass.
-    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path @Options | Out-Null
-    $global:LASTEXITCODE = $LASTEXITCODE
-}
 function Get-CimInstance {
     param([string]$ClassName)
     if ($ClassName -eq 'Win32_NetworkAdapterConfiguration') {
@@ -158,12 +150,21 @@ $global:LanLensInstallerTest = @{
     AdapterMacs = @('00:11:22:33:44:55')
     ValidTokens = @{ 'single-use-fixture-token' = $true; 'fresh-recovery-fixture-token' = $true; 'rollback-recovery-fixture-token' = $true }
     ConsumedTokens = @{}
-    AclCalls = @()
     IconPath = (Resolve-Path (Join-Path $PSScriptRoot '..\assets\windows_agent\LanLensAgent.ico')).Path
 }
 try {
     $env:ProgramData = $testDirectory
     $arguments = @{ ServerUrl = 'https://lanlens.example.test'; EnrollmentToken = 'single-use-fixture-token'; IntervalMinutes = 17; TrustUntrustedCertificate = $true }
+    New-Item -ItemType Directory -Path $testDirectory | Out-Null
+    $junctionTarget = Join-Path $testDirectory 'unrelated-target'
+    New-Item -ItemType Directory -Path $junctionTarget | Out-Null
+    $junction = Join-Path $testDirectory 'LanLensAgent'
+    New-Item -ItemType Junction -Path $junction -Value $junctionTarget | Out-Null
+    try {
+        Assert-Fails { & $installer @arguments } 'not a junction or symbolic link'
+        Assert-True ($global:LanLensInstallerTest.EnrollCalls -eq 0 -and $global:LanLensInstallerTest.IdentityChecks -eq 0 -and $global:LanLensInstallerTest.Downloads -eq 0) 'A linked install root was accessed before rejection.'
+        Assert-True (@(Get-ChildItem -LiteralPath $junctionTarget -Force).Count -eq 0) 'Installation wrote into the unrelated junction target.'
+    } finally { [IO.Directory]::Delete($junction) }
     & $installer @arguments
     $configFile = Join-Path $testDirectory 'LanLensAgent\agent.json'
     $exeFile = Join-Path $testDirectory 'LanLensAgent\LanLensAgent.exe'
@@ -172,16 +173,10 @@ try {
     $installDirectory = Split-Path $configFile
     $installedIcon = Join-Path $installDirectory 'LanLensAgent.ico'
     Assert-True (Test-Path $installedIcon) 'The app icon was not installed.'
-    Assert-True ($global:LanLensInstallerTest.AclCalls.Count -eq 4) 'Expected private directory, public settings directory, tray executable and icon ACLs.'
-    foreach ($acl in $global:LanLensInstallerTest.AclCalls) {
-        $users = @($acl.Options | Where-Object { $_ -like '*S-1-5-32-545*' })
-        Assert-True ($users.Count -eq 1) 'Expected one explicit Users permission per icon-related ACL.'
-        if ($acl.Path -eq $installDirectory) { Assert-True ($users[0] -ceq '*S-1-5-32-545:(X)') 'Directory permission must allow traverse only, without inheritance.' }
-        elseif ($acl.Path -eq (Join-Path $installDirectory 'UserSettings')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:(OI)(CI)M') 'Only the nonsecret settings directory must support user atomic writes.' }
-        elseif ($acl.Path -eq (Join-Path $installDirectory 'LanLensAgentTray.exe')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:RX') 'The tray executable must be readable and executable by users.' }
-        elseif ($acl.Path -eq $installedIcon) { Assert-True ($users[0] -ceq '*S-1-5-32-545:R') 'The icon must grant read access only.' }
-        else { throw 'Users permissions were applied to a private agent file.' }
-    }
+    $rootAcl = Get-Acl -LiteralPath $installDirectory
+    Assert-True ($rootAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and $rootAcl.AreAccessRulesProtected) 'The install root owner/DACL was not secured.'
+    $users = @($rootAcl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' })
+    Assert-True ($users.Count -eq 1 -and $users[0].InheritanceFlags -eq [Security.AccessControl.InheritanceFlags]::None -and ($users[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Traverse) 'The install root grants Users more than traverse access.'
 
     & (Join-Path $PSScriptRoot 'windows_agent_runtime.ps1') -InstallDirectory $installDirectory
 

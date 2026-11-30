@@ -7,6 +7,11 @@
 - Correct agent report acknowledgements at the HTTP boundary, preserve stable
   Linux identities, apply Windows schedule changes independently of the
   interval, and repair tray permissions, update/rollback and uninstall handling.
+- Replace inherited and explicit unsafe Windows installation grants, reject
+  linked owned paths, keep launcher access usable for standard users, and
+  calculate both agents' weekly delays across daylight-saving transitions.
+- Preserve existing software inventory when collection fails or exceeds
+  package/output limits, instead of treating a partial snapshot as removals.
 - Reject Linux enrollment/report redirects, redact credentials from status and
   diagnostics, bound collector execution/output, rotate local logs, and complete
   Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory integration.

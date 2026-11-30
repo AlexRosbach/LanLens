@@ -158,6 +158,59 @@ function Get-LanLensEnrollment {
   if (-not $response.agent_id -or -not $response.agent_secret) { throw 'LanLens did not return valid enrollment credentials.' }
   return @{ agent_id = $response.agent_id; agent_secret = $response.agent_secret; primary_mac = $adapter.MACAddress }
 }
+function Protect-LanLensOwnedPath {
+  param([string]$Path, [ValidateSet('PrivateDirectory','PrivateFile','UserSettings','Tray','Icon','Uninstaller')][string]$Access)
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'A LanLens-owned path is a junction or symbolic link. Remove that link before retrying installation.' }
+  $isDirectory = $Access -in @('PrivateDirectory','UserSettings')
+  if ([bool]$item.PSIsContainer -ne $isDirectory) { throw 'A LanLens-owned path has an unexpected file type.' }
+  # A fresh descriptor removes *all* old explicit ACEs, including a previous
+  # creator/owner's write permissions. /grant:r alone cannot do this.
+  $security = if ($isDirectory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+  $security.SetAccessRuleProtection($true, $false)
+  $administrators = New-Object Security.Principal.SecurityIdentifier -ArgumentList 'S-1-5-32-544'
+  $security.SetOwner($administrators)
+  $inherit = if ($isDirectory) { [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
+  foreach ($id in @('S-1-5-18','S-1-5-32-544')) {
+    $sid = New-Object Security.Principal.SecurityIdentifier -ArgumentList $id
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, [Security.AccessControl.FileSystemRights]::FullControl, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+    $security.AddAccessRule($rule)
+  }
+  $usersRights = switch ($Access) {
+    'PrivateDirectory' { [Security.AccessControl.FileSystemRights]::Traverse }
+    'UserSettings' { [Security.AccessControl.FileSystemRights]::Modify }
+    'Tray' { [Security.AccessControl.FileSystemRights]::ReadAndExecute }
+    'Icon' { [Security.AccessControl.FileSystemRights]::Read }
+    'Uninstaller' { [Security.AccessControl.FileSystemRights]::Read }
+  }
+  if ($null -ne $usersRights) {
+    $users = New-Object Security.Principal.SecurityIdentifier -ArgumentList 'S-1-5-32-545'
+    $userInherit = if ($Access -eq 'UserSettings') { $inherit } else { [Security.AccessControl.InheritanceFlags]::None }
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, $usersRights, $userInherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
+  }
+  Set-Acl -LiteralPath $Path -AclObject $security -ErrorAction Stop
+}
+function Protect-LanLensInstallation {
+  # Reject a linked root before creating children, loading saved credentials or
+  # downloading code. Do not follow links when repairing existing owned files.
+  $rootItem = Get-Item -LiteralPath $installDir -Force -ErrorAction SilentlyContinue
+  if ($rootItem -and (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $rootItem.PSIsContainer)) {
+    throw 'The LanLens installation directory must be a real directory, not a junction or symbolic link.'
+  }
+  if (-not $rootItem) { New-Item -ItemType Directory -Path $installDir -ErrorAction Stop | Out-Null }
+  Protect-LanLensOwnedPath -Path $installDir -Access PrivateDirectory
+  $owned = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.ps1','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log')
+  foreach ($name in $owned) {
+    $path = Join-Path $installDir $name
+    if (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) {
+      $access = if ($name -eq 'LanLensAgentTray.exe') { 'Tray' } elseif ($name -eq 'LanLensAgent.ico') { 'Icon' } elseif ($name -eq 'uninstall.ps1') { 'Uninstaller' } else { 'PrivateFile' }
+      Protect-LanLensOwnedPath -Path $path -Access $access
+    }
+  }
+  foreach ($log in @(Get-ChildItem -LiteralPath $installDir -Filter 'agent-*.log' -File | Where-Object { $_.Name -match '^agent-\d{4}-\d{2}-\d{2}\.log$' })) {
+    Protect-LanLensOwnedPath -Path $log.FullName -Access PrivateFile
+  }
+}
 $installDir = Join-Path $env:ProgramData 'LanLensAgent'
 $sourceFile = Join-Path $installDir 'LanLensAgent.cs'
 $traySourceFile = Join-Path $installDir 'LanLensAgentTray.cs'
@@ -168,6 +221,7 @@ $traySettingsFile = Join-Path $traySettingsDir 'tray-settings.json'
 $configFile = Join-Path $installDir 'agent.json'
 $uninstallFile = Join-Path $installDir 'uninstall.ps1'
 $iconFile = Join-Path $installDir 'LanLensAgent.ico'
+Protect-LanLensInstallation
 $recoverEnrollment = $false
 $service = Get-Service -Name LanLensAgent -ErrorAction SilentlyContinue
 # The ordinary installation command doubles as an update/repair command. A token
@@ -274,8 +328,7 @@ function Stop-LanLensTray {
   }
 }
 function Protect-LanLensTrayExecutable {
-  & icacls $trayExeFile /grant:r '*S-1-5-32-545:RX' | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Could not grant read/execute access to the LanLens tray companion.' }
+  Protect-LanLensOwnedPath -Path $trayExeFile -Access Tray
 }
 function Get-LanLensAgentProcess {
   $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='LanLensAgent'" -ErrorAction Stop
@@ -304,8 +357,7 @@ function Stop-LanLensAgentService {
 function Install-LanLensIcon {
   Move-Item $newIcon $iconFile -Force
   # Settings can read the logo; no user read access is granted to agent files.
-  & icacls $iconFile /grant:r '*S-1-5-32-545:R' | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Could not grant read access to the LanLens app icon.' }
+  Protect-LanLensOwnedPath -Path $iconFile -Access Icon
 }
 $newExe = Join-Path $installDir 'LanLensAgent.new.exe'
 $newTrayExe = Join-Path $installDir 'LanLensAgentTray.new.exe'
@@ -315,14 +367,9 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $compiler)) { $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (-not (Test-Path $compiler)) { throw '.NET Framework 4.x C# compiler was not found on this Windows installation.' }
 
-New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-# Restrict the directory before downloading executable code or writing credentials.
-& icacls $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(X)' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not secure the agent directory.' }
 if ((Test-Path -LiteralPath $traySettingsDir) -and ((Get-Item -LiteralPath $traySettingsDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'The tray settings directory must not be a junction or symbolic link.' }
 New-Item -ItemType Directory -Force -Path $traySettingsDir | Out-Null
-& icacls $traySettingsDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not grant user access to the nonsecret LanLens tray settings directory.' }
+Protect-LanLensOwnedPath -Path $traySettingsDir -Access UserSettings
 if (-not (Test-Path $traySettingsFile)) {
   $legacyTraySettings = Join-Path $installDir 'tray-settings.json'
   if (Test-Path $legacyTraySettings) { Copy-Item -LiteralPath $legacyTraySettings -Destination $traySettingsFile }
@@ -375,6 +422,7 @@ if ($UpdateExisting) {
     Move-Item $newTrayExe $trayExeFile -Force
     Protect-LanLensTrayExecutable
     Move-Item $newUninstall $uninstallFile -Force
+    Protect-LanLensOwnedPath -Path $uninstallFile -Access Uninstaller
     Install-LanLensIcon
     Register-LanLensTray
     Register-LanLensUninstaller
@@ -411,6 +459,7 @@ Move-Item $newExe $exeFile -Force
 Move-Item $newTrayExe $trayExeFile -Force
 Protect-LanLensTrayExecutable
 Move-Item $newUninstall $uninstallFile -Force
+Protect-LanLensOwnedPath -Path $uninstallFile -Access Uninstaller
 Install-LanLensIcon
 Register-LanLensTray
 Register-LanLensUninstaller

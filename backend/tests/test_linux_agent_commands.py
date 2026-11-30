@@ -1,8 +1,12 @@
 import importlib.util
+import os
 import sys
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 spec = importlib.util.spec_from_file_location(
     "linux_agent", Path(__file__).resolve().parents[1] / "assets/linux_agent/lanlens-agent.py"
@@ -39,3 +43,20 @@ def test_agent_calculates_next_weekday_schedule_and_falls_back_safely():
 def test_agent_uses_weekly_schedule_after_initial_report():
     config = {"schedule_mode": "weekly", "schedule_days": [0], "schedule_time": "09:00", "interval_minutes": 60}
     assert agent.seconds_until_next_run(config, datetime(2026, 12, 7, 8, 0)) == 60 * 60
+
+
+@pytest.mark.parametrize("now, clock, expected", [
+    (datetime(2026, 3, 28, 9), "09:00", 23 * 3600),
+    (datetime(2026, 10, 24, 9), "09:00", 25 * 3600),
+    (datetime(2026, 3, 29, 1, 55), "02:30", 35 * 60),
+    (datetime(2026, 10, 25, 1, 55), "02:30", 35 * 60),
+    (datetime(2026, 10, 25, 2, 15, fold=1), "02:30", 7 * 24 * 3600 + 15 * 60),
+    (datetime(2026, 10, 25, 1, 15, tzinfo=timezone.utc), "02:30", 7 * 24 * 3600 + 15 * 60),
+])
+def test_agent_weekly_schedule_handles_dst_without_an_hour_shift_or_duplicate(now, clock, expected):
+    try:
+        with patch.dict(os.environ, {"TZ": "Europe/Berlin"}):
+            time.tzset()
+            assert agent.seconds_until_next_weekly_run([6], clock, now) == expected
+    finally:
+        time.tzset()

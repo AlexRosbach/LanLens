@@ -568,7 +568,7 @@ class VsphereClient:
             cluster, datacenter = topology(value)
             item = {"kind": "host", "external_id": identifier, "name": _text(value.get("name")) or identifier,
                     "connection_state": _text(value.get("runtime.connectionState")).upper(),
-                    "power_state": _text(value.get("runtime.powerState")).upper(),
+                    "power_state": {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "standBy": "STANDBY"}.get(value.get("runtime.powerState"), "UNKNOWN"),
                     "cluster_id": cluster, "datacenter_id": datacenter, "endpoint_uuid": scope, "endpoint_type": self.api_type}
             host_data[identifier] = item
             result.append(item)

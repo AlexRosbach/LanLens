@@ -10,6 +10,10 @@ $installDir = Join-Path $env:ProgramData 'LanLensAgent'
 $configFile = Join-Path $installDir 'agent.json'
 $registry = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LanLensAgent'
 $trayExeFile = Join-Path $installDir 'LanLensAgentTray.exe'
+$rootItem = Get-Item -LiteralPath $installDir -Force -ErrorAction SilentlyContinue
+if ($rootItem -and (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $rootItem.PSIsContainer)) {
+    throw 'The LanLens installation directory is a junction or symbolic link. Remove that link before retrying cleanup.'
+}
 foreach ($process in @(Get-Process -Name LanLensAgentTray -ErrorAction SilentlyContinue)) {
     try {
         if ($process.Path -and [string]::Equals([IO.Path]::GetFullPath($process.Path), [IO.Path]::GetFullPath($trayExeFile), [StringComparison]::OrdinalIgnoreCase)) {

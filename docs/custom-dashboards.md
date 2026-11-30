@@ -22,9 +22,11 @@ Supported special fields include:
 All rules are combined with AND. Text fields support exact matches, literal
 substring/prefix/suffix matching, empty checks and a list of alternative values.
 `is` and `is one of` compare complete values, including for installed application
-names; use `contains` for a partial name. Comparisons are case-insensitive, and
-`%` and `_` are ordinary text rather than wildcard operators. Negative rules
-also include devices where that field or application observation is absent.
+names; use `contains` for a partial name. Substring/prefix/suffix matching and
+installed-application name comparisons are case-insensitive. Exact and list
+comparisons on other text fields preserve case. `%` and `_` are ordinary text
+rather than wildcard operators. Negative rules also include devices where that
+field or application observation is absent.
 
 Numeric fields accept integer comparisons and comma-separated integer lists.
 Date fields accept date/time comparisons, with the editor displaying local time

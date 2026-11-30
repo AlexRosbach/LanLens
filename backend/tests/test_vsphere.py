@@ -537,7 +537,8 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         def prop(name, value, attributes=""):
             return f'<propSet><name>{name}</name><val {attributes}>{value}</val></propSet>'
         first = '<returnval><token>next-page</token><objects><obj type="HostSystem">ha-host</obj>' + \
-            prop("name", "esxi.example.test") + prop("hardware.systemInfo.uuid", host_uuid) + '</objects></returnval>'
+            prop("name", "esxi.example.test") + prop("hardware.systemInfo.uuid", host_uuid) + \
+            prop("runtime.powerState", "poweredOn") + '</objects></returnval>'
         device_xml = ('<VirtualDevice xsi:type="VirtualVmxnet3"><key>4000</key><macAddress>00:50:56:12:34:56</macAddress></VirtualDevice>'
             '<VirtualDevice xsi:type="VirtualDisk"><key>2000</key><deviceInfo><label>Disk 1</label></deviceInfo>'
             '<capacityInKB>1048576</capacityInKB><backing><uuid>6000c290-1234-5678-9012-123456789abc</uuid>'
@@ -579,6 +580,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             objects, warnings = await client.collect()
             self.assertEqual(rest.await_count, 1)
         vm = next(item for item in objects if item["kind"] == "vm")
+        self.assertEqual(next(item for item in objects if item["kind"] == "host")["power_state"], "POWERED_ON")
         self.assertEqual(vm["power_state"], "POWERED_OFF")
         self.assertEqual(vm["ips"], [])
         self.assertEqual(vm["cpu_count"], 2)

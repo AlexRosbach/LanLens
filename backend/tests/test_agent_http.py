@@ -121,10 +121,11 @@ def test_linux_report_reconciles_supported_guests_without_creating_devices(agent
         assert db.query(DeviceHostRelationship).count() == 3
 
 
-def test_unavailable_software_collector_does_not_replace_previous_inventory(agent_api):
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_unavailable_software_collector_does_not_replace_previous_inventory(agent_api, platform):
     client, sessions = agent_api
-    _, headers = enroll(client, sessions, "linux")
-    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "platform": "linux",
+    _, headers = enroll(client, sessions, platform)
+    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "platform": platform,
                "sequence": 1, "software": [{"name": "fixture-package", "version": "1.0"}]}
     assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
     with sessions() as db:
