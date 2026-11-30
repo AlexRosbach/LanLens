@@ -37,11 +37,10 @@ public class LanLensAgent : ServiceBase
         // merely because the Framework falls back to legacy protocol defaults.
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         Log("INFO", "Windows inventory agent service started");
+        // Always send one initial inventory after installation/service start. A
+        // weekly schedule controls subsequent reports, not initial enrollment.
         _timer = new Timer(Report, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        try {
-            var cfg = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath)); ApplyTraySchedule(cfg);
-            _timer.Change(NextDelay(cfg, Math.Max(5, Math.Min(1440, Convert.ToInt32(cfg["interval_minutes"])))), Timeout.InfiniteTimeSpan);
-        } catch { _timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan); }
+        _timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
     protected override void OnStop() { _stopping = true; if (_timer != null) _timer.Dispose(); Log("INFO", "Service stopped"); }
     protected override void OnCustomCommand(int command) { if (command == 128 && !_stopping) Report(null); else base.OnCustomCommand(command); }
