@@ -3,14 +3,14 @@ import io
 import json
 import unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
 from backend.models import DeepScanFinding, DeepScanRun, Device, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Service, Setting, SnmpInterface, SnmpMacTableEntry, SnmpSwitch
-from backend.services.idoit import DEFAULT_MAPPING, IdoitClient, IdoitConnectionError, _drive_entries, device_payload, get_config, build_export_rows, rows_to_export_csv, sync_device_to_idoit, update_config, _safe_log_details
+from backend.services.idoit import DEFAULT_MAPPING, IdoitClient, IdoitConnectionError, _drive_entries, device_payload, get_config, build_export_rows, rows_to_export_csv, sync_device_to_idoit, sync_all_registered_devices_to_idoit, update_config, _safe_log_details
 
 
 class IdoitExportCsvTest(unittest.TestCase):
@@ -517,6 +517,31 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         Base.metadata.drop_all(self.engine)
+
+    async def test_known_sysid_scope_syncs_only_registered_devices_with_sysid(self):
+        db = self.Session()
+        try:
+            update_config(db, {"idoit_sync_scope": "known_sysid"})
+            known = Device(hostname="known", mac_address="00:11:22:33:44:51", is_registered=True)
+            missing = Device(hostname="missing", mac_address="00:11:22:33:44:52", is_registered=True)
+            unregistered = Device(hostname="unregistered", mac_address="00:11:22:33:44:53", is_registered=False)
+            db.add_all([known, missing, unregistered])
+            db.commit()
+            db.add_all([
+                IdoitDeviceSync(device_id=known.id, idoit_sysid="SYS-42"),
+                IdoitDeviceSync(device_id=missing.id, idoit_sysid="  "),
+                IdoitDeviceSync(device_id=unregistered.id, idoit_sysid="SYS-99"),
+            ])
+            db.commit()
+            sync = AsyncMock(return_value={"status": "synced", "upstream_write_performed": True})
+            with patch("backend.services.idoit.sync_device_to_idoit", sync):
+                result = await sync_all_registered_devices_to_idoit(db)
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["success"], 1)
+            sync.assert_awaited_once()
+            self.assertEqual(sync.await_args.args[1].id, known.id)
+        finally:
+            db.close()
 
     async def test_match_only_links_existing_object_from_identity_match(self):
         db = self.Session()

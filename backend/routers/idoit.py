@@ -167,7 +167,7 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         timeout_seconds=timeout,
         default_object_type=_normalized_default_object_type(data.get("idoit_default_object_type", cfg.default_object_type)),
         auto_sync_enabled=bool(data.get("idoit_auto_sync_enabled", cfg.auto_sync_enabled)),
-        sync_scope="manual" if data.get("idoit_sync_scope", cfg.sync_scope) == "manual" else "all",
+        sync_scope=data.get("idoit_sync_scope", cfg.sync_scope) if data.get("idoit_sync_scope", cfg.sync_scope) in {"all", "manual", "known_sysid"} else "all",
         create_policy="create_missing" if data.get("idoit_create_policy", cfg.create_policy) == "create_missing" else "match_only",
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
@@ -201,7 +201,7 @@ async def save_config(payload: IdoitConfigPayload, db: Session = Depends(get_db)
     if "idoit_jsonrpc_path" in data:
         data["idoit_jsonrpc_path"] = (data.get("idoit_jsonrpc_path") or "").strip() or "/src/jsonrpc.php"
     if "idoit_sync_scope" in data:
-        data["idoit_sync_scope"] = "manual" if data.get("idoit_sync_scope") == "manual" else "all"
+        data["idoit_sync_scope"] = data["idoit_sync_scope"] if data["idoit_sync_scope"] in {"all", "manual", "known_sysid"} else "all"
     if "idoit_create_policy" in data:
         data["idoit_create_policy"] = "create_missing" if data.get("idoit_create_policy") == "create_missing" else "match_only"
     current = get_config(db)

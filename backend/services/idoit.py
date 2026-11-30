@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -198,6 +198,10 @@ class IdoitConfig:
     skip_tls_verification: bool = False
 
 
+def _normalized_sync_scope(value: Any) -> str:
+    return value if value in {"all", "manual", "known_sysid"} else "all"
+
+
 def build_jsonrpc_endpoint(base_url: str, jsonrpc_path: str = "/src/jsonrpc.php") -> str:
     """Build the i-doit JSON-RPC endpoint for Cloud and on-prem installs.
 
@@ -287,7 +291,7 @@ def get_config(db: Session) -> IdoitConfig:
         timeout_seconds=timeout,
         default_object_type=_normalized_default_object_type(_get_setting(db, "idoit_default_object_type")),
         auto_sync_enabled=_get_setting(db, "idoit_auto_sync_enabled") == "true",
-        sync_scope="manual" if _get_setting(db, "idoit_sync_scope") == "manual" else "all",
+        sync_scope=_normalized_sync_scope(_get_setting(db, "idoit_sync_scope")),
         create_policy="create_missing" if _get_setting(db, "idoit_create_policy") == "create_missing" else "match_only",
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
@@ -3838,6 +3842,10 @@ async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual"
     config = get_config(db)
     if config.sync_scope == "manual":
         query = query.filter(Device.idoit_sync_enabled == True)  # noqa: E712
+    elif config.sync_scope == "known_sysid":
+        query = query.join(IdoitDeviceSync, IdoitDeviceSync.device_id == Device.id).filter(
+            IdoitDeviceSync.idoit_sysid.is_not(None), func.length(func.trim(IdoitDeviceSync.idoit_sysid)) > 0,
+        )
     devices = query.all()
     summary: dict[str, Any] = {
         "total": len(devices),
