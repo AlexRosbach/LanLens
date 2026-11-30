@@ -840,6 +840,9 @@ class VsphereConnection(Base):
     visible_fields_json = Column(Text, nullable=True)
     auto_scan_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
     scan_interval_minutes = Column(Integer, nullable=False, default=60, server_default="60")
+    scan_schedule_mode = Column(String(16), nullable=False, default="interval", server_default="interval")
+    scan_schedule_days = Column(String(32), nullable=True)
+    scan_schedule_time = Column(String(5), nullable=True)
     last_scan_attempt_at = Column(DateTime, nullable=True)
     last_discovery_at = Column(DateTime, nullable=True)
 

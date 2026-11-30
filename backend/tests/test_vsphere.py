@@ -98,6 +98,23 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         client.soap_login.assert_awaited_once()
         client.soap_logout.assert_awaited_once()
 
+    async def test_soap_attribute_read_unwraps_property_collector_arrays(self):
+        client = VsphereClient("https://vc.example.test", "test", "test", custom_attribute_read_method="soap")
+        client._soap_property = AsyncMock(return_value=[ElementTree.fromstring(
+            '<val><CustomFieldStringValue><key>7</key><value>Example SYSID</value></CustomFieldStringValue></val>'
+        )])
+        self.assertEqual(await client._read_vm_attributes("vm-1", {7}), {"7": "Example SYSID"})
+
+    async def test_soap_custom_fields_unwrap_property_collector_arrays(self):
+        client = VsphereClient("https://vc.example.test", "test", "test", custom_attribute_read_method="soap")
+        client.soap_login = AsyncMock()
+        client.soap_logout = AsyncMock()
+        client._soap_property = AsyncMock(return_value=[ElementTree.fromstring(
+            '<val><CustomFieldDef><key>7</key><name>Inventory reference</name><managedObjectType>VirtualMachine</managedObjectType></CustomFieldDef></val>'
+        )])
+        client.soap_custom_fields_manager = "customFieldsManager"
+        self.assertEqual(await client.list_custom_fields(), [{"key": 7, "name": "Inventory reference"}])
+
     def test_mapped_attributes_and_timeline_are_idempotent(self):
         import json
         from backend.models import DeviceChangeEvent
@@ -153,6 +170,22 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             ConfigUpdate(scan_interval_minutes=4)
         with self.assertRaises(ValidationError):
             ConfigUpdate(scan_interval_minutes=10081)
+
+    def test_vmware_weekly_schedule_uses_selected_weekday_and_time(self):
+        from backend.routers.vsphere import _next_scan_at, ConfigUpdate
+        row = self.db.get(VsphereConnection, 1)
+        row.enabled = True
+        row.endpoint = "https://vc.example.test"
+        row.username = "test"
+        row.encrypted_secret = "placeholder"
+        row.auto_scan_enabled = True
+        row.scan_schedule_mode = "weekly"
+        row.scan_schedule_days = "0,2,4"
+        row.scan_schedule_time = "09:30"
+        now = datetime(2026, 1, 1, 12)  # Thursday
+        self.assertEqual(_next_scan_at(row, now), datetime(2026, 1, 2, 9, 30))
+        with self.assertRaises(ValidationError):
+            ConfigUpdate(scan_schedule_mode="weekly", scan_schedule_days=[], scan_schedule_time="09:30")
 
     async def test_scheduled_discovery_skips_running_job(self):
         from backend.routers import vsphere

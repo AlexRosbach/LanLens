@@ -2,9 +2,10 @@
 import asyncio
 from datetime import datetime, timedelta
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -38,9 +39,20 @@ class ConfigUpdate(BaseModel):
     custom_attribute_read_method: str = Field("vi_json", pattern="^(vi_json|soap)$")
     auto_scan_enabled: bool | None = None
     scan_interval_minutes: int | None = Field(None, ge=5, le=10080)
+    scan_schedule_mode: Literal["interval", "weekly"] = "interval"
+    scan_schedule_days: list[int] = Field(default_factory=list, max_length=7)
+    scan_schedule_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     attribute_mappings: dict[str, str] = Field(default_factory=dict, max_length=64)
     device_field_mappings: dict[str, DeviceFieldMapping] | None = Field(None, max_length=64)
     visible_fields: list[str] | None = Field(None, max_length=len(VISIBLE_FIELDS))
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.scan_schedule_mode == "weekly" and (not self.scan_schedule_days or self.scan_schedule_time is None):
+            raise ValueError("weekly schedule requires at least one day and a time")
+        if any(day < 0 or day > 6 for day in self.scan_schedule_days) or len(set(self.scan_schedule_days)) != len(self.scan_schedule_days):
+            raise ValueError("scan_schedule_days must be unique weekdays from 0 through 6")
+        return self
 
 
 class EnabledUpdate(BaseModel):
@@ -59,6 +71,19 @@ def _config(db):
 def _next_scan_at(row, now):
     if not (row and row.enabled and row.auto_scan_enabled and row.endpoint and row.username and row.encrypted_secret):
         return None
+    if row.scan_schedule_mode == "weekly":
+        try:
+            days = {int(day) for day in (row.scan_schedule_days or "").split(",") if day != ""}
+            hour, minute = (int(part) for part in (row.scan_schedule_time or "").split(":", 1))
+        except (TypeError, ValueError):
+            return None
+        if not days or any(day < 0 or day > 6 for day in days):
+            return None
+        for offset in range(8):
+            candidate = (now + timedelta(days=offset)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if candidate.weekday() in days and candidate >= now:
+                return candidate
+        return None
     last = row.last_scan_attempt_at or row.last_discovery_at
     return last + timedelta(minutes=row.scan_interval_minutes or 60) if last else now
 
@@ -74,6 +99,9 @@ def _response(row):
             "device_field_mappings": device_field_mappings(row),
             "auto_scan_enabled": bool(row and row.auto_scan_enabled),
             "scan_interval_minutes": (row.scan_interval_minutes or 60) if row else 60,
+            "scan_schedule_mode": row.scan_schedule_mode if row and row.scan_schedule_mode in ("interval", "weekly") else "interval",
+            "scan_schedule_days": [int(day) for day in (row.scan_schedule_days or "").split(",") if day != ""],
+            "scan_schedule_time": row.scan_schedule_time if row and row.scan_schedule_mode == "weekly" else None,
             "last_scan_attempt_at": row.last_scan_attempt_at.isoformat() + "Z" if row and row.last_scan_attempt_at else None,
             "next_scan_at": next_scan.isoformat() + "Z" if next_scan else None,
             "last_discovery_at": row.last_discovery_at.isoformat() + "Z" if row and row.last_discovery_at else None}
@@ -144,6 +172,9 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
             row.auto_scan_enabled = data.auto_scan_enabled
         if data.scan_interval_minutes is not None:
             row.scan_interval_minutes = data.scan_interval_minutes
+        row.scan_schedule_mode = data.scan_schedule_mode
+        row.scan_schedule_days = ",".join(str(day) for day in sorted(data.scan_schedule_days)) if data.scan_schedule_mode == "weekly" else None
+        row.scan_schedule_time = data.scan_schedule_time if data.scan_schedule_mode == "weekly" else None
         row.endpoint, row.username, row.enabled = endpoint, username, data.enabled
         row.revision = (row.revision or 0) + 1
         db.commit()

@@ -332,10 +332,21 @@ class VsphereClient:
             values.extend(child for child in prop if self._xml_local_name(child) == "val")
         return values
 
+    @classmethod
+    def _soap_value_items(cls, values):
+        """Unwrap SOAP array values while accepting single-value responses."""
+        for value in values:
+            if cls._xml_child_text(value, "key"):
+                yield value
+                continue
+            for child in value:
+                if cls._xml_child_text(child, "key"):
+                    yield child
+
     async def _soap_custom_fields(self):
         fields = await self._soap_property("CustomFieldsManager", self.soap_custom_fields_manager, "field")
         result = []
-        for field in fields:
+        for field in self._soap_value_items(fields):
             key, name, managed_type = self._xml_child_text(field, "key"), self._xml_child_text(field, "name"), self._xml_child_text(field, "managedObjectType")
             if re.fullmatch(r"-?\d{1,10}", key) and name and managed_type in ("", "VirtualMachine"):
                 result.append({"key": int(key), "name": name})
@@ -344,7 +355,7 @@ class VsphereClient:
     async def _read_vm_attributes_soap(self, vm_id, selected):
         values = await self._soap_property("VirtualMachine", _resource_id(vm_id), "customValue")
         groups = defaultdict(list)
-        for value in values:
+        for value in self._soap_value_items(values):
             key, text = self._xml_child_text(value, "key"), self._xml_child_text(value, "value")
             if re.fullmatch(r"-?\d{1,10}", key) and int(key) in selected:
                 groups[int(key)].append(text[:2048])

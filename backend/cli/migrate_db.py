@@ -104,6 +104,15 @@ def migrate():
             if not _column_exists(conn, "vsphere_connections", "scan_interval_minutes"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_interval_minutes INTEGER NOT NULL DEFAULT 60"))
                 conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_mode"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_mode VARCHAR(16) NOT NULL DEFAULT 'interval'"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_days"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_days VARCHAR(32)"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_time"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_time VARCHAR(5)"))
+                conn.commit()
             if not _column_exists(conn, "vsphere_connections", "last_scan_attempt_at"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN last_scan_attempt_at TIMESTAMP"))
                 conn.commit()
