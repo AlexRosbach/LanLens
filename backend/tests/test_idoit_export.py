@@ -1948,20 +1948,20 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
                 self.saved = []
             async def read_category(self, object_id, category):
                 if category == "C__CATS__APPLICATION_VARIANT":
-                    return self.category_snapshot.get((object_id, category), [{"id": "7", "title": "Standard", "status": "2"}])
-                return self.category_snapshot.get((object_id, category), [{"id": "11", "application": {"ref_id": "99", "ref_title": "Microsoft Windows Server 2025 Standard"}, "assigned_version": "10.0.26100"}])
+                    return self.category_snapshot.get((object_id, category), [{"id": "7", "title": "Datacenter", "status": "2"}])
+                return self.category_snapshot.get((object_id, category), [{"id": "11", "application": {"ref_id": "99", "ref_title": "Microsoft Windows Server 2025 Datacenter"}, "assigned_version": "10.0.26100"}])
             async def save_category(self, object_id, category, data, entry_id=None):
                 self.saved.append((object_id, category, data, entry_id))
                 return {"success": True, "entry": entry_id or "8"}
         client = Client(get_config(self.Session()))
-        self.assertEqual((await client.resolve_os_variant("100", "Standard"))["entry_id"], "7")
+        self.assertEqual((await client.resolve_os_variant("100", "Datacenter"))["entry_id"], "7")
         self.assertEqual(client.saved, [])
         category = "C__CATG__OPERATING_SYSTEM"
         desired = [{"application": 100, "assigned_variant": 7, "assigned_version": "10.0.26100"}]
-        results = await client.reconcile_category("42", category, desired, legacy_os_title="Windows Server 2025 Standard 10.0.26100")
+        results = await client.reconcile_category("42", category, desired, legacy_os_title="Windows Server 2025 Datacenter 10.0.26100")
         self.assertEqual(results[0]["status"], "updated")
         self.assertEqual(client.saved[-1], ("42", category, {"application": 100, "assigned_variant": 7}, "11"))
-        self.assertEqual((await client.reconcile_category("42", category, desired, legacy_os_title="Windows Server 2025 Standard 10.0.26100"))[0]["status"], "unchanged")
+        self.assertEqual((await client.reconcile_category("42", category, desired, legacy_os_title="Windows Server 2025 Datacenter 10.0.26100"))[0]["status"], "unchanged")
         self.assertEqual(len(client.saved), 1)
 
     async def test_operating_system_assignment_reuses_object_reference(self):
