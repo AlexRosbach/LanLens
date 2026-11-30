@@ -63,6 +63,9 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
   const [config, setConfig] = useState<DeepScanConfig | null>(null)
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null)
   const [agentInterval, setAgentInterval] = useState<number | null>(null)
+  const [agentScheduleMode, setAgentScheduleMode] = useState<'interval' | 'weekly'>('interval')
+  const [agentScheduleDays, setAgentScheduleDays] = useState<number[]>([])
+  const [agentScheduleTime, setAgentScheduleTime] = useState('09:00')
   const [savingAgentInterval, setSavingAgentInterval] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [loadError, setLoadError] = useState(false)
@@ -87,6 +90,7 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
       ])
       setLoadError(false)
       setAgentStatus(agentResp.data)
+      if (agentResp.data) { setAgentScheduleMode(agentResp.data.schedule_mode); setAgentScheduleDays(agentResp.data.schedule_days); setAgentScheduleTime(agentResp.data.schedule_time ?? '09:00') }
       setConfig(cfgResp.data)
       setLatestRun(runsResp.data[0] ?? null)
       setFindings(findingsResp.data)
@@ -180,8 +184,9 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
     if (agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440) return
     setSavingAgentInterval(true)
     try {
-      const response = await deepScanApi.updateAgentReportInterval(deviceId, agentInterval)
-      setAgentStatus((current) => current ? { ...current, report_interval_minutes: response.data.report_interval_minutes } : current)
+      if (agentScheduleMode === 'weekly' && (agentScheduleDays.length === 0 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(agentScheduleTime))) return
+      const response = await deepScanApi.updateAgentReportInterval(deviceId, { report_interval_minutes: agentInterval, schedule_mode: agentScheduleMode, schedule_days: agentScheduleDays, schedule_time: agentScheduleMode === 'weekly' ? agentScheduleTime : null })
+      setAgentStatus((current) => current ? { ...current, ...response.data } : current)
       setAgentInterval(response.data.report_interval_minutes)
       toast.success(german ? 'Windows-Agent-Intervall gespeichert' : 'Windows agent interval saved')
     } catch (error: any) {
@@ -297,10 +302,14 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
         <div className="text-text-muted">{german ? 'Letzter empfangener Report' : 'Last accepted report'}: {agentStatus.last_seen_at ? formatRelativeTime(agentStatus.last_seen_at, lang) : '—'} · Sequence: {agentStatus.last_sequence}{agentStatus.last_run_id ? ' · Scan #' + agentStatus.last_run_id : ''}</div>
         {agentStatus.summary && <div className="text-text-muted">{german ? 'Anwendungen' : 'Applications'}: {agentStatus.summary.software_count ?? '—'} · Findings: {agentStatus.summary.finding_count ?? '—'}</div>}
         {agentStatus.platform === 'windows' && !agentStatus.revoked && <div className="flex flex-wrap items-end gap-2 pt-2">
-          <label className="flex flex-col gap-1 text-text-muted">{german ? 'Berichtsintervall (Minuten)' : 'Reporting interval (minutes)'}
-            <input className="input-field w-32" type="number" min={5} max={1440} value={agentInterval ?? agentStatus.report_interval_minutes} onChange={(event) => setAgentInterval(Number(event.target.value))} />
+          <label className="flex flex-col gap-1 text-text-muted">{german ? 'Zeitplan' : 'Schedule'}
+            <select className="input-field w-48" value={agentScheduleMode} onChange={(event) => setAgentScheduleMode(event.target.value as 'interval' | 'weekly')}><option value="interval">{german ? 'Alle X Minuten' : 'Every X minutes'}</option><option value="weekly">{german ? 'Wochentage und Uhrzeit' : 'Weekdays and time'}</option></select>
           </label>
-          <Button size="sm" variant="outline" loading={savingAgentInterval} disabled={agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440} onClick={saveAgentInterval}>{german ? 'Intervall speichern' : 'Save interval'}</Button>
+          <label className="flex flex-col gap-1 text-text-muted">{german ? 'Berichtsintervall (Minuten)' : 'Reporting interval (minutes)'}
+            <input disabled={agentScheduleMode === 'weekly'} className="input-field w-32" type="number" min={5} max={1440} value={agentInterval ?? agentStatus.report_interval_minutes} onChange={(event) => setAgentInterval(Number(event.target.value))} />
+          </label>
+          {agentScheduleMode === 'weekly' && <><label className="flex flex-col gap-1 text-text-muted">{german ? 'Uhrzeit' : 'Time'}<input className="input-field w-28" type="time" value={agentScheduleTime} onChange={event => setAgentScheduleTime(event.target.value)} /></label><div className="flex gap-1">{['Mo','Di','Mi','Do','Fr','Sa','So'].map((day, index) => <button type="button" key={day} aria-pressed={agentScheduleDays.includes(index)} onClick={() => setAgentScheduleDays(days => days.includes(index) ? days.filter(value => value !== index) : [...days, index])} className={agentScheduleDays.includes(index) ? 'rounded border border-primary bg-primary-dim px-2 py-1' : 'rounded border border-border px-2 py-1'}>{day}</button>)}</div></>}
+          <Button size="sm" variant="outline" loading={savingAgentInterval} disabled={agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440 || (agentScheduleMode === 'weekly' && agentScheduleDays.length === 0)} onClick={saveAgentInterval}>{german ? 'Zeitplan speichern' : 'Save schedule'}</Button>
           <p className="max-w-md text-text-subtle">{german ? 'Die Änderung wird mit dem nächsten erfolgreichen Bericht übernommen.' : 'The change is applied with the next successful report.'}</p>
         </div>}
       </div>}

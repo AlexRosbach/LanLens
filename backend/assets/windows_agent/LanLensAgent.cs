@@ -21,6 +21,7 @@ public class LanLensAgent : ServiceBase
 {
     private static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LanLensAgent");
     private static readonly string ConfigPath = Path.Combine(InstallDir, "agent.json");
+    private static readonly string TraySettingsPath = Path.Combine(InstallDir, "tray-settings.json");
     private static readonly object LogLock = new object();
     private Timer _timer;
     private int _reporting;
@@ -37,9 +38,13 @@ public class LanLensAgent : ServiceBase
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         Log("INFO", "Windows inventory agent service started");
         _timer = new Timer(Report, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+        try {
+            var cfg = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath)); ApplyTraySchedule(cfg);
+            _timer.Change(NextDelay(cfg, Math.Max(5, Math.Min(1440, Convert.ToInt32(cfg["interval_minutes"])))), Timeout.InfiniteTimeSpan);
+        } catch { _timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan); }
     }
     protected override void OnStop() { _stopping = true; if (_timer != null) _timer.Dispose(); Log("INFO", "Service stopped"); }
+    protected override void OnCustomCommand(int command) { if (command == 128 && !_stopping) Report(null); else base.OnCustomCommand(command); }
 
     private static void Log(string level, string message)
     {
@@ -93,6 +98,12 @@ public class LanLensAgent : ServiceBase
                 var nextInterval = Math.Max(5, Math.Min(1440, Convert.ToInt32(requestedInterval)));
                 if (nextInterval == currentInterval) return currentInterval;
                 cfg["interval_minutes"] = nextInterval;
+                object scheduleMode;
+                if (ack.TryGetValue("schedule_mode", out scheduleMode)) {
+                    cfg["schedule_mode"] = Convert.ToString(scheduleMode);
+                    object scheduleDays; if (ack.TryGetValue("schedule_days", out scheduleDays)) cfg["schedule_days"] = String.Join(",", ((ArrayList)scheduleDays).Cast<object>().Select(x => Convert.ToString(x)).ToArray());
+                    object scheduleTime; if (ack.TryGetValue("schedule_time", out scheduleTime)) cfg["schedule_time"] = scheduleTime == null ? "" : Convert.ToString(scheduleTime);
+                }
                 var temporary = ConfigPath + ".tmp";
                 File.WriteAllText(temporary, _json.Serialize(cfg));
                 File.Replace(temporary, ConfigPath, null);
@@ -107,10 +118,11 @@ public class LanLensAgent : ServiceBase
     {
         if (_stopping || Interlocked.Exchange(ref _reporting, 1) != 0) return;
         var interval = 60;
+        Dictionary<string, object> configuration = null;
         var stage = "configuration";
         try
         {
-            var cfg = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath));
+            var cfg = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath)); ApplyTraySchedule(cfg); configuration = cfg;
             interval = Math.Max(5, Math.Min(1440, Convert.ToInt32(cfg["interval_minutes"])));
             stage = "adapter selection";
             object enrolledMacValue;
@@ -182,10 +194,38 @@ public class LanLensAgent : ServiceBase
             Log("INFO", "Next report in " + interval + " minutes");
             Interlocked.Exchange(ref _reporting, 0);
             if (!_stopping) {
-                try { _timer.Change(TimeSpan.FromMinutes(interval), Timeout.InfiniteTimeSpan); }
+                try { _timer.Change(NextDelay(configuration, interval), Timeout.InfiniteTimeSpan); }
                 catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private static TimeSpan NextDelay(Dictionary<string, object> cfg, int interval)
+    {
+        object mode;
+        if (cfg == null || !cfg.TryGetValue("schedule_mode", out mode) || Convert.ToString(mode) != "weekly") return TimeSpan.FromMinutes(interval);
+        object daysValue, timeValue;
+        var daysText = cfg.TryGetValue("schedule_days", out daysValue) ? Convert.ToString(daysValue) : "";
+        var timeText = cfg.TryGetValue("schedule_time", out timeValue) ? Convert.ToString(timeValue) : "";
+        TimeSpan time; var days = daysText.Split(',').Select(x => { int day; return Int32.TryParse(x, out day) ? day : -1; }).Where(day => day >= 0 && day <= 6).Distinct().ToList();
+        if (days.Count == 0 || !TimeSpan.TryParseExact(timeText, @"hh\:mm", null, out time)) return TimeSpan.FromMinutes(interval);
+        var now = DateTime.Now;
+        for (var offset = 0; offset <= 7; offset++) { var candidate = now.Date.AddDays(offset).Add(time); var weekday = ((int)candidate.DayOfWeek + 6) % 7; if (days.Contains(weekday) && candidate > now) return candidate - now; }
+        return TimeSpan.FromMinutes(interval);
+    }
+
+    private void ApplyTraySchedule(Dictionary<string, object> cfg)
+    {
+        try {
+            var local = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(TraySettingsPath));
+            object mode; if (!local.TryGetValue("schedule_mode", out mode)) return;
+            var text = Convert.ToString(mode);
+            if (text != "interval" && text != "weekly") return;
+            cfg["schedule_mode"] = text;
+            object value; if (local.TryGetValue("interval_minutes", out value)) cfg["interval_minutes"] = Math.Max(5, Math.Min(1440, Convert.ToInt32(value)));
+            if (local.TryGetValue("schedule_days", out value)) cfg["schedule_days"] = Convert.ToString(value);
+            if (local.TryGetValue("schedule_time", out value)) cfg["schedule_time"] = Convert.ToString(value);
+        } catch { }
     }
 
     public static bool ValidateUntrustedCertificate(X509Certificate cert, SslPolicyErrors errors, bool enabled)

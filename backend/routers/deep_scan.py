@@ -1,10 +1,10 @@
 """Deep scan trigger, configuration, run history, and findings retrieval."""
 
 import json
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -322,12 +322,26 @@ def get_agent_status(device_id: int, db: Session = Depends(get_db), _: User = De
     return {"device_id": device_id, "platform": agent.platform, "revoked": agent.revoked_at is not None,
             "last_seen_at": agent.last_seen_at, "last_sequence": agent.last_sequence,
             "report_interval_minutes": agent.desired_report_interval_minutes,
+            "schedule_mode": agent.desired_schedule_mode or "interval",
+            "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
+            "schedule_time": agent.desired_schedule_time,
             "last_run_id": run.id if run and agent.last_seen_at else None,
             "summary": _run_to_response(run).summary if run and agent.last_seen_at else None}
 
 
 class AgentReportIntervalUpdate(BaseModel):
     report_interval_minutes: int = Field(ge=5, le=1440)
+    schedule_mode: Literal["interval", "weekly"] = "interval"
+    schedule_days: list[int] = Field(default_factory=list, max_length=7)
+    schedule_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.schedule_mode == "weekly" and (not self.schedule_days or self.schedule_time is None):
+            raise ValueError("weekly schedule requires at least one day and a time")
+        if any(day < 0 or day > 6 for day in self.schedule_days) or len(set(self.schedule_days)) != len(self.schedule_days):
+            raise ValueError("schedule_days must be unique weekdays from 0 through 6")
+        return self
 
 
 @router.put("/agent-report-interval")
@@ -344,8 +358,12 @@ def update_agent_report_interval(
     if agent.revoked_at is not None:
         raise HTTPException(status_code=409, detail="The outbound agent enrollment is revoked")
     agent.desired_report_interval_minutes = data.report_interval_minutes
+    agent.desired_schedule_mode = data.schedule_mode
+    agent.desired_schedule_days = ",".join(str(day) for day in sorted(data.schedule_days)) if data.schedule_mode == "weekly" else None
+    agent.desired_schedule_time = data.schedule_time if data.schedule_mode == "weekly" else None
     db.commit()
-    return {"report_interval_minutes": agent.desired_report_interval_minutes}
+    return {"report_interval_minutes": agent.desired_report_interval_minutes, "schedule_mode": agent.desired_schedule_mode,
+            "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""], "schedule_time": agent.desired_schedule_time}
 
 
 

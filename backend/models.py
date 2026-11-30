@@ -773,6 +773,10 @@ class WindowsAgent(Base):
     secret_hash = Column(String(64), nullable=False)
     platform = Column(String(16), nullable=True)  # legacy identities bind on their next valid report
     desired_report_interval_minutes = Column(Integer, default=60, nullable=False, server_default="60")
+    # interval: every N minutes; weekly: selected local weekdays at a local time.
+    desired_schedule_mode = Column(String(16), default="interval", nullable=False, server_default="interval")
+    desired_schedule_days = Column(String(32), nullable=True)
+    desired_schedule_time = Column(String(5), nullable=True)
     last_sequence = Column(Integer, default=0, nullable=False)
     last_seen_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)

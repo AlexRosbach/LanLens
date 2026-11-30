@@ -158,6 +158,21 @@ class WindowsAgentTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_agent_accepts_weekday_schedule(self):
+        from backend.routers.deep_scan import AgentReportIntervalUpdate, get_agent_status, update_agent_report_interval
+        db = self.Session()
+        try:
+            device = Device(mac_address="00:11:22:33:44:88")
+            db.add(device); db.flush()
+            db.add(WindowsAgent(agent_id="schedule-agent", device_id=device.id, platform="windows", secret_hash=_sha256("schedule-agent.secret")))
+            db.commit()
+            updated = update_agent_report_interval(device.id, AgentReportIntervalUpdate(report_interval_minutes=60, schedule_mode="weekly", schedule_days=[0, 2, 4], schedule_time="09:30"), db, None)
+            self.assertEqual(updated["schedule_mode"], "weekly")
+            self.assertEqual(updated["schedule_days"], [0, 2, 4])
+            self.assertEqual(get_agent_status(device.id, db, None)["schedule_time"], "09:30")
+        finally:
+            db.close()
+
     def test_agent_reports_visible_without_credential_scan_and_timeline_on_changes(self):
         from backend.models import DeviceChangeEvent, DeepScanRun
         from backend.routers.deep_scan import get_findings, get_agent_status

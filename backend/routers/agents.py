@@ -116,6 +116,17 @@ class AgentEnrollRequest(BaseModel):
     ip_addresses: list[str] = Field(default_factory=list, max_length=64)
     platform: Literal["windows", "linux"] = "windows"
     report_interval_minutes: int = Field(default=60, ge=5, le=1440)
+    schedule_mode: Literal["interval", "weekly"] = "interval"
+    schedule_days: list[int] = Field(default_factory=list, max_length=7)
+    schedule_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if self.schedule_mode == "weekly" and (not self.schedule_days or self.schedule_time is None):
+            raise ValueError("weekly schedule requires at least one day and a time")
+        if any(day < 0 or day > 6 for day in self.schedule_days) or len(set(self.schedule_days)) != len(self.schedule_days):
+            raise ValueError("schedule_days must be unique weekdays from 0 through 6")
+        return self
 
     @field_validator("ip_addresses")
     @classmethod
@@ -217,6 +228,9 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
             agent_id=agent_id, device_id=device.id, enrollment_token_id=token.id,
             platform=payload.platform, secret_hash=_sha256(f"{agent_id}.{agent_secret}"),
             desired_report_interval_minutes=payload.report_interval_minutes,
+            desired_schedule_mode=payload.schedule_mode,
+            desired_schedule_days=",".join(str(day) for day in sorted(payload.schedule_days)) if payload.schedule_mode == "weekly" else None,
+            desired_schedule_time=payload.schedule_time if payload.schedule_mode == "weekly" else None,
         )
         db.add(agent)
     else:
@@ -225,6 +239,9 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
             WindowsAgent.secret_hash: _sha256(f"{agent_id}.{agent_secret}"), WindowsAgent.platform: payload.platform,
             WindowsAgent.last_sequence: 0, WindowsAgent.last_seen_at: None, WindowsAgent.revoked_at: None,
             WindowsAgent.desired_report_interval_minutes: payload.report_interval_minutes,
+            WindowsAgent.desired_schedule_mode: payload.schedule_mode,
+            WindowsAgent.desired_schedule_days: ",".join(str(day) for day in sorted(payload.schedule_days)) if payload.schedule_mode == "weekly" else None,
+            WindowsAgent.desired_schedule_time: payload.schedule_time if payload.schedule_mode == "weekly" else None,
         }, synchronize_session=False)
         if replaced != 1:
             db.rollback()
@@ -373,7 +390,10 @@ def report_agent_inventory(
     db.commit()
     return {"status": "accepted", "device_id": device.id, "run_id": run.id,
             "finding_count": len(findings), "software_count": len(payload.software), "changed_count": len(changed),
-            "report_interval_minutes": agent.desired_report_interval_minutes}
+            "report_interval_minutes": agent.desired_report_interval_minutes,
+            "schedule_mode": agent.desired_schedule_mode,
+            "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
+            "schedule_time": agent.desired_schedule_time}
 
 
 @router.get("/windows/uninstall.ps1", response_class=PlainTextResponse)
@@ -389,6 +409,11 @@ def windows_install_script() -> PlainTextResponse:
 @router.get("/windows/LanLensAgent.cs", response_class=PlainTextResponse)
 def windows_agent_source() -> PlainTextResponse:
     return FileResponse(_ASSET_DIR / "LanLensAgent.cs", media_type="text/plain; charset=utf-8")
+
+
+@router.get("/windows/LanLensAgentTray.cs", response_class=PlainTextResponse)
+def windows_agent_tray_source() -> PlainTextResponse:
+    return FileResponse(_ASSET_DIR / "LanLensAgentTray.cs", media_type="text/plain; charset=utf-8")
 
 
 @router.get("/windows/LanLensAgent.ico")

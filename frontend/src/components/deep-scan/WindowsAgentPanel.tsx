@@ -21,6 +21,9 @@ export default function WindowsAgentPanel({ platform = 'windows' }: Props) {
   const [name, setName] = useState(platform === 'windows' ? 'Windows inventory agent' : 'Linux inventory agent')
   const [duration, setDuration] = useState<number | null>(10080)
   const [interval, setInterval] = useState(60)
+  const [scheduleMode, setScheduleMode] = useState<'interval' | 'weekly'>('interval')
+  const [scheduleDays, setScheduleDays] = useState<number[]>([0, 1, 2, 3, 4])
+  const [scheduleTime, setScheduleTime] = useState('09:00')
   const [serverUrl, setServerUrl] = useState(() => window.location.origin)
   const [created, setCreated] = useState<CreatedEnrollmentToken | null>(null)
   const [loading, setLoading] = useState(false)
@@ -30,7 +33,8 @@ export default function WindowsAgentPanel({ platform = 'windows' }: Props) {
     if (!validServerUrl || (platform === 'linux' && !created)) return ''
     const url = serverUrl.replace(/\/$/, '')
     if (platform === 'linux') return `curl --proto '=https' --proto-redir '=https' -fsS '${url}/api/agents/linux/install.sh' | sudo bash -s -- --server-url '${url}' --enrollment-token '${created?.token ?? ''}' --interval-minutes ${interval}`
-    const args = created ? `-EnrollmentToken '${created.token}' -IntervalMinutes ${interval}` : ''
+    const scheduleArgs = scheduleMode === 'weekly' ? `-ScheduleMode weekly -ScheduleDays '${scheduleDays.join(',')}' -ScheduleTime '${scheduleTime}'` : `-ScheduleMode interval -IntervalMinutes ${interval}`
+    const args = created ? `-EnrollmentToken '${created.token}' ${scheduleArgs}` : scheduleArgs
     const install = `& ([ScriptBlock]::Create((iwr -UseBasicParsing -MaximumRedirection 0 '${url}/api/agents/windows/install.ps1').Content)) -ServerUrl '${url}' ${args}`
     if (!trustCertificate) return `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "${install}"`
     const bootstrap = `$ErrorActionPreference = 'Stop'
@@ -96,7 +100,8 @@ try {
       <Input label="Installation token name" value={name} onChange={(e) => setName(e.target.value)} />
       <div className="flex flex-col gap-1"><label className="text-sm font-medium text-text-muted">Token validity</label><select className="input-field" value={duration ?? 'never'} onChange={(e) => setDuration(e.target.value === 'never' ? null : Number(e.target.value))}>{durations.map((item) => <option key={String(item.value)} value={item.value ?? 'never'}>{item.label}</option>)}</select></div>
       <Input label="Public LanLens HTTPS URL" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} hint="This URL must be reachable from the target endpoint." />
-      <Input label="Reporting interval (minutes)" type="number" min={5} max={1440} value={interval} onChange={(e) => setInterval(Math.min(1440, Math.max(5, Number(e.target.value) || 60)))} />
+      <div className="flex flex-col gap-1"><label className="text-sm font-medium text-text-muted">{german ? 'Zeitplan' : 'Schedule'}</label><select className="input-field" value={scheduleMode} onChange={e => setScheduleMode(e.target.value as 'interval' | 'weekly')}><option value="interval">{german ? 'Alle X Minuten' : 'Every X minutes'}</option><option value="weekly">{german ? 'Wochentage und Uhrzeit' : 'Weekdays and time'}</option></select></div>
+      {scheduleMode === 'interval' ? <Input label="Reporting interval (minutes)" type="number" min={5} max={1440} value={interval} onChange={(e) => setInterval(Math.min(1440, Math.max(5, Number(e.target.value) || 60)))} /> : <><div className="flex flex-col gap-1"><label className="text-sm font-medium text-text-muted">{german ? 'Uhrzeit' : 'Time'}</label><input className="input-field" type="time" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} /></div><div className="flex flex-wrap items-end gap-1">{['Mo','Di','Mi','Do','Fr','Sa','So'].map((day, index) => <button type="button" key={day} aria-pressed={scheduleDays.includes(index)} onClick={() => setScheduleDays(days => days.includes(index) ? days.filter(value => value !== index) : [...days, index])} className={scheduleDays.includes(index) ? 'rounded border border-primary bg-primary-dim px-2 py-1 text-sm' : 'rounded border border-border px-2 py-1 text-sm'}>{day}</button>)}</div></>}
     </div>
     {platform === 'windows' && <div className="space-y-2">
       <label className="flex items-center gap-2 text-sm text-text-base"><input type="checkbox" checked={trustCertificate} onChange={e=>setTrustCertificate(e.target.checked)} />{german ? 'Nicht vertrauenswürdigem Zertifikat explizit vertrauen' : 'Explicitly trust an untrusted certificate'}</label>

@@ -1044,6 +1044,16 @@ def migrate():
             conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_report_interval_minutes INTEGER NOT NULL DEFAULT 60"))
             print("Migration: added windows_agents.desired_report_interval_minutes")
 
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_mode"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_mode VARCHAR(16) NOT NULL DEFAULT 'interval'"))
+            print("Migration: added windows_agents.desired_schedule_mode")
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_days"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_days VARCHAR(32)"))
+            print("Migration: added windows_agents.desired_schedule_days")
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_time"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_time VARCHAR(5)"))
+            print("Migration: added windows_agents.desired_schedule_time")
+
         conn.commit()
 
 

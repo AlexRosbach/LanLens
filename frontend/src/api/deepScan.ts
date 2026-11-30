@@ -71,14 +71,17 @@ export interface AgentStatus {
   last_seen_at: string | null
   last_sequence: number
   report_interval_minutes: number
+  schedule_mode: 'interval' | 'weekly'
+  schedule_days: number[]
+  schedule_time: string | null
   last_run_id: number | null
   summary: { software_count?: number; finding_count?: number } | null
 }
 
 export const deepScanApi = {
   getAgentStatus: (deviceId: number) => apiClient.get<AgentStatus | null>(`/devices/${deviceId}/deep-scan/agent-status`),
-  updateAgentReportInterval: (deviceId: number, report_interval_minutes: number) =>
-    apiClient.put<{ report_interval_minutes: number }>(`/devices/${deviceId}/deep-scan/agent-report-interval`, { report_interval_minutes }),
+  updateAgentReportInterval: (deviceId: number, data: { report_interval_minutes: number, schedule_mode: 'interval' | 'weekly', schedule_days: number[], schedule_time: string | null }) =>
+    apiClient.put<{ report_interval_minutes: number, schedule_mode: 'interval' | 'weekly', schedule_days: number[], schedule_time: string | null }>(`/devices/${deviceId}/deep-scan/agent-report-interval`, data),
   getConfig: (deviceId: number) =>
     apiClient.get<DeepScanConfig>(`/devices/${deviceId}/deep-scan/config`),
 
