@@ -37,6 +37,8 @@ class PinnedHttpResponse:
     text: str
     # Only the VI/JSON session header is needed; never include it in repr/logs.
     vmware_session_id: Optional[str] = field(default=None, repr=False)
+    # SOAP uses an HTTP cookie rather than the VI/JSON session header.
+    set_cookie: Optional[str] = field(default=None, repr=False)
 
 
 def _blocked_webhook_address(address: str, label: str) -> tuple[bool, str]:
@@ -358,7 +360,7 @@ async def _request_to_pinned_address(
     parsed,
     address: str,
     method: str = "GET",
-    payload: Optional[dict] = None,
+    payload: Optional[dict | str | bytes] = None,
     headers: Optional[dict[str, str]] = None,
     timeout_seconds: float = 10.0,
     *,
@@ -384,7 +386,12 @@ async def _request_to_pinned_address(
         timeout=timeout_seconds,
     )
     try:
-        body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+        if isinstance(payload, bytes):
+            body = payload
+        elif isinstance(payload, str):
+            body = payload.encode("utf-8")
+        else:
+            body = json.dumps(payload).encode("utf-8") if payload is not None else b""
         target = _request_target(parsed.path or "/", parsed.query or "")
         header_lines = {
             "Host": _host_header(hostname, parsed.port, parsed.scheme),
@@ -416,14 +423,18 @@ async def _request_to_pinned_address(
     tokens = [line.split(b":", 1)[1].strip().decode("iso-8859-1")
               for line in head.splitlines()[1:]
               if line.lower().startswith(b"vmware-api-session-id:")]
+    cookies = [line.split(b":", 1)[1].strip().decode("iso-8859-1")
+               for line in head.splitlines()[1:]
+               if line.lower().startswith(b"set-cookie:")]
+    soap_cookie = next((cookie for cookie in cookies if cookie.startswith("vmware_soap_session=")), None)
     return PinnedHttpResponse(status_code, response_body.decode("utf-8", errors="replace"),
-                              tokens[0] if len(tokens) == 1 else None)
+                              tokens[0] if len(tokens) == 1 else None, soap_cookie)
 
 
 async def request_json_via_validated_url(
     url: str,
     method: str = "GET",
-    payload: Optional[dict] = None,
+    payload: Optional[dict | str | bytes] = None,
     headers: Optional[dict[str, str]] = None,
     timeout_seconds: float = 10.0,
     label: str = "URL",
@@ -446,6 +457,23 @@ async def request_json_via_validated_url(
             last_exception = exc
             logger.warning("Pinned request to %s via %s failed: %s", label, address, exc)
     raise RuntimeError(last_error or f"{label} request failed") from last_exception
+
+
+async def request_text_via_validated_url(
+    url: str,
+    method: str = "GET",
+    payload: Optional[str | bytes] = None,
+    headers: Optional[dict[str, str]] = None,
+    timeout_seconds: float = 10.0,
+    label: str = "URL",
+    *,
+    verify_tls: bool = True,
+) -> PinnedHttpResponse:
+    """Send a non-JSON request using the same DNS-pinned SSRF protection."""
+    return await request_json_via_validated_url(
+        url, method=method, payload=payload, headers=headers,
+        timeout_seconds=timeout_seconds, label=label, verify_tls=verify_tls,
+    )
 
 
 async def _send_webhook(webhook_url: str, payload: dict) -> bool:

@@ -1,5 +1,6 @@
 import os
 import unittest
+from xml.etree import ElementTree
 from datetime import datetime
 from unittest.mock import patch, AsyncMock
 from fastapi import HTTPException
@@ -74,6 +75,28 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client._read_vm_attributes("vm-1", {7, 8, 10}),
                          {"7": "Example SYSID", "8": "Example department"})
         self.assertEqual(client._vi_request.call_args_list[1].args[:2], ("GET", "/VirtualMachine/vm-1/value"))
+
+    async def test_read_vm_attributes_via_soap_filters_values_by_selected_keys(self):
+        client = VsphereClient("https://vc.example.test", "test", "test", custom_attribute_read_method="soap")
+        client._soap_property = AsyncMock(return_value=[
+            ElementTree.fromstring("<val><key>7</key><value>Example SYSID</value></val>"),
+            ElementTree.fromstring("<val><key>8</key><value>Example department</value></val>"),
+            ElementTree.fromstring("<val><key>9</key><value>Not selected</value></val>"),
+            ElementTree.fromstring("<val><key>10</key><value>Conflicting A</value></val>"),
+            ElementTree.fromstring("<val><key>10</key><value>Conflicting B</value></val>"),
+        ])
+        self.assertEqual(await client._read_vm_attributes("vm-1", {7, 8, 10}),
+                         {"7": "Example SYSID", "8": "Example department"})
+        client._soap_property.assert_awaited_once_with("VirtualMachine", "vm-1", "customValue")
+
+    async def test_list_custom_fields_via_soap(self):
+        client = VsphereClient("https://vc.example.test", "test", "test", custom_attribute_read_method="soap")
+        client.soap_login = AsyncMock()
+        client.soap_logout = AsyncMock()
+        client._soap_custom_fields = AsyncMock(return_value=[{"key": 7, "name": "Inventory reference"}])
+        self.assertEqual(await client.list_custom_fields(), [{"key": 7, "name": "Inventory reference"}])
+        client.soap_login.assert_awaited_once()
+        client.soap_logout.assert_awaited_once()
 
     def test_mapped_attributes_and_timeline_are_idempotent(self):
         import json

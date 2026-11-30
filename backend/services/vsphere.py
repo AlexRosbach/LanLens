@@ -10,13 +10,15 @@ import json
 import re
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape as _xml_escape
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import Device, DeviceHostRelationship, DeviceIgnoreRule, Segment, VsphereConnection, VsphereInventoryObject, IdoitDeviceSync, DeviceChangeEvent
 from .mac_vendor import normalize_mac
-from .notification import request_json_via_validated_url
+from .notification import request_json_via_validated_url, request_text_via_validated_url
 from .scanner import _matching_ignore_rules
 from .hardware_inventory import hardware_summary
 
@@ -225,7 +227,8 @@ def disk_inventory(rest_disks, vi_config):
 
 
 class VsphereClient:
-    def __init__(self, endpoint, username, password, verify_tls=True, fields=None, attribute_keys=None):
+    def __init__(self, endpoint, username, password, verify_tls=True, fields=None, attribute_keys=None,
+                 custom_attribute_read_method="vi_json"):
         self.endpoint = validate_endpoint(endpoint)
         self.username = username
         self.password = password
@@ -233,11 +236,119 @@ class VsphereClient:
         self.session = None
         self.fields = set(VISIBLE_FIELDS if fields is None else fields)
         self.attribute_keys = {int(key) for key in (attribute_keys or [])}
+        if custom_attribute_read_method not in ("vi_json", "soap"):
+            raise VsphereError("Unsupported custom attribute read method")
+        self.custom_attribute_read_method = custom_attribute_read_method
         self.vi_session = None
         self.vi_manager = None
         self.custom_fields_manager = None
+        self.soap_cookie = None
+        self.soap_manager = None
+        self.soap_custom_fields_manager = None
+        self.soap_property_collector = None
         self.vcenter_uuid = None
         self.diagnostic = None
+
+    @staticmethod
+    def _xml_local_name(element):
+        return element.tag.rsplit("}", 1)[-1]
+
+    @classmethod
+    def _xml_child_text(cls, element, name):
+        for child in element:
+            if cls._xml_local_name(child) == name:
+                return (child.text or "").strip()
+        return ""
+
+    @staticmethod
+    def _soap_envelope(body):
+        return ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+                'xmlns:vim25="urn:vim25"><soapenv:Body>' + body + '</soapenv:Body></soapenv:Envelope>')
+
+    async def _soap_request(self, body, *, login=False):
+        headers = {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '"urn:vim25/7.0"'}
+        if self.soap_cookie:
+            headers["Cookie"] = self.soap_cookie
+        try:
+            response = await asyncio.wait_for(request_text_via_validated_url(
+                self.endpoint + "/sdk", method="POST", payload=self._soap_envelope(body), headers=headers,
+                timeout_seconds=12, label="vCenter SOAP API", verify_tls=self.verify_tls), timeout=18)
+        except Exception:
+            raise VsphereError("vCenter SOAP connection failed. Check DNS, HTTPS certificate trust and connectivity.") from None
+        if not 200 <= response.status_code < 300:
+            raise VsphereError("vCenter SOAP API rejected the request; check permissions and API version")
+        try:
+            root = ElementTree.fromstring(response.text)
+        except ElementTree.ParseError:
+            raise VsphereError("vCenter SOAP API returned invalid XML") from None
+        if any(self._xml_local_name(node) == "Fault" for node in root.iter()):
+            raise VsphereError("vCenter SOAP API returned a fault; check permissions and API version")
+        if login:
+            cookie = (response.set_cookie or "").split(";", 1)[0].strip()
+            if not cookie.startswith("vmware_soap_session="):
+                raise VsphereError("vCenter SOAP login did not return a session cookie")
+            self.soap_cookie = cookie
+        return root
+
+    async def soap_login(self):
+        content = await self._soap_request(
+            '<vim25:RetrieveServiceContent><vim25:_this type="ServiceInstance">ServiceInstance</vim25:_this>'
+            '</vim25:RetrieveServiceContent>')
+        refs = {}
+        for node in content.iter():
+            name = self._xml_local_name(node)
+            if name in ("sessionManager", "customFieldsManager", "propertyCollector") and (node.text or "").strip():
+                refs[name] = _resource_id((node.text or "").strip())
+        if not all(key in refs for key in ("sessionManager", "customFieldsManager", "propertyCollector")):
+            raise VsphereError("vCenter SOAP service content is incomplete")
+        self.soap_manager = refs["sessionManager"]
+        self.soap_custom_fields_manager = refs["customFieldsManager"]
+        self.soap_property_collector = refs["propertyCollector"]
+        await self._soap_request(
+            '<vim25:Login><vim25:_this type="SessionManager">' + self.soap_manager + '</vim25:_this>'
+            '<vim25:userName>' + _xml_escape(self.username) + '</vim25:userName>'
+            '<vim25:password>' + _xml_escape(self.password) + '</vim25:password></vim25:Login>', login=True)
+
+    async def soap_logout(self):
+        if self.soap_cookie and self.soap_manager:
+            try:
+                await self._soap_request('<vim25:Logout><vim25:_this type="SessionManager">' + self.soap_manager +
+                                         '</vim25:_this></vim25:Logout>')
+            except VsphereError:
+                pass
+        self.soap_cookie = None
+
+    async def _soap_property(self, object_type, object_id, path):
+        root = await self._soap_request(
+            '<vim25:RetrievePropertiesEx><vim25:_this type="PropertyCollector">' + self.soap_property_collector +
+            '</vim25:_this><vim25:specSet><vim25:propSet><vim25:type>' + object_type + '</vim25:type><vim25:pathSet>' +
+            path + '</vim25:pathSet></vim25:propSet><vim25:objectSet><vim25:obj type="' + object_type + '">' +
+            object_id + '</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>')
+        values = []
+        for prop in root.iter():
+            if self._xml_local_name(prop) != "propSet" or self._xml_child_text(prop, "name") != path:
+                continue
+            values.extend(child for child in prop if self._xml_local_name(child) == "val")
+        return values
+
+    async def _soap_custom_fields(self):
+        fields = await self._soap_property("CustomFieldsManager", self.soap_custom_fields_manager, "field")
+        result = []
+        for field in fields:
+            key, name, managed_type = self._xml_child_text(field, "key"), self._xml_child_text(field, "name"), self._xml_child_text(field, "managedObjectType")
+            if re.fullmatch(r"-?\d{1,10}", key) and name and managed_type in ("", "VirtualMachine"):
+                result.append({"key": int(key), "name": name})
+        return result
+
+    async def _read_vm_attributes_soap(self, vm_id, selected):
+        values = await self._soap_property("VirtualMachine", _resource_id(vm_id), "customValue")
+        groups = defaultdict(list)
+        for value in values:
+            key, text = self._xml_child_text(value, "key"), self._xml_child_text(value, "value")
+            if re.fullmatch(r"-?\d{1,10}", key) and int(key) in selected:
+                groups[int(key)].append(text[:2048])
+        return {str(key): entries[0] for key, entries in groups.items() if len(entries) == 1}
 
     def _diagnose(self, level, message, **details):
         if self.diagnostic:
@@ -345,7 +456,7 @@ class VsphereClient:
                 and isinstance(f.get("name"), str) and f["name"]
                 and f.get("managedObjectType") in (None, "", "VirtualMachine")]
 
-    async def _read_vm_attributes(self, vm_id, selected):
+    async def _read_vm_attributes_vi(self, vm_id, selected):
         path = "/VirtualMachine/" + quote(_resource_id(vm_id), safe="")
         raw, _ = await self._vi_request("GET", path + "/customValue")
         if not isinstance(raw, list):
@@ -361,7 +472,18 @@ class VsphereClient:
                 groups[item["key"]].append(item["value"][:2048])
         return {str(key): values[0] for key, values in groups.items() if len(values) == 1}
 
+    async def _read_vm_attributes(self, vm_id, selected):
+        if self.custom_attribute_read_method == "soap":
+            return await self._read_vm_attributes_soap(vm_id, selected)
+        return await self._read_vm_attributes_vi(vm_id, selected)
+
     async def list_custom_fields(self):
+        if self.custom_attribute_read_method == "soap":
+            try:
+                await self.soap_login()
+                return await self._soap_custom_fields()
+            finally:
+                await self.soap_logout()
         try:
             if not await self.vi_login():
                 raise VsphereError("Custom attributes require vCenter 8.0 Update 1 or newer")
@@ -542,10 +664,20 @@ class VsphereClient:
             for hid, host in hosts.items():
                 host["cluster_id"] = unique(member_index[(hid, "cluster")])
                 host["datacenter_id"] = unique(member_index[(hid, "datacenter")])
-            vi_ready = await self.vi_login() if "disks" in self.fields or self.attribute_keys else False
+            needs_vi = "disks" in self.fields or (self.attribute_keys and self.custom_attribute_read_method == "vi_json")
+            vi_ready = await self.vi_login() if needs_vi else False
             selected_attributes = set()
             if self.attribute_keys:
-                if vi_ready:
+                if self.custom_attribute_read_method == "soap":
+                    try:
+                        await self.soap_login()
+                        selected_attributes = self.attribute_keys & {field["key"] for field in await self._soap_custom_fields()}
+                    except VsphereError:
+                        warnings.append("VM custom attribute definitions unavailable")
+                    else:
+                        if selected_attributes != self.attribute_keys:
+                            warnings.append("One or more configured VM custom attributes are unavailable")
+                elif vi_ready:
                     try:
                         selected_attributes = self.attribute_keys & {field["key"] for field in await self._custom_fields()}
                     except VsphereError:
@@ -643,9 +775,12 @@ class VsphereClient:
             return list(hosts.values()) + vms + list(topology.values()), warnings[:30]
         finally:
             try:
-                await self.vi_logout()
+                await self.soap_logout()
             finally:
-                await self.logout()
+                try:
+                    await self.vi_logout()
+                finally:
+                    await self.logout()
 
 
 def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], now: datetime):

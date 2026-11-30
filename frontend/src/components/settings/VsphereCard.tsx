@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import apiClient from '../../api/client'
 import { useI18n } from '../../i18n'
 
-type Config = { auto_scan_enabled: boolean; scan_interval_minutes: number; last_scan_attempt_at: string | null; next_scan_at: string | null; device_field_mappings: Record<string,{target:string;overwrite:boolean}>; read_sysid: boolean; attribute_mappings: Record<string,string>; sysid_field_key: number | null; writeback_sysid: boolean; verify_tls: boolean; visible_fields: string[]; enabled: boolean; endpoint: string; username: string; has_password: boolean; last_discovery_at: string | null }
+type Config = { auto_scan_enabled: boolean; scan_interval_minutes: number; last_scan_attempt_at: string | null; next_scan_at: string | null; device_field_mappings: Record<string,{target:string;overwrite:boolean}>; read_sysid: boolean; attribute_mappings: Record<string,string>; sysid_field_key: number | null; writeback_sysid: boolean; verify_tls: boolean; custom_attribute_read_method: 'vi_json'|'soap'; visible_fields: string[]; enabled: boolean; endpoint: string; username: string; has_password: boolean; last_discovery_at: string | null }
 type Item = { id: number; external_id: string; name: string; device_id: number | null; match_status: string; metadata: Record<string, unknown> }
 type Inventory = { total: number; items: Item[] }
 type Result = { networks?: number; clusters?: number; datacenters?: number; hosts?: number; vms?: number; host_count?: number; counts?: Record<string, number>; warnings?: string[] }
@@ -88,7 +88,7 @@ export default function VsphereCard() {
     setBusy(true);setError('');setMessage('')
     try {
       const r = await apiClient.put<Config>('/vsphere/config', {
-        enabled:config.enabled, auto_scan_enabled:config.auto_scan_enabled, scan_interval_minutes:config.scan_interval_minutes, endpoint:config.endpoint, username:config.username, verify_tls:config.verify_tls, writeback_sysid:config.writeback_sysid, sysid_field_key:config.sysid_field_key, read_sysid:config.read_sysid, attribute_mappings:config.attribute_mappings, device_field_mappings:config.device_field_mappings, visible_fields:config.visible_fields, ...(password ? {password} : {}),
+        enabled:config.enabled, auto_scan_enabled:config.auto_scan_enabled, scan_interval_minutes:config.scan_interval_minutes, endpoint:config.endpoint, username:config.username, verify_tls:config.verify_tls, custom_attribute_read_method:config.custom_attribute_read_method, writeback_sysid:config.writeback_sysid, sysid_field_key:config.sysid_field_key, read_sysid:config.read_sysid, attribute_mappings:config.attribute_mappings, device_field_mappings:config.device_field_mappings, visible_fields:config.visible_fields, ...(password ? {password} : {}),
       })
       setConfig(r.data);setPassword('');setDirty(false);setMessage(t('vsphere_saved'));setPage(0);setRefresh(v=>v+1)
     } catch (e) {failure(e)} finally {setBusy(false)}
@@ -149,6 +149,13 @@ export default function VsphereCard() {
       </div>
       <label className="flex gap-2 items-center text-sm text-text-base"><input type="checkbox" checked={!config.verify_tls} disabled={busy} onChange={e=>edit({verify_tls:!e.target.checked})}/>{t('idoit_skip_tls')}</label>
       {!config.verify_tls && <p role="alert" className="text-sm text-warning">{t('idoit_skip_tls_warning')}</p>}
+      <label className="text-sm text-text-muted flex flex-col gap-1 max-w-sm">{t('vsphere_attribute_read_method')}
+        <select className={control} value={config.custom_attribute_read_method} disabled={busy||discovering} onChange={e=>edit({custom_attribute_read_method:e.target.value as 'vi_json'|'soap',sysid_field_key:null,writeback_sysid:false,read_sysid:false,attribute_mappings:{},device_field_mappings:{}})}>
+          <option value="vi_json">{t('vsphere_attribute_read_vi_json')}</option>
+          <option value="soap">{t('vsphere_attribute_read_soap')}</option>
+        </select>
+      </label>
+      <p className="text-xs text-text-muted">{t('vsphere_attribute_read_method_hint')}</p>
       <label className="flex gap-2 items-center text-sm text-text-base"><input type="checkbox" checked={config.writeback_sysid} disabled={busy||config.sysid_field_key===null} onChange={e=>edit({writeback_sysid:e.target.checked})}/>{t('vsphere_writeback_sysid')}</label>
       <p className="text-xs text-text-muted">{t('vsphere_writeback_hint')}</p>
       <label className="text-sm text-text-muted flex flex-col gap-1">{t('vsphere_sysid_field')}

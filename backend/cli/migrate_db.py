@@ -89,6 +89,9 @@ def migrate():
             if not _column_exists(conn, "vsphere_connections", "read_sysid"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN read_sysid BOOLEAN NOT NULL DEFAULT FALSE"))
                 conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "custom_attribute_read_method"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN custom_attribute_read_method VARCHAR(16) NOT NULL DEFAULT 'vi_json'"))
+                conn.commit()
             if not _column_exists(conn, "vsphere_connections", "attribute_mappings_json"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN attribute_mappings_json TEXT"))
                 conn.commit()

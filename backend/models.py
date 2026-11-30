@@ -834,6 +834,7 @@ class VsphereConnection(Base):
     writeback_sysid = Column(Boolean, nullable=False, default=False, server_default="0")
     sysid_field_key = Column(Integer, nullable=True)
     read_sysid = Column(Boolean, nullable=False, default=False, server_default="0")
+    custom_attribute_read_method = Column(String(16), nullable=False, default="vi_json", server_default="vi_json")
     attribute_mappings_json = Column(Text, nullable=True)
     device_field_mappings_json = Column(Text, nullable=True)
     visible_fields_json = Column(Text, nullable=True)

@@ -35,6 +35,7 @@ class ConfigUpdate(BaseModel):
     writeback_sysid: bool = False
     sysid_field_key: int | None = Field(None, ge=-2147483648, le=2147483647)
     read_sysid: bool = False
+    custom_attribute_read_method: str = Field("vi_json", pattern="^(vi_json|soap)$")
     auto_scan_enabled: bool | None = None
     scan_interval_minutes: int | None = Field(None, ge=5, le=10080)
     attribute_mappings: dict[str, str] = Field(default_factory=dict, max_length=64)
@@ -69,6 +70,7 @@ def _response(row):
             "verify_tls": row.verify_tls if row else True, "writeback_sysid": bool(row and row.writeback_sysid), "visible_fields": visible_fields(row),
             "sysid_field_key": row.sysid_field_key if row else None,
             "read_sysid": bool(row and row.read_sysid), "attribute_mappings": attribute_mappings(row),
+            "custom_attribute_read_method": row.custom_attribute_read_method if row and row.custom_attribute_read_method in ("vi_json", "soap") else "vi_json",
             "device_field_mappings": device_field_mappings(row),
             "auto_scan_enabled": bool(row and row.auto_scan_enabled),
             "scan_interval_minutes": (row.scan_interval_minutes or 60) if row else 60,
@@ -121,6 +123,7 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         row.sysid_field_key = None if changed_target else data.sysid_field_key
         row.writeback_sysid = data.writeback_sysid
         row.read_sysid = data.read_sysid
+        row.custom_attribute_read_method = data.custom_attribute_read_method
         import re
         if any(not re.fullmatch(r"-?\d{1,10}", k) or not v.strip() or len(v) > 100 for k, v in data.attribute_mappings.items()):
             raise HTTPException(400, "Invalid custom attribute mapping")
@@ -178,7 +181,8 @@ def _client(row):
     try:
         return VsphereClient(row.endpoint, row.username, decrypt_secret(row.encrypted_secret),
                              verify_tls=row.verify_tls, fields=visible_fields(row),
-                             attribute_keys=set(attribute_mappings(row)) | set(device_field_mappings(row)) | ({str(row.sysid_field_key)} if row.read_sysid and row.sysid_field_key is not None else set()))
+                             attribute_keys=set(attribute_mappings(row)) | set(device_field_mappings(row)) | ({str(row.sysid_field_key)} if row.read_sysid and row.sysid_field_key is not None else set()),
+                             custom_attribute_read_method=row.custom_attribute_read_method)
     except (ValueError, VsphereError):
         raise HTTPException(400, "Invalid vSphere settings or stored credential; re-enter the password") from None
 
