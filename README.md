@@ -116,9 +116,11 @@ The screenshots below use sanitized demo data with documentation IP ranges and e
 |---|---|
 | ![LanLens SNMP counter trends](docs/screenshots/lanlens-snmp-counter-trends.png) | ![LanLens feature controls](docs/screenshots/lanlens-settings-features.png) |
 
-| Applications inventory | VMware / vSphere inventory |
+| Applications inventory | Custom dashboards |
 |---|---|
-| ![LanLens applications inventory](docs/screenshots/lanlens-applications-inventory.png) | See the [vSphere discovery guide](docs/vsphere-discovery.md) for the guarded inventory workflow. |
+| ![LanLens applications inventory](docs/screenshots/lanlens-applications-inventory.png) | ![LanLens custom dashboards](docs/screenshots/lanlens-custom-dashboards.png) |
+
+For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](docs/vsphere-discovery.md).
 
 ---
 
