@@ -135,6 +135,21 @@ class WindowsAgentTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_only_revoked_enrollment_tokens_can_be_removed(self):
+        from backend.routers.agents import delete_revoked_enrollment_token
+        db = self.Session()
+        try:
+            active = AgentEnrollmentToken(name="active", token_hash=_sha256("d" * 32))
+            revoked = AgentEnrollmentToken(name="revoked", token_hash=_sha256("e" * 32), revoked_at=datetime.utcnow())
+            db.add_all([active, revoked]); db.commit()
+            with self.assertRaises(HTTPException) as raised:
+                delete_revoked_enrollment_token(active.id, db, None)
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertEqual(delete_revoked_enrollment_token(revoked.id, db, None).status_code, 204)
+            self.assertIsNone(db.get(AgentEnrollmentToken, revoked.id))
+        finally:
+            db.close()
+
     def test_server_controls_enrolled_agent_reporting_interval(self):
         from backend.routers.deep_scan import AgentReportIntervalUpdate, get_agent_status, update_agent_report_interval
         db = self.Session()

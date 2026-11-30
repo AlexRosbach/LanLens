@@ -16,4 +16,5 @@ export const agentsApi = {
   createToken: (data: { name: string; expires_in_minutes: number | null }) =>
     apiClient.post<CreatedEnrollmentToken>('/agents/enrollment-tokens', data),
   revokeToken: (id: number) => apiClient.post<EnrollmentToken>(`/agents/enrollment-tokens/${id}/revoke`),
+  deleteRevokedToken: (id: number) => apiClient.delete(`/agents/enrollment-tokens/${id}`),
 }

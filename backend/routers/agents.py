@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_
@@ -105,6 +105,21 @@ def revoke_enrollment_token(
         db.commit()
         db.refresh(token)
     return _token_response(token)
+
+
+@router.delete("/enrollment-tokens/{token_id}", status_code=204)
+def delete_revoked_enrollment_token(
+    token_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user),
+) -> Response:
+    """Remove historical revoked tokens without allowing active credentials to vanish."""
+    token = db.query(AgentEnrollmentToken).filter(AgentEnrollmentToken.id == token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Enrollment token not found")
+    if token.revoked_at is None:
+        raise HTTPException(status_code=409, detail="Only revoked enrollment tokens can be deleted")
+    db.delete(token)
+    db.commit()
+    return Response(status_code=204)
 
 
 class AgentEnrollRequest(BaseModel):

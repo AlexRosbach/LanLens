@@ -89,6 +89,10 @@ try {
     try { await agentsApi.revokeToken(id); await refresh(); toast.success(disablesAgent ? (german ? 'Agent gesperrt' : 'Agent disabled') : (german ? 'Token widerrufen' : 'Installation token revoked')) }
     catch { toast.error('Could not revoke token') }
   }
+  async function removeRevoked(id: number) {
+    try { await agentsApi.deleteRevokedToken(id); await refresh(); toast.success(german ? 'Widerrufenes Token entfernt' : 'Revoked token removed') }
+    catch (error: any) { toast.error(error.response?.data?.detail || (german ? 'Token konnte nicht entfernt werden' : 'Could not remove token')) }
+  }
   async function copy() { await navigator.clipboard.writeText(command); toast.success('Installation command copied') }
 
   return <div className="space-y-5">
@@ -121,6 +125,6 @@ try {
     </div>}
     <div className="space-y-2"><h3 className="font-semibold text-text-base">Installation tokens</h3>
       <p className="text-xs text-text-muted">{german ? 'Das Ablaufdatum gilt nur für die Registrierung und stoppt keinen bereits installierten Agent. „Agent sperren“ verhindert dagegen weitere Berichte. Für eine erneute Registrierung danach einen neuen Installationsbefehl erstellen.' : 'Token expiration only limits enrollment and does not stop an installed agent. Disable agent rejects further reports. To register it again afterwards, create a new installation command.'}</p>
-      {tokens.length === 0 ? <p className="text-sm text-text-subtle">No installation tokens yet.</p> : tokens.map((token) => <div key={token.id} className="rounded-lg border border-border bg-surface2 p-3 flex items-center justify-between gap-3"><div><p className="text-sm font-medium text-text-base">{token.name}</p><p className="text-xs text-text-subtle">{token.revoked_at ? 'Revoked' : token.last_used_at ? 'Used (agent enrolled)' : token.expires_at ? `Expires ${new Date(token.expires_at).toLocaleString()}` : 'Never expires'}</p></div>{!token.revoked_at && <Button size="sm" variant="ghost" onClick={() => revoke(token.id)}><span className="text-danger">{token.last_used_at ? (german ? 'Agent sperren' : 'Disable agent') : (german ? 'Token widerrufen' : 'Revoke token')}</span></Button>}</div>)}</div>
+      {tokens.length === 0 ? <p className="text-sm text-text-subtle">No installation tokens yet.</p> : tokens.map((token) => <div key={token.id} className="rounded-lg border border-border bg-surface2 p-3 flex items-center justify-between gap-3"><div><p className="text-sm font-medium text-text-base">{token.name}</p><p className="text-xs text-text-subtle">{token.revoked_at ? (german ? 'Widerrufen' : 'Revoked') : token.last_used_at ? 'Used (agent enrolled)' : token.expires_at ? `Expires ${new Date(token.expires_at).toLocaleString()}` : 'Never expires'}</p></div>{token.revoked_at ? <Button size="sm" variant="ghost" onClick={() => removeRevoked(token.id)}><span className="text-danger">{german ? 'Entfernen' : 'Remove'}</span></Button> : <Button size="sm" variant="ghost" onClick={() => revoke(token.id)}><span className="text-danger">{token.last_used_at ? (german ? 'Agent sperren' : 'Disable agent') : (german ? 'Token widerrufen' : 'Revoke token')}</span></Button>}</div>)}</div>
   </div>
 }
