@@ -277,21 +277,21 @@ test('settings groups routine jobs, lifecycle, and network discovery separately'
 
   await page.goto('/settings')
 
-  await expect(page.getByRole('button', { name: 'Automation' })).toBeVisible()
-  await page.getByRole('button', { name: 'Automation' }).click()
+  await expect(page.getByRole('button', { name: 'Settings area: Automation' })).toBeVisible()
+  await page.getByRole('button', { name: 'Settings area: Automation' }).click()
   await expect(page.getByRole('heading', { name: 'Automation', exact: true }).first()).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Device retention' })).not.toBeVisible()
   await expect(page.getByRole('heading', { name: 'Passive discovery background job' })).not.toBeVisible()
 
   await page.screenshot({ path: testInfo.outputPath('settings-automation.png'), fullPage: false })
 
-  await page.getByRole('button', { name: 'Lifecycle' }).click()
+  await page.getByRole('button', { name: 'Settings section: Lifecycle' }).click()
   await expect(page.getByRole('heading', { name: 'Device lifecycle' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Device retention' })).toBeVisible()
 
   await page.screenshot({ path: testInfo.outputPath('settings-lifecycle.png'), fullPage: false })
 
-  await page.getByRole('button', { name: 'Network Discovery' }).click()
+  await page.getByRole('button', { name: 'Settings area: Network Discovery' }).click()
   await expect(page.getByRole('heading', { name: 'Address ranges' })).toBeVisible()
   await expect(page.getByText('DHCP range 1')).toBeVisible()
   await expect(page.getByText('DHCP range 2')).toBeVisible()
@@ -326,7 +326,8 @@ test('settings groups routine jobs, lifecycle, and network discovery separately'
   await page.getByRole('heading', { name: 'Port Scan Range' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('settings-port-scan-cadence.png'), fullPage: false })
 
-  await page.getByRole('button', { name: 'Notifications' }).click()
+  await page.getByRole('button', { name: 'Settings area: Automation' }).click()
+  await page.getByRole('button', { name: 'Settings section: Notifications' }).click()
   await expect(page.getByRole('heading', { name: 'Notification rules' })).toBeVisible()
   await expect(page.getByTitle('Master switch for creating and delivering this notification event.')).toBeVisible()
   await expect(page.getByText('Device goes offline').first()).toBeVisible()
@@ -411,7 +412,8 @@ test('settings debug tab filters diagnostics and cmdb mapping is collapsible', a
   })
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Debug' }).click()
+  await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
+  await page.getByRole('button', { name: 'Settings section: Debug' }).click()
   await expect(page.getByRole('heading', { name: 'Debug logs' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'edge-fw-01' })).toBeVisible()
   await expect(page.getByText('match-only')).toBeVisible()
@@ -419,7 +421,7 @@ test('settings debug tab filters diagnostics and cmdb mapping is collapsible', a
   await expect(page.getByText('CMDB-0042')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('settings-debug-tab.png'), fullPage: false })
 
-  await page.getByRole('button', { name: 'CMDB' }).click()
+  await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
   await expect(page.getByText('Field mapping')).toBeVisible()
   await expect(page.locator('td', { hasText: 'Hostname' })).not.toBeVisible()
   await page.getByRole('button', { name: 'Expand' }).click()

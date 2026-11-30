@@ -5,6 +5,10 @@ All notable changes to this project should be documented in this file.
 ## Unreleased
 
 ### New Features
+- Simplified the Settings navigation into four clear areas — System, Network
+  Discovery, Automation and Inventory tools — with a contextual second row for
+  related pages. All existing settings remain available without a crowded
+  one-line tab strip.
 - Added multi-select and bulk deletion to the device dashboard so accidental
   discovery results can be removed in one confirmed action.
 - Added ascending and descending segment sorting by starting IP address, name,

@@ -99,7 +99,7 @@ For built-in HTTPS in host-network deployments, open **Settings → System → H
 
 ### Optional Advanced View
 
-LanLens keeps expert modules hidden by default. Enable **Settings → Features → Advanced View** when the installation needs CMDB/i-doit, Services, DHCP Monitor, Network Topology, TLS checks, ping history, Scan Nodes, SNMP, passive discovery, debug tools or build metadata.
+LanLens keeps expert modules hidden by default. In Settings, first open **System** and then **Features** to enable **Advanced View** when the installation needs CMDB/i-doit, Services, DHCP Monitor, Network Topology, TLS checks, ping history, Scan Nodes, SNMP, passive discovery, debug tools or build metadata. Settings are organized into System, Network Discovery, Automation and Inventory tools; a contextual second row keeps related detailed pages together without overwhelming the main navigation.
 
 ---
 
