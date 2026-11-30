@@ -1,0 +1,102 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import Card from '../components/ui/Card'
+import Button from '../components/ui/Button'
+import Input from '../components/ui/Input'
+import Spinner from '../components/ui/Spinner'
+import { dashboardsApi, type CustomDashboard, type DashboardPreview, type DeviceFilterRule, type FilterOperator, type SavedDeviceQuery } from '../api/dashboards'
+
+const FIELDS = [
+  ['label', 'Label'], ['hostname', 'Hostname'], ['preferred_name', 'Preferred name'], ['ip_address', 'IP address'], ['mac_address', 'MAC address'],
+  ['device_class', 'Device class'], ['vendor', 'Vendor'], ['vendor_override', 'Manufacturer override'], ['purpose', 'Purpose'], ['description', 'Description'],
+  ['location', 'Location'], ['responsible', 'Responsible'], ['password_location', 'Password location'], ['os_info', 'Operating system'], ['kernel_version', 'Kernel version'],
+  ['asset_tag', 'Asset tag'], ['notes', 'Notes'], ['cmdb_id', 'CMDB ID'], ['segment_id', 'Segment ID'], ['id', 'Device ID'],
+  ['is_online', 'Online'], ['is_registered', 'Registered'], ['is_archived', 'Archived'], ['ignored', 'Ignored'], ['notifications_muted', 'Notifications muted'], ['idoit_sync_enabled', 'i-doit sync enabled'],
+  ['first_seen', 'First seen'], ['last_seen', 'Last seen'], ['archived_at', 'Archived at'],
+] as const
+const BOOLEAN_FIELDS = new Set(['is_online', 'is_registered', 'is_archived', 'ignored', 'notifications_muted', 'idoit_sync_enabled'])
+const DATE_FIELDS = new Set(['first_seen', 'last_seen', 'archived_at'])
+const NUMBER_FIELDS = new Set(['id', 'segment_id'])
+const OPERATORS: Array<[FilterOperator, string]> = [
+  ['contains', 'contains'], ['not_contains', 'does not contain'], ['is', 'is'], ['is_not', 'is not'], ['starts_with', 'starts with'], ['ends_with', 'ends with'],
+  ['is_empty', 'is empty'], ['is_not_empty', 'is not empty'], ['gt', 'is greater than'], ['gte', 'is at least'], ['lt', 'is less than'], ['lte', 'is at most'], ['in', 'is one of'],
+]
+
+const emptyRule = (): DeviceFilterRule => ({ field: 'is_online', operator: 'is', value: true })
+
+export default function CustomDashboards() {
+  const [dashboards, setDashboards] = useState<CustomDashboard[]>([])
+  const [queries, setQueries] = useState<SavedDeviceQuery[]>([])
+  const [selected, setSelected] = useState<CustomDashboard | null>(null)
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [filters, setFilters] = useState<DeviceFilterRule[]>([emptyRule()])
+  const [preview, setPreview] = useState<DashboardPreview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [queryName, setQueryName] = useState('')
+
+  const dirty = useMemo(() => name.trim().length > 0, [name])
+  const load = async () => {
+    setLoading(true)
+    try {
+      const [nextDashboards, nextQueries] = await Promise.all([dashboardsApi.list(), dashboardsApi.listQueries()])
+      setDashboards(nextDashboards); setQueries(nextQueries)
+    } catch { toast.error('Could not load custom dashboards') } finally { setLoading(false) }
+  }
+  useEffect(() => { void load() }, [])
+
+  const choose = async (dashboard: CustomDashboard) => {
+    setSelected(dashboard); setName(dashboard.name); setDescription(dashboard.description || ''); setFilters(dashboard.filters.length ? dashboard.filters : [])
+    try { setPreview(await dashboardsApi.previewSaved(dashboard.id)) } catch { toast.error('Could not load dashboard results') }
+  }
+  const newDashboard = () => { setSelected(null); setName(''); setDescription(''); setFilters([emptyRule()]); setPreview(null) }
+  const updateRule = (index: number, patch: Partial<DeviceFilterRule>) => setFilters(current => current.map((rule, i) => i === index ? { ...rule, ...patch } : rule))
+  const runPreview = async () => {
+    try { setPreview(await dashboardsApi.preview(filters)) } catch (error: any) { toast.error(error?.response?.data?.detail || 'The filter is not valid') }
+  }
+  const saveDashboard = async () => {
+    if (!name.trim()) return toast.error('Give the dashboard a name')
+    setSaving(true)
+    try {
+      const payload = { name: name.trim(), description: description.trim() || undefined, filters }
+      const saved = selected ? await dashboardsApi.update(selected.id, payload) : await dashboardsApi.create(payload)
+      setSelected(saved); await load(); await runPreview(); toast.success(selected ? 'Dashboard updated' : 'Dashboard saved')
+    } catch (error: any) { toast.error(error?.response?.data?.detail || 'Could not save dashboard') } finally { setSaving(false) }
+  }
+  const saveQuery = async () => {
+    if (!queryName.trim()) return toast.error('Give the saved filter a name')
+    try { await dashboardsApi.createQuery({ name: queryName.trim(), filters }); setQueryName(''); await load(); toast.success('Filter saved') } catch (error: any) { toast.error(error?.response?.data?.detail || 'Could not save filter') }
+  }
+  const deleteSelected = async () => {
+    if (!selected || !window.confirm(`Delete dashboard “${selected.name}”?`)) return
+    await dashboardsApi.remove(selected.id); newDashboard(); await load(); toast.success('Dashboard removed')
+  }
+  const selectQuery = async (query: SavedDeviceQuery) => {
+    setFilters(query.filters)
+    try { setPreview(await dashboardsApi.preview(query.filters)) } catch { toast.error('The saved filter is not valid') }
+  }
+
+  if (loading) return <div className="flex justify-center py-16"><Spinner size="lg" /></div>
+  return <div className="flex flex-col gap-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h1 className="text-2xl font-bold text-text-base">Custom dashboards</h1><p className="mt-1 text-sm text-text-subtle">Build Jira-style device filters, preview them live, and save them as reusable dashboards.</p></div>
+      <Button onClick={newDashboard}>New dashboard</Button>
+    </div>
+    <div className="grid gap-5 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <Card className="h-fit"><div className="flex items-center justify-between"><h2 className="font-semibold text-text-base">Saved dashboards</h2><span className="text-xs text-text-subtle">{dashboards.length}</span></div>
+        <div className="mt-3 flex flex-col gap-1">{dashboards.length === 0 ? <p className="py-3 text-sm text-text-subtle">No saved dashboards yet.</p> : dashboards.map(dashboard => <button key={dashboard.id} onClick={() => void choose(dashboard)} className={`rounded-lg px-3 py-2.5 text-left transition-colors ${selected?.id === dashboard.id ? 'bg-primary-dim text-primary' : 'hover:bg-surface2 text-text-base'}`}><span className="block text-sm font-medium">{dashboard.name}</span>{dashboard.description && <span className="mt-0.5 block truncate text-xs text-text-subtle">{dashboard.description}</span>}</button>)}</div>
+        <div className="mt-5 border-t border-border pt-4"><h3 className="text-xs font-semibold uppercase tracking-wide text-text-subtle">Saved filters</h3>{queries.length === 0 ? <p className="mt-2 text-xs text-text-subtle">Save a filter below to reuse it.</p> : <div className="mt-2 flex flex-wrap gap-2">{queries.map(query => <span key={query.id} className="inline-flex items-center gap-1 rounded-md bg-surface2 px-2 py-1 text-xs"><button onClick={() => void selectQuery(query)} className="hover:text-primary">{query.name}</button><button aria-label={`Remove ${query.name}`} onClick={async () => { await dashboardsApi.removeQuery(query.id); await load() }} className="text-text-subtle hover:text-danger">×</button></span>)}</div>}</div>
+      </Card>
+      <div className="flex flex-col gap-5">
+        <Card><div className="grid gap-3 md:grid-cols-2"><div><label className="mb-1 block text-sm text-text-subtle">Dashboard name</label><Input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Production servers" /></div><div><label className="mb-1 block text-sm text-text-subtle">Description</label><Input value={description} onChange={e => setDescription(e.target.value)} placeholder="Optional context" /></div></div>
+          <div className="mt-5 flex items-center justify-between"><div><h2 className="font-semibold text-text-base">Filter builder</h2><p className="text-xs text-text-subtle">Every stored device field can be combined with AND logic.</p></div><button onClick={() => setFilters(current => [...current, emptyRule()])} className="rounded-lg border border-border px-3 py-1.5 text-sm text-text-muted hover:bg-surface2">+ Add filter</button></div>
+          <div className="mt-3 flex flex-col gap-2">{filters.length === 0 && <p className="rounded-lg bg-surface2 px-3 py-2 text-sm text-text-subtle">No filters: this dashboard includes every device.</p>}{filters.map((rule, index) => { const isBoolean = BOOLEAN_FIELDS.has(rule.field); const isEmpty = rule.operator === 'is_empty' || rule.operator === 'is_not_empty'; const inputType = DATE_FIELDS.has(rule.field) ? 'datetime-local' : NUMBER_FIELDS.has(rule.field) ? 'number' : 'text'; return <div key={index} className="grid gap-2 rounded-lg border border-border bg-surface2/50 p-2 md:grid-cols-[minmax(150px,1fr)_minmax(150px,1fr)_minmax(170px,1fr)_auto]"><select className="rounded-md border border-border bg-surface px-2 py-2 text-sm" value={rule.field} onChange={e => updateRule(index, { field: e.target.value, value: BOOLEAN_FIELDS.has(e.target.value) ? true : '' })}>{FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><select className="rounded-md border border-border bg-surface px-2 py-2 text-sm" value={rule.operator} onChange={e => updateRule(index, { operator: e.target.value as FilterOperator })}>{OPERATORS.filter(([operator]) => isBoolean ? ['is', 'is_not'].includes(operator) : !['gt','gte','lt','lte'].includes(operator) || DATE_FIELDS.has(rule.field) || NUMBER_FIELDS.has(rule.field)).map(([operator, label]) => <option key={operator} value={operator}>{label}</option>)}</select>{isEmpty ? <div className="px-2 py-2 text-sm text-text-subtle">No value needed</div> : isBoolean ? <select className="rounded-md border border-border bg-surface px-2 py-2 text-sm" value={String(rule.value)} onChange={e => updateRule(index, { value: e.target.value === 'true' })}><option value="true">Yes</option><option value="false">No</option></select> : <Input type={inputType} value={String(rule.value ?? '')} onChange={e => updateRule(index, { value: e.target.value })} placeholder={rule.operator === 'in' ? 'Value 1, Value 2' : 'Value'} /> }<button onClick={() => setFilters(current => current.filter((_, i) => i !== index))} className="px-2 text-text-subtle hover:text-danger" aria-label="Remove filter">×</button></div>})}</div>
+          <div className="mt-4 flex flex-wrap gap-2"><Button onClick={() => void runPreview()}>Run filter</Button><Button onClick={() => void saveDashboard()} loading={saving} disabled={!dirty}>Save dashboard</Button>{selected && <button onClick={() => void deleteSelected()} className="rounded-lg px-3 py-2 text-sm text-danger hover:bg-danger/10">Delete</button>}<div className="ml-auto flex gap-2"><Input value={queryName} onChange={e => setQueryName(e.target.value)} placeholder="Save filter as…" className="w-44" /><button onClick={() => void saveQuery()} className="rounded-lg border border-border px-3 py-2 text-sm text-text-muted hover:bg-surface2">Save filter</button></div></div>
+        </Card>
+        {preview && <><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['Matches', preview.total, 'text-text-base'], ['Online', preview.online, 'text-success'], ['Offline', preview.offline, 'text-danger'], ['Registered', preview.registered, 'text-primary']].map(([label, value, color]) => <Card key={String(label)} className="py-4"><p className="text-xs text-text-subtle">{label}</p><p className={`mt-1 text-2xl font-bold ${color}`}>{value}</p></Card>)}</div><Card><div className="flex items-center justify-between"><h2 className="font-semibold text-text-base">Filtered devices</h2><span className="text-xs text-text-subtle">Showing up to 500</span></div><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-border text-xs uppercase text-text-subtle"><tr><th className="px-2 py-2">Device</th><th className="px-2 py-2">IP</th><th className="px-2 py-2">Class</th><th className="px-2 py-2">Location</th><th className="px-2 py-2">Status</th></tr></thead><tbody>{preview.devices.map(device => <tr key={device.id} className="border-b border-border/60 hover:bg-surface2"><td className="px-2 py-2"><Link to={`/devices/${device.id}`} className="font-medium text-primary hover:underline">{device.name}</Link><span className="ml-2 text-xs text-text-subtle">{device.mac_address}</span></td><td className="px-2 py-2 text-text-muted">{device.ip_address || '—'}</td><td className="px-2 py-2 text-text-muted">{device.device_class}</td><td className="px-2 py-2 text-text-muted">{device.location || '—'}</td><td className={`px-2 py-2 font-medium ${device.is_online ? 'text-success' : 'text-danger'}`}>{device.is_online ? 'Online' : 'Offline'}</td></tr>)}{preview.devices.length === 0 && <tr><td colSpan={5} className="px-2 py-6 text-center text-text-subtle">No devices match this filter.</td></tr>}</tbody></table></div></Card></>}
+      </div>
+    </div>
+  </div>
+}

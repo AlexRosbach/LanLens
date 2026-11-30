@@ -16,6 +16,7 @@ interface UiSettingsState {
   showPingHistory: boolean
   showBuildInfo: boolean
   showDebugTools: boolean
+  showCustomDashboards: boolean
   showVsphere: boolean
   debugLogLevel: 'info' | 'warning' | 'error' | 'debug' | 'trace'
   appVersion: string
@@ -38,6 +39,7 @@ interface UiSettingsState {
   setShowPingHistory: (showPingHistory: boolean) => void
   setShowBuildInfo: (showBuildInfo: boolean) => void
   setShowDebugTools: (showDebugTools: boolean) => void
+  setShowCustomDashboards: (showCustomDashboards: boolean) => void
   setShowVsphere: (showVsphere: boolean) => void
   fetchUiSettings: () => Promise<void>
 }
@@ -74,6 +76,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
   showPingHistory: false,
   showBuildInfo: false,
   showDebugTools: false,
+  showCustomDashboards: false,
   showVsphere: false,
   debugLogLevel: 'warning',
   appVersion: '',
@@ -93,6 +96,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
     showTlsChecks: advancedViewEnabled && state.showTlsChecks,
     showPingHistory: advancedViewEnabled && state.showPingHistory,
     showDebugTools: advancedViewEnabled && state.showDebugTools,
+    showCustomDashboards: advancedViewEnabled && state.showCustomDashboards,
     showVsphere: advancedViewEnabled && state.showVsphere,
     ...normalizeFeatureGates({
       advancedViewEnabled,
@@ -139,6 +143,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
   setShowPingHistory: (showPingHistory) => set({ showPingHistory }),
   setShowBuildInfo: (showBuildInfo) => set({ showBuildInfo }),
   setShowDebugTools: (showDebugTools) => set({ showDebugTools }),
+  setShowCustomDashboards: (showCustomDashboards) => set({ showCustomDashboards }),
   setShowVsphere: (showVsphere) => set(state => ({showVsphere: state.advancedViewEnabled && showVsphere})),
 
   fetchUiSettings: async () => {
@@ -167,6 +172,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
         showPingHistory: settings.advanced_view_enabled && settings.show_ping_history,
         showBuildInfo: settings.show_build_info,
         showDebugTools: settings.advanced_view_enabled && settings.show_debug_tools,
+        showCustomDashboards: settings.advanced_view_enabled && settings.show_custom_dashboards,
         showVsphere: settings.advanced_view_enabled && settings.show_vsphere,
         debugLogLevel: settings.debug_log_level,
         appVersion: settings.app_version,

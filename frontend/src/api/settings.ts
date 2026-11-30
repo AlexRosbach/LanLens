@@ -104,6 +104,7 @@ export interface AllSettings {
   show_os_inference: boolean
   show_build_info: boolean
   show_debug_tools: boolean
+  show_custom_dashboards: boolean
   debug_log_level: 'info' | 'warning' | 'error' | 'debug' | 'trace'
   app_version: string
   build_code: string
@@ -272,6 +273,7 @@ export const settingsApi = {
     show_os_inference: boolean,
     show_build_info: boolean,
     show_debug_tools: boolean,
+    show_custom_dashboards: boolean,
     debug_log_level: 'info' | 'warning' | 'error' | 'debug' | 'trace',
     show_applications_nav?: boolean,
     show_vsphere?: boolean,
@@ -293,6 +295,7 @@ export const settingsApi = {
       show_os_inference,
       show_build_info,
       show_debug_tools,
+      show_custom_dashboards,
       debug_log_level,
     }).then((r) => r.data),
 

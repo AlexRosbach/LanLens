@@ -655,6 +655,32 @@ class DeviceView(Base):
     device = relationship("Device", back_populates="device_views")
 
 
+class SavedDeviceQuery(Base):
+    """A reusable, operator-defined filter over the device inventory."""
+    __tablename__ = "saved_device_queries"
+    __table_args__ = (Index("ix_saved_device_queries_name", "name"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    filters_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CustomDashboard(Base):
+    """A saved dashboard backed by a device-filter query."""
+    __tablename__ = "custom_dashboards"
+    __table_args__ = (Index("ix_custom_dashboards_name", "name"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    filters_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class Segment(Base):
     __tablename__ = "segments"
 

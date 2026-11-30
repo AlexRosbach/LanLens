@@ -36,6 +36,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use one enrollment token per endpoint. Revoking a token disables its enrolled agent; revoke the old token before re-enrolling. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
 - Optionally reconcile vCenter/vSphere inventory with existing devices, inspect guest hardware and map selected virtual infrastructure data without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
+- Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
 
 ### Integrate without exposing inventory
 

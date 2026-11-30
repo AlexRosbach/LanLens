@@ -4,6 +4,11 @@
 
 ### Inventory, CMDB and virtualization
 
+- Added an opt-in **Custom dashboards** module: build safe, Jira-style device
+  filters across documented inventory fields, preview the result, and save both
+  reusable queries and dashboards. The module is disabled by default under
+  Settings → Features.
+
 - Show compact Windows agent Operating System findings in collapsed Deep Scan
   cards rather than presenting a false empty state.
 - Restrict SNMP port statistics to devices configured as enabled SNMP switch

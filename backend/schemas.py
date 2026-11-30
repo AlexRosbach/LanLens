@@ -850,6 +850,7 @@ class UiSettings(BaseModel):
     show_os_inference: bool = False
     show_build_info: bool = False
     show_debug_tools: bool = False
+    show_custom_dashboards: bool = False
     debug_log_level: str = "warning"
 
 
@@ -971,6 +972,7 @@ class AllSettings(BaseModel):
     show_os_inference: bool = False
     show_build_info: bool = False
     show_debug_tools: bool = False
+    show_custom_dashboards: bool = False
     debug_log_level: str = "warning"
     app_version: str = ""
     build_code: str = ""
@@ -981,6 +983,77 @@ class AllSettings(BaseModel):
     https_configured: bool = False
     https_port: int = 7765
     https_redirect_http: bool = False
+
+
+# ── Custom dashboards ────────────────────────────────────────────────────────
+
+class DeviceFilterRule(BaseModel):
+    """One safe, declarative predicate used by saved queries and dashboards."""
+    field: str = Field(min_length=1, max_length=64)
+    operator: str = Field(default="contains", min_length=1, max_length=32)
+    value: Any = None
+
+
+class SavedDeviceQueryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=2000)
+    filters: List[DeviceFilterRule] = Field(default_factory=list, max_length=30)
+
+
+class SavedDeviceQueryUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=2000)
+    filters: List[DeviceFilterRule] | None = Field(default=None, max_length=30)
+
+
+class SavedDeviceQueryResponse(SavedDeviceQueryCreate):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CustomDashboardCreate(SavedDeviceQueryCreate):
+    pass
+
+
+class CustomDashboardUpdate(SavedDeviceQueryUpdate):
+    pass
+
+
+class CustomDashboardResponse(CustomDashboardCreate):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class DashboardDeviceResponse(BaseModel):
+    id: int
+    name: str
+    ip_address: str | None = None
+    mac_address: str
+    device_class: str
+    vendor: str | None = None
+    location: str | None = None
+    responsible: str | None = None
+    segment_id: int | None = None
+    is_online: bool
+    is_registered: bool
+    is_archived: bool
+    last_seen: datetime | None = None
+
+
+class DashboardPreviewResponse(BaseModel):
+    total: int
+    online: int
+    offline: int
+    registered: int
+    devices: List[DashboardDeviceResponse]
 
 
 class SmtpSettings(BaseModel):

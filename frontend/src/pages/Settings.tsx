@@ -465,6 +465,7 @@ export default function Settings() {
   const setShowPingHistory = useUiSettingsStore((state) => state.setShowPingHistory)
   const setShowBuildInfo = useUiSettingsStore((state) => state.setShowBuildInfo)
   const setShowDebugTools = useUiSettingsStore((state) => state.setShowDebugTools)
+  const setShowCustomDashboards = useUiSettingsStore((state) => state.setShowCustomDashboards)
   const idoitMappingState = useMemo(
     () => parseIdoitMapping(idoitConfig?.idoit_mapping_raw || '{}'),
     [idoitConfig?.idoit_mapping_raw]
@@ -489,6 +490,7 @@ export default function Settings() {
       setShowPingHistory(data.advanced_view_enabled && data.show_ping_history)
       setShowBuildInfo(data.show_build_info)
       setShowDebugTools(data.advanced_view_enabled && data.show_debug_tools)
+      setShowCustomDashboards(data.advanced_view_enabled && data.show_custom_dashboards)
       setTelegramTokenDirty(false)
       if (data.advanced_view_enabled && data.show_plugin_api && data.show_passive_discovery) {
         loadPassiveObservations().catch(() => {})
@@ -1579,6 +1581,7 @@ export default function Settings() {
         current.show_os_inference,
         current.show_build_info,
         current.show_debug_tools,
+        current.show_custom_dashboards,
         current.debug_log_level,
         current.show_applications_nav,
         current.show_vsphere,
@@ -1597,6 +1600,7 @@ export default function Settings() {
       setShowPingHistory(current.advanced_view_enabled && current.show_ping_history)
       setShowBuildInfo(current.show_build_info)
       setShowDebugTools(current.advanced_view_enabled && current.show_debug_tools)
+      setShowCustomDashboards(current.advanced_view_enabled && current.show_custom_dashboards)
       useUiSettingsStore.getState().setShowVsphere(current.advanced_view_enabled && current.show_vsphere)
       if (current.advanced_view_enabled) {
         if (current.show_cmdb_integrations) {
@@ -1666,6 +1670,7 @@ export default function Settings() {
             show_tls_checks: checked ? current.show_tls_checks : false,
             show_ping_history: checked ? current.show_ping_history : false,
             show_debug_tools: checked ? current.show_debug_tools : false,
+            show_custom_dashboards: checked ? current.show_custom_dashboards : false,
           }),
         },
         {
@@ -1682,6 +1687,14 @@ export default function Settings() {
           label: t('show_debug_tools'),
           description: t('show_debug_tools_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_debug_tools: checked }),
+        },
+        {
+          key: 'custom-dashboards',
+          checked: current.show_custom_dashboards,
+          disabled: !current.advanced_view_enabled,
+          label: 'Custom dashboards',
+          description: 'Create reusable device filters and save them as dashboard views.',
+          onChange: (checked: boolean) => setSettings({ ...current, show_custom_dashboards: checked }),
         },
       ],
     },

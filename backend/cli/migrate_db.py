@@ -1066,6 +1066,39 @@ def migrate():
             conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_time VARCHAR(5)"))
             print("Migration: added windows_agents.desired_schedule_time")
 
+        # ── v1.7.0 ── Saved device queries and custom dashboards ──────────
+        if IS_SQLITE and not _table_exists(conn, "saved_device_queries"):
+            conn.execute(text(
+                "CREATE TABLE saved_device_queries ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name VARCHAR(128) NOT NULL UNIQUE, description TEXT, "
+                "filters_json TEXT NOT NULL DEFAULT '[]', "
+                "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text("CREATE INDEX ix_saved_device_queries_name ON saved_device_queries(name)"))
+            conn.commit()
+            print("Migration: created saved_device_queries")
+        elif not IS_SQLITE:
+            print("Migration: saved_device_queries — skipped (non-SQLite, handled by create_all)")
+
+        if IS_SQLITE and not _table_exists(conn, "custom_dashboards"):
+            conn.execute(text(
+                "CREATE TABLE custom_dashboards ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name VARCHAR(128) NOT NULL UNIQUE, description TEXT, "
+                "filters_json TEXT NOT NULL DEFAULT '[]', "
+                "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text("CREATE INDEX ix_custom_dashboards_name ON custom_dashboards(name)"))
+            conn.commit()
+            print("Migration: created custom_dashboards")
+        elif not IS_SQLITE:
+            print("Migration: custom_dashboards — skipped (non-SQLite, handled by create_all)")
+
         conn.commit()
 
 
