@@ -467,8 +467,9 @@ public sealed class AgentServerForm : Form
         Text = T("Serverwechsel – LanLens Agent", "Change server – LanLens Agent"); Name = "AgentServerForm"; Icon = TrayUi.Logo();
         Font = new Font("Segoe UI", 9.5f); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(590, 500); MinimumSize = new Size(540, 440); StartPosition = FormStartPosition.CenterScreen;
-        _viewport = new Panel { Name = "ServerViewport", Dock = DockStyle.Fill, Padding = new Padding(22), AutoScroll = true };
-        _content = new Panel { Name = "ServerContent", Margin = Padding.Empty, Location = new Point(22, 22) };
+        Padding = new Padding(22);
+        _viewport = new Panel { Name = "ServerViewport", Dock = DockStyle.Fill, Padding = Padding.Empty, AutoScroll = true };
+        _content = new Panel { Name = "ServerContent", Margin = Padding.Empty, Location = Point.Empty };
         var root = _content;
         root.Controls.Add(TrayUi.Label("ChangeHeading", T("Mit einem neuen Server verbinden", "Connect to a new server"), true));
         root.Controls.Add(TrayUi.Label("ChangeHint", T("Die bisherige Verbindung bleibt erhalten, bis Registrierung und Geräteidentität am neuen Server geprüft wurden und die neue Konfiguration gespeichert ist.", "The current connection is kept until enrollment and device identity are verified with the new server and the new configuration is saved."), false));
@@ -509,7 +510,8 @@ public sealed class AgentServerForm : Form
             // This dialog has one explicitly measured column. Avoid AutoSize
             // and Min/MaxSize feedback while WinForms adds/removes scrollbars.
             // Width is stable whether the reserved vertical gutter is in use.
-            int width = Math.Max(1, _viewport.Width - _viewport.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
+            // Outer spacing belongs to Form.Padding, outside scroll coordinates.
+            int width = Math.Max(1, _viewport.Width - SystemInformation.VerticalScrollBarWidth);
             int top = 0;
             foreach (Control control in _content.Controls) {
                 int available = Math.Max(1, width - control.Margin.Horizontal);
@@ -536,8 +538,8 @@ public sealed class AgentServerForm : Form
                 top += height + control.Margin.Vertical;
             }
             int scrollTop = Math.Max(0, -_viewport.AutoScrollPosition.Y);
-            _content.SetBounds(_viewport.Padding.Left, _viewport.Padding.Top - scrollTop, width, top);
-            _viewport.AutoScrollMinSize = new Size(0, top + _viewport.Padding.Vertical);
+            _content.SetBounds(0, -scrollTop, width, top);
+            _viewport.AutoScrollMinSize = new Size(0, top);
             _viewport.AutoScrollPosition = new Point(0, scrollTop);
         } finally { _content.ResumeLayout(false); _viewport.ResumeLayout(true); _layingOut = false; }
     }
