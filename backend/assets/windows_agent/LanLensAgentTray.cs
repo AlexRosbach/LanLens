@@ -458,7 +458,7 @@ public sealed class AgentServerForm : Form
     private readonly Button _test, _apply, _cancel;
     private readonly Panel _viewport;
     private readonly Panel _content, _actions;
-    private bool _busy, _layingOut;
+    private bool _busy, _layingOut, _layoutQueued;
     public bool Succeeded { get; private set; }
     public bool OutcomeUnknown { get; private set; }
     public AgentServerForm(IAgentControlClient client, bool german)
@@ -488,20 +488,32 @@ public sealed class AgentServerForm : Form
         foreach (Control control in root.Controls) {
             control.Dock = DockStyle.None; control.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             var label = control as Label;
-            if (label != null) { label.AutoSize = false; label.TextChanged += delegate { LayoutContent(); }; label.FontChanged += delegate { LayoutContent(); }; }
+            if (label != null) { label.AutoSize = false; label.TextChanged += delegate { QueueLayoutContent(); }; label.FontChanged += delegate { QueueLayoutContent(); }; }
         }
         foreach (Button button in new[] { _test, _apply, _cancel }) {
-            button.TextChanged += delegate { LayoutContent(); };
-            button.VisibleChanged += delegate { LayoutContent(); };
+            button.TextChanged += delegate { QueueLayoutContent(); };
+            button.VisibleChanged += delegate { QueueLayoutContent(); };
         }
         _viewport.Controls.Add(_content); Controls.Add(_viewport);
-        _viewport.SizeChanged += delegate { LayoutContent(); };
+        _viewport.SizeChanged += delegate { QueueLayoutContent(); };
         LayoutContent();
         AcceptButton = _apply; CancelButton = _cancel;
         FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; _message.Text = T("Bitte warte auf die Bestätigung. Der Serverwechsel wird noch geprüft.", "Please wait for confirmation. The server change is still being checked."); } else _token.Clear(); };
-        Shown += async delegate { LayoutContent(); try { var reply = await _client.RequestAsync(TrayUi.Command("status")); if (!IsDisposed && _server.Text.Length == 0) _server.Text = TrayUi.Text(reply, "serverUrl"); } catch { } };
+        Shown += async delegate { QueueLayoutContent(); try { var reply = await _client.RequestAsync(TrayUi.Command("status")); if (!IsDisposed && _server.Text.Length == 0) _server.Text = TrayUi.Text(reply, "serverUrl"); } catch { } };
     }
     private string T(string de, string en) { return TrayUi.T(_german, de, en); }
+    private void QueueLayoutContent() {
+        if (_layoutQueued || IsDisposed || Disposing || !IsHandleCreated) return;
+        _layoutQueued = true;
+        try {
+            // A SizeChanged callback can run inside WinForms' suspended parent
+            // layout. Measure only after that pass, then refresh scroll extents.
+            BeginInvoke(new Action(delegate {
+                _layoutQueued = false;
+                if (!IsDisposed && !Disposing && IsHandleCreated) LayoutContent();
+            }));
+        } catch (InvalidOperationException) { _layoutQueued = false; }
+    }
     private void LayoutContent() {
         if (_layingOut || IsDisposed || _content == null || _trust == null || _actions == null) return;
         _layingOut = true;
@@ -541,7 +553,10 @@ public sealed class AgentServerForm : Form
             _content.SetBounds(0, -scrollTop, width, top);
             _viewport.AutoScrollMinSize = new Size(0, top);
             _viewport.AutoScrollPosition = new Point(0, scrollTop);
-        } finally { _content.ResumeLayout(false); _viewport.ResumeLayout(true); _layingOut = false; }
+        } finally { _content.ResumeLayout(false); _viewport.ResumeLayout(false); _layingOut = false; }
+        // AutoScrollMinSize does not request layout when its height is unchanged.
+        // Recompute DisplayRectangle from the final child bounds after a resize.
+        _viewport.PerformLayout();
     }
     protected override void WndProc(ref Message message) { if (message.Msg == TrayNative.ShowMessage) { Show(); WindowState = FormWindowState.Normal; Activate(); return; } base.WndProc(ref message); }
     protected override void Dispose(bool disposing) { if (disposing && Icon != null) Icon.Dispose(); base.Dispose(disposing); }

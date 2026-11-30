@@ -1089,8 +1089,8 @@ def migrate():
             ("update_build", text("ALTER TABLE windows_agents ADD COLUMN update_build VARCHAR(128)")),
             ("update_status", text("ALTER TABLE windows_agents ADD COLUMN update_status VARCHAR(16)")),
             ("update_error_code", text("ALTER TABLE windows_agents ADD COLUMN update_error_code VARCHAR(32)")),
-            ("update_requested_at", text("ALTER TABLE windows_agents ADD COLUMN update_requested_at TIMESTAMP")),
-            ("update_updated_at", text("ALTER TABLE windows_agents ADD COLUMN update_updated_at TIMESTAMP")),
+            ("update_requested_at", text("ALTER TABLE windows_agents ADD COLUMN update_requested_at TIMESTAMP NULL DEFAULT NULL")),
+            ("update_updated_at", text("ALTER TABLE windows_agents ADD COLUMN update_updated_at TIMESTAMP NULL DEFAULT NULL")),
         ):
             if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", column):
                 conn.execute(statement)
