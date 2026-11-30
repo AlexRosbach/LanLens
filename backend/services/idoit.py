@@ -1145,6 +1145,11 @@ def _split_windows_os_edition(title: str) -> tuple[str, str | None]:
     if match.group("n"):
         variant += " N"
     variant = {"Professional": "Pro"}.get(variant, variant)
+    # i-doit installations commonly expose Windows Server Standard as a full
+    # Operating System object, not as an Application Variant. Keep that edition
+    # in the object title so the OS category's Variant field remains empty.
+    if variant == "Standard":
+        return title, None
     return re.sub(r"\s+", " ", match.group("product")).strip(), variant
 
 

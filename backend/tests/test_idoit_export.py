@@ -1885,22 +1885,23 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
 
     def test_windows_os_edition_is_separate_from_product_and_build(self):
         from backend.services.idoit import _operating_system_assignment
-        for edition in ("Standard", "Datacenter", "Essentials"):
+        for edition in ("Datacenter", "Essentials"):
             result = _operating_system_assignment("Microsoft Windows Server 2025 " + edition + " 10.0.26100")
             self.assertEqual(result["title"], "Windows Server 2025")
             self.assertEqual(result["assigned_variant"], edition)
             self.assertEqual(result["assigned_version"], "10.0.26100")
         self.assertEqual(_operating_system_assignment("Red Hat Enterprise Linux 9.4")["title"], "Red Hat Enterprise Linux 9.4")
 
-    def test_windows_server_caption_without_nt_build_uses_release_year_as_assignment_version(self):
+    def test_windows_standard_remains_an_os_title_without_variant(self):
+        from backend.services.idoit import _operating_system_assignment
+        result = _operating_system_assignment("Microsoft Windows Server 2025 Standard 10.0.26100")
+        self.assertEqual(result["title"], "Microsoft Windows Server 2025 Standard 10.0.26100")
+        self.assertNotIn("assigned_variant", result)
+
+    def test_windows_server_standard_caption_without_nt_build_has_no_variant(self):
         from backend.services.idoit import _operating_system_assignment
         result = _operating_system_assignment("Microsoft Windows Server 2022 Standard")
-        self.assertEqual(result, {
-            "title": "Windows Server 2022",
-            "assigned_variant": "Standard",
-            "detected_title": "Microsoft Windows Server 2022 Standard",
-            "assigned_version": "2022",
-        })
+        self.assertEqual(result, {"title": "Microsoft Windows Server 2022 Standard", "assigned_version": "2022"})
 
     async def test_canonical_os_resolver_excludes_edition_objects(self):
         class Client(IdoitClient):
