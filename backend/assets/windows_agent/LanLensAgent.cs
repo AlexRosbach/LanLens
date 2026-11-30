@@ -995,8 +995,15 @@ public sealed class AgentControlPipe : IDisposable
                 byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(response) + "\n");
                 if (bytes.Length > 65536) throw new InvalidDataException("Control reply too large");
                 if (!pipe.WriteAsync(bytes, 0, bytes.Length).Wait(5000)) throw new IOException("Control write timed out");
+                // DisconnectNamedPipe discards unread buffered bytes. Clients
+                // close after reading the complete reply line; keep the pipe
+                // alive until that EOF, with a bound for uncooperative clients.
+                var finished = pipe.ReadAsync(new byte[1], 0, 1);
+                if (!finished.Wait(5000)) throw new IOException("Control client did not finish reading");
             } catch { if (_stopping) return; }
-            finally { try { if (pipe.IsConnected) pipe.Disconnect(); } catch { } }
+            // Read EOF marks IsConnected false, but the server instance still
+            // needs Disconnect before it can accept its next client.
+            finally { try { pipe.Disconnect(); } catch { } }
         }
     }
     public void Dispose() { _stopping = true; foreach (var pipe in _listeners) { try { pipe.Dispose(); } catch { } } }

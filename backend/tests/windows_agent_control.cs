@@ -128,13 +128,14 @@ public static class LanLensControlTests
     {
         return new Dictionary<string, object> { { "command", "change_server" }, { "serverUrl", server.Address }, { "token", "new-fixture-enrollment-token-not-secret" }, { "trustUntrustedCertificate", true } };
     }
-    public static Dictionary<string, object> Pipe(string name, Dictionary<string, object> request)
+    public static Dictionary<string, object> Pipe(string name, Dictionary<string, object> request, int readDelayMilliseconds = 0)
     {
         using (var pipe = new NamedPipeClientStream(".", name, PipeAccessRights.ReadWrite, PipeOptions.Asynchronous, TokenImpersonationLevel.Impersonation, HandleInheritability.None)) {
             pipe.Connect(5000); uint pid;
             Check(GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) && pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id, "Fixture pipe identity check failed");
             byte[] bytes = Encoding.UTF8.GetBytes(LanLensControlFixtureServer.Json().Serialize(request) + "\n");
             Check(pipe.WriteAsync(bytes, 0, bytes.Length).Wait(5000), "Pipe write timed out");
+            if (readDelayMilliseconds > 0) Thread.Sleep(readDelayMilliseconds);
             using (var result = new MemoryStream()) {
                 var buffer = new byte[4096];
                 while (result.Length <= 65536) {
@@ -169,7 +170,7 @@ public static class LanLensControlTests
                     pipe.Start(); IntPtr token; Check(LogonUser(user, ".", password, 2, 0, out token), "Could not impersonate a standard control client");
                     try {
                         using (var identity = new WindowsIdentity(token)) using (identity.Impersonate()) {
-                            var status = Pipe(pipeName, Request("status"));
+                            var status = Pipe(pipeName, Request("status"), 150);
                             Check(Ok(status), "Standard user could not read status");
                             string serialized = LanLensControlFixtureServer.Json().Serialize(status); Check(!serialized.Contains(old.AgentSecret) && !serialized.Contains("agent_secret"), "Status exposed credentials");
                             var schedule = Request("set_schedule"); schedule["owner"] = "local"; schedule["schedule"] = new Dictionary<string, object> { { "mode", "interval" }, { "intervalMinutes", 17 }, { "days", new int[0] }, { "time", null } };
@@ -194,8 +195,8 @@ public static class LanLensControlTests
                     var central = Request("set_schedule"); central["owner"] = "server"; old.Interval = 23; Check(Ok(Pipe(pipeName, central)), "Central schedule was not fetched immediately");
                     Check(Convert.ToInt32(Read(directory)["interval_minutes"]) == 23, "Immediate settings endpoint was ignored");
                     old.Interval = 29; runtime.PollSettings(); Check(Convert.ToInt32(Read(directory)["interval_minutes"]) == 29 && old.Count("/api/agents/report") == 1, "Settings polling sent inventory or missed a changed central plan");
-                    var logs = Pipe(pipeName, Request("logs")); serialized = LanLensControlFixtureServer.Json().Serialize(logs);
-                    Check(Ok(logs) && serialized.Contains("device_id=7") && serialized.Contains("Report HTTP 200") && !serialized.Contains(old.AgentSecret), "Actionable report logs missing or not redacted");
+                    var logs = Pipe(pipeName, Request("logs")); string serializedLogs = LanLensControlFixtureServer.Json().Serialize(logs);
+                    Check(Ok(logs) && serializedLogs.Contains("device_id=7") && serializedLogs.Contains("Report HTTP 200") && !serializedLogs.Contains(old.AgentSecret), "Actionable report logs missing or not redacted");
                 }
             }
             // Legacy migration preserves an actual local choice, while a

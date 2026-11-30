@@ -118,7 +118,7 @@ function Invoke-LanLensInstallerRequest {
         $buffer = New-Object char[] 16385
         $count = $reader.ReadBlock($buffer, 0, $buffer.Length)
         if ($count -gt 16384) { throw 'LanLens response exceeds the permitted size.' }
-        New-Object string -ArgumentList (, $buffer), 0, $count
+        [string]::new($buffer, 0, $count)
       } finally { $reader.Dispose() }
     }
   } finally { $response.Dispose() }

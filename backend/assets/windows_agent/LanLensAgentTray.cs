@@ -456,7 +456,9 @@ public sealed class AgentServerForm : Form
     private readonly CheckBox _trust;
     private readonly Label _message;
     private readonly Button _test, _apply, _cancel;
-    private bool _busy;
+    private readonly Panel _viewport;
+    private readonly TableLayoutPanel _content;
+    private bool _busy, _layingOut;
     public bool Succeeded { get; private set; }
     public bool OutcomeUnknown { get; private set; }
     public AgentServerForm(IAgentControlClient client, bool german)
@@ -464,26 +466,54 @@ public sealed class AgentServerForm : Form
         _client = client; _german = german;
         Text = T("Serverwechsel – LanLens Agent", "Change server – LanLens Agent"); Name = "AgentServerForm"; Icon = TrayUi.Logo();
         Font = new Font("Segoe UI", 9.5f); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(590, 445); MinimumSize = new Size(540, 440); StartPosition = FormStartPosition.CenterScreen;
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22), ColumnCount = 1, AutoScroll = true };
+        ClientSize = new Size(590, 500); MinimumSize = new Size(540, 440); StartPosition = FormStartPosition.CenterScreen;
+        _viewport = new Panel { Name = "ServerViewport", Dock = DockStyle.Fill, Padding = new Padding(22), AutoScroll = true };
+        _content = new TableLayoutPanel { Name = "ServerContent", ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Location = new Point(22, 22) };
+        _content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var root = _content;
         root.Controls.Add(TrayUi.Label("ChangeHeading", T("Mit einem neuen Server verbinden", "Connect to a new server"), true));
         root.Controls.Add(TrayUi.Label("ChangeHint", T("Die bisherige Verbindung bleibt erhalten, bis Registrierung und Geräteidentität am neuen Server geprüft wurden und die neue Konfiguration gespeichert ist.", "The current connection is kept until enrollment and device identity are verified with the new server and the new configuration is saved."), false));
         root.Controls.Add(TrayUi.Label("NewServerCaption", T("HTTPS-Zielserver", "HTTPS server URL"), false));
         _server = new TextBox { Name = "NewServer", Dock = DockStyle.Fill, MaxLength = 2048, AccessibleName = T("Neuer HTTPS-Zielserver", "New HTTPS server URL") }; root.Controls.Add(_server);
         root.Controls.Add(TrayUi.Label("TokenCaption", T("Registrierungstoken des neuen Servers", "Enrollment token from the new server"), false));
         _token = new TextBox { Name = "EnrollmentToken", Dock = DockStyle.Fill, UseSystemPasswordChar = true, MaxLength = 512, AutoCompleteMode = AutoCompleteMode.None, AccessibleName = T("Registrierungstoken", "Enrollment token") }; root.Controls.Add(_token);
-        _trust = new CheckBox { Name = "TrustUntrustedCertificate", AutoSize = true, Dock = DockStyle.Fill, Text = T("Nicht vertrauenswürdiges Zertifikat für dieses Ziel bewusst zulassen", "Explicitly trust an untrusted certificate for this server"), Margin = new Padding(0, 12, 0, 8) }; root.Controls.Add(_trust);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+        _trust = new CheckBox { Name = "TrustUntrustedCertificate", AutoSize = false, Dock = DockStyle.Fill, Text = T("Nicht vertrauenswürdiges Zertifikat für dieses Ziel bewusst zulassen", "Explicitly trust an untrusted certificate for this server"), CheckAlign = ContentAlignment.TopLeft, TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0, 12, 0, 8) }; root.Controls.Add(_trust);
+        var buttons = new FlowLayoutPanel { Name = "ServerActions", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty };
         _test = TrayUi.Button("TestNewServer", T("Verbindung &prüfen", "&Test connection"), false); _test.Click += async delegate { await TestAsync(); };
         _apply = TrayUi.Button("ApplyServer", T("&Registrieren und wechseln", "&Enroll and switch"), true); _apply.Click += async delegate { if (Succeeded) Close(); else await ChangeAsync(); };
         _cancel = TrayUi.Button("CancelServer", T("&Abbrechen", "&Cancel"), false); _cancel.Click += delegate { Close(); };
         buttons.Controls.AddRange(new Control[] { _test, _apply, _cancel }); root.Controls.Add(buttons);
-        _message = TrayUi.Label("ServerResult", T("Der Token wird ausschließlich an den bestätigten lokalen Agent-Dienst übergeben.", "The token is sent only to the authenticated local agent service."), false); _message.ForeColor = TrayUi.Muted; root.Controls.Add(_message); Controls.Add(root);
+        _message = TrayUi.Label("ServerResult", T("Der Token wird ausschließlich an den bestätigten lokalen Agent-Dienst übergeben.", "The token is sent only to the authenticated local agent service."), false); _message.ForeColor = TrayUi.Muted; root.Controls.Add(_message);
+        _viewport.Controls.Add(_content); Controls.Add(_viewport);
+        _viewport.ClientSizeChanged += delegate { LayoutContent(); };
+        LayoutContent();
         AcceptButton = _apply; CancelButton = _cancel;
         FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; _message.Text = T("Bitte warte auf die Bestätigung. Der Serverwechsel wird noch geprüft.", "Please wait for confirmation. The server change is still being checked."); } else _token.Clear(); };
         Shown += async delegate { try { var reply = await _client.RequestAsync(TrayUi.Command("status")); if (!IsDisposed && _server.Text.Length == 0) _server.Text = TrayUi.Text(reply, "serverUrl"); } catch { } };
     }
     private string T(string de, string en) { return TrayUi.T(_german, de, en); }
+    private void LayoutContent() {
+        if (_layingOut || _content == null || _trust == null) return;
+        _layingOut = true;
+        _content.SuspendLayout();
+        try {
+            // Reserve a vertical scrollbar gutter even before one is needed.
+            // Never use DisplayRectangle.Width: it includes overflowing content
+            // and would let a long label widen the dialog's scrollable area.
+            int width = Math.Max(1, _viewport.ClientSize.Width - _viewport.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
+            _content.MinimumSize = new Size(width, 0);
+            _content.MaximumSize = new Size(width, 0);
+            _content.Width = width;
+            foreach (Control control in _content.Controls) {
+                int available = Math.Max(1, width - control.Margin.Horizontal);
+                if (control is FlowLayoutPanel) control.MinimumSize = new Size(available, 0);
+                control.MaximumSize = new Size(available, 0);
+            }
+            int textWidth = Math.Max(1, width - _trust.Margin.Horizontal - SystemInformation.MenuCheckSize.Width - 8);
+            var measured = TextRenderer.MeasureText(_trust.Text, _trust.Font, new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            _trust.Height = Math.Max(SystemInformation.MenuCheckSize.Height, measured.Height) + 6;
+        } finally { _content.ResumeLayout(true); _layingOut = false; }
+    }
     protected override void WndProc(ref Message message) { if (message.Msg == TrayNative.ShowMessage) { Show(); WindowState = FormWindowState.Normal; Activate(); return; } base.WndProc(ref message); }
     protected override void Dispose(bool disposing) { if (disposing && Icon != null) Icon.Dispose(); base.Dispose(disposing); }
     private void SetBusy(bool value) { _busy = value; _server.Enabled = _token.Enabled = _trust.Enabled = _test.Enabled = _apply.Enabled = _cancel.Enabled = !value; }

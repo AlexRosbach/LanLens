@@ -8,6 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Web.Extensio
 $source = @'
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.IO.Pipes;
 using System.Threading;
@@ -51,6 +52,35 @@ public static class TrayNativeTest
         var controls = parent.Controls.Find(name, true);
         if (controls.Length != 1) throw new Exception("Expected one control: " + name);
         return controls[0];
+    }
+    public static void AssertServerLayout(Form form) {
+        form.PerformLayout(); Application.DoEvents();
+        var viewport = (Panel)Find(form, "ServerViewport");
+        if (viewport.HorizontalScroll.Visible || viewport.AutoScrollPosition.X != 0)
+            throw new Exception("Server dialog requires horizontal scrolling");
+        foreach (string name in new[] { "ChangeHeading", "ChangeHint", "NewServerCaption", "NewServer", "TokenCaption", "EnrollmentToken", "TrustUntrustedCertificate", "TestNewServer", "ApplyServer", "CancelServer", "ServerResult" }) {
+            Control control = Find(form, name);
+            Rectangle bounds = viewport.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
+            if (bounds.Left < viewport.Padding.Left - 1 || bounds.Right > viewport.ClientSize.Width - viewport.Padding.Right + 1)
+                throw new Exception("Server dialog clips the sides of " + name);
+            if (control.Bottom > control.Parent.ClientSize.Height + 1)
+                throw new Exception("Server dialog clips a wrapped control: " + name);
+            var label = control as Label;
+            if (label != null && label.GetPreferredSize(new Size(label.Width, 0)).Height > label.Height + 1)
+                throw new Exception("Server dialog clips wrapped text: " + name);
+        }
+        var hint = Find(form, "ChangeHint");
+        if (hint.Height <= hint.Font.Height) throw new Exception("Server explanation did not wrap to the available width");
+        foreach (string name in new[] { "NewServer", "EnrollmentToken", "TrustUntrustedCertificate", "TestNewServer", "ApplyServer", "CancelServer" }) {
+            Control control = Find(form, name);
+            viewport.ScrollControlIntoView(control); Application.DoEvents();
+            Rectangle bounds = viewport.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
+            if (viewport.HorizontalScroll.Visible || viewport.AutoScrollPosition.X != 0 || bounds.Left < 0 || bounds.Right > viewport.ClientSize.Width)
+                throw new Exception("Focusing " + name + " shifts the dialog horizontally");
+            if (bounds.Top < 0 || bounds.Bottom > viewport.ClientSize.Height)
+                throw new Exception("Server action cannot be scrolled fully into view: " + name);
+        }
+        viewport.AutoScrollPosition = Point.Empty; Application.DoEvents();
     }
     public static int ImpostorReceivedBytes() {
         string name = "LanLensAgent.Tray.Test." + Guid.NewGuid().ToString("N");
@@ -207,7 +237,13 @@ try {
     Assert-Tray ($serverClient.Count('change_server') -eq 0 -and (Control $dialog 'EnrollmentToken').Text -eq 'too-short') 'An invalid token reached the service or was discarded before the user could correct it.'
     (Control $dialog 'EnrollmentToken').Clear()
     Assert-Tray ((Control $dialog 'EnrollmentToken').UseSystemPasswordChar -and -not (Control $dialog 'TrustUntrustedCertificate').Checked) 'Token visibility or TLS default is unsafe.'
+    [TrayNativeTest]::AssertServerLayout($dialog)
     Screenshot $dialog 'server-switch-en.png'
+    $normalDialogSize = $dialog.Size
+    $dialog.Size = $dialog.MinimumSize; Pump
+    [TrayNativeTest]::AssertServerLayout($dialog)
+    Screenshot $dialog 'server-switch-en-minimum.png'
+    $dialog.Size = $normalDialogSize; Pump
     (Control $dialog 'TestNewServer').PerformClick(); Pump
     Assert-Tray ($serverClient.Last('test_server')['trustUntrustedCertificate'] -eq $false) 'New-server test inherited an insecure TLS policy.'
     $serverClient.Reply = [TrayFixtureClient]::Parse('{"ok":false,"message":"New server rejected enrollment; existing configuration retained"}')
@@ -225,6 +261,17 @@ try {
     Assert-Tray ($dialog.Succeeded -and (Control $dialog 'ApplyServer').Text -eq '&Close') 'Successful server change did not reach its final state.'
     Assert-Tray ((Control $dialog 'EnrollmentToken').Text -eq '' -and -not (Control $dialog 'EnrollmentToken').Enabled) 'Successful server change left an editable token.'
 } finally { $dialog.Dispose() }
+
+$germanDialog = New-Object AgentServerForm((New-Object TrayFixtureClient), $true)
+try {
+    $germanDialog.Show(); Pump
+    [TrayNativeTest]::AssertServerLayout($germanDialog)
+    Screenshot $germanDialog 'server-switch-de.png'
+    $germanDialog.Size = $germanDialog.MinimumSize; Pump
+    (Control $germanDialog 'ApplyServer').PerformClick(); Pump
+    [TrayNativeTest]::AssertServerLayout($germanDialog)
+    Screenshot $germanDialog 'server-switch-de-minimum.png'
+} finally { $germanDialog.Dispose() }
 
 $lostClient = New-Object TrayFixtureClient
 $lost = New-Object AgentServerForm($lostClient, $false)
