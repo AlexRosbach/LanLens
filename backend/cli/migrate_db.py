@@ -116,6 +116,9 @@ def migrate():
             if not _column_exists(conn, "vsphere_connections", "last_scan_attempt_at"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN last_scan_attempt_at TIMESTAMP"))
                 conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_anchor_at"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_anchor_at TIMESTAMP"))
+                conn.commit()
             if not _column_exists(conn, "vsphere_connections", "visible_fields_json"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN visible_fields_json TEXT"))
                 conn.commit()

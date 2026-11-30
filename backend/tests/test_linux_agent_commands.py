@@ -1,4 +1,5 @@
 import importlib.util
+import sys
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -11,11 +12,12 @@ spec.loader.exec_module(agent)
 
 
 def test_agent_executes_argument_vectors_without_shell():
-    with patch.object(agent.subprocess, "run") as subprocess_run:
-        subprocess_run.return_value.stdout = "result\n"
-        assert agent.run(["ip", "addr", "show", "dev", "eth0;unexpected"]) == "result"
-        assert subprocess_run.call_args.args[0] == ["ip", "addr", "show", "dev", "eth0;unexpected"]
-        assert not subprocess_run.call_args.kwargs.get("shell", False)
+    assert agent.run([sys.executable, "-c", "import sys; print(sys.argv[1])", "eth0;unexpected"]) == "eth0;unexpected"
+
+
+def test_agent_bounds_collector_output_and_execution():
+    assert agent.run([sys.executable, "-c", "print('x' * 120001)"]) == ""
+    assert agent.run([sys.executable, "-c", "import time; time.sleep(2)"], timeout=0.05) == ""
 
 
 def test_agent_software_inventory_preserves_package_fields():

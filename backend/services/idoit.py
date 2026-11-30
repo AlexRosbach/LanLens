@@ -42,7 +42,9 @@ from .diagnostic_notifications import queue_diagnostic, application_failure_mess
 
 logger = logging.getLogger(__name__)
 idoit_sync_lock = asyncio.Lock()
-CATEGORY_SYNC_REVISION = 3
+CATEGORY_SYNC_REVISION = 4
+VMWARE_CPU_TITLE = "Virtual CPU [LanLens VMware]"
+VMWARE_CPU_SOURCE = "Source: LanLens VMware CPU inventory"
 
 
 def _safe_csv_cell(value: Any) -> Any:
@@ -1485,15 +1487,99 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
     return result
 
 
-def _container_entries(container_summary: Optional[str]) -> list[dict[str, Any]]:
-    if not container_summary:
-        return []
-    entries: list[dict[str, Any]] = []
-    for line in str(container_summary).splitlines()[:80]:
-        cleaned = line.strip().lstrip("- ").strip()
-        if cleaned:
-            entries.append({"title": cleaned[:255], "source": "LanLens deep scan"})
-    return entries or [{"title": "LanLens discovered container/software", "source": "LanLens deep scan"}]
+def _container_entries(raw: Any) -> list[dict[str, Any]]:
+    """Resolve image products, never container JSON/TSV or engine metadata as titles."""
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add_image(image: Any, name: Any = "") -> None:
+        if not isinstance(image, str):
+            return
+        image = image.strip()
+        if (not image or any(char.isspace() for char in image)
+                or re.fullmatch(r"(?:sha256:)?[a-fA-F0-9]{12,64}", image)):
+            return
+        product, separator, version = image.partition("@")
+        # A registry port is part of the product, not an image tag. Tagged
+        # digest references still use the repository as product and the
+        # immutable digest as version; the full reference remains evidence.
+        tail = product.rsplit("/", 1)[-1]
+        if ":" in tail:
+            product, tag = product.rsplit(":", 1)
+            if not separator:
+                version = tag
+        if not product or len(product) > 255 or len(version) > 255:
+            return
+        key = (product.casefold(), version)
+        entry = groups.setdefault(key, {"title": product, "source": "LanLens deep scan", "_evidence": set()})
+        if version:
+            entry["assigned_version"] = version
+        entry["_evidence"].add("Image: " + image)
+        names = name if isinstance(name, list) else [name]
+        for value in names:
+            if isinstance(value, str) and value.strip():
+                entry["_evidence"].add("Container: " + value.strip()[:255])
+
+    def visit(value: Any, depth: int = 0) -> None:
+        if depth > 4:
+            return
+        if isinstance(value, list):
+            for item in value[:2000]:
+                visit(item, depth + 1)
+            return
+        if isinstance(value, dict):
+            if isinstance(value.get("items"), list):
+                # Kubernetes-shaped, allowlisted pod inventory.
+                for pod in value["items"][:2000]:
+                    if not isinstance(pod, dict):
+                        continue
+                    metadata = pod.get("metadata") if isinstance(pod.get("metadata"), dict) else {}
+                    spec = pod.get("spec") if isinstance(pod.get("spec"), dict) else {}
+                    name = "/".join(str(metadata[key]) for key in ("namespace", "name") if metadata.get(key))
+                    for container in spec.get("containers", []) if isinstance(spec.get("containers"), list) else []:
+                        if isinstance(container, dict):
+                            add_image(container.get("image"), name)
+            else:
+                add_image(value.get("Image") or value.get("image"), value.get("Names") or value.get("Name") or value.get("name"))
+            return
+        if not isinstance(value, str):
+            return
+        try:
+            decoded = json.loads(value)
+        except (ValueError, TypeError):
+            decoded = None
+        if isinstance(decoded, (dict, list)):
+            visit(decoded, depth + 1)
+            return
+        for line in value.splitlines()[:2000]:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(("{", "[")):
+                try:
+                    visit(json.loads(line), depth + 1)
+                except (ValueError, TypeError):
+                    pass  # Truncated/invalid structured data is not a product.
+            elif "\t" in line:
+                parts = line.split("\t")
+                if len(parts) >= 3 and parts[0].lower() not in {"id", "container id"}:
+                    add_image(parts[1], parts[2])
+            else:
+                # Retain earlier plain product-name observations.
+                title = line.removeprefix("- ").strip()
+                if not any(char.isspace() for char in title) and any(char in title for char in ("/", ":", "@")):
+                    add_image(title)
+                    continue
+                if title and len(title) <= 255:
+                    groups.setdefault((title.casefold(), ""), {"title": title, "source": "LanLens deep scan", "_evidence": set()})
+
+    visit(raw)
+    result = []
+    for entry in groups.values():
+        evidence = entry.pop("_evidence")
+        if evidence:
+            entry["description"] = "\n".join(sorted(evidence))[:4000]
+        result.append(entry)
+    return result
 
 
 def _passive_discovery_filters(db: Optional[Session], device: Device) -> list[Any]:
@@ -1698,13 +1784,14 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     cpu_details = _cpu_details(cpu_raw)
     if vmware.get("cpu_count"):
         count = vmware["cpu_count"]
-        cpu_details.setdefault("title", f"{count} vCPU")
+        cpu_details.setdefault("title", VMWARE_CPU_TITLE)
         cpu_details["cores"] = count
         # Guest-reported processor models/clocks remain useful fallback data,
         # but their socket/core counts must not contradict provisioned vCPUs.
         description = [line for line in cpu_details.get("description", "").splitlines()
                        if not line.startswith(("Cores:", "Logical processors:", "Socket:"))]
         description.append(f"Virtual CPUs: {count} (VMware)")
+        description.insert(0, VMWARE_CPU_SOURCE)
         cpu_details["description"] = "\n".join(description)[:1000]
     memory_modules = _memory_entries(hw.get("physical_memory")) if hw.get("physical_memory") else []
     memory = hw.get("memory") or _first_finding_text(findings, [("hardware", "memory")], 1500)
@@ -1722,14 +1809,10 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         # disk index they correspond to, or reuse a VMDK UUID as a disk serial.
         disks = [{"Model": disk.get("label") or "Virtual disk", "Size": disk["capacity_bytes"],
                   "DeviceID": f"VMware disk {disk['disk_id']}"} for disk in vmware["disks"]]
-    containers = "\n".join(
-        text for text in [
-            _finding_text(findings, "container", "docker_containers", 2500),
-            _finding_text(findings, "container", "podman_containers", 2500),
-            _finding_text(findings, "container", "k3s_pods", 2500),
-            _finding_text(findings, "container", "docker_info", 1200),
-        ] if text
-    ) or None
+    containers = _container_entries([
+        entry["value"] for key in ("docker_containers", "podman_containers", "k3s_pods")
+        if isinstance(entry := findings.get("container", {}).get(key), dict) and entry.get("value")
+    ])
     hypervisor = "\n".join(
         text for text in [
             _finding_text(findings, "hypervisor", "kvm_vms", 2500),
@@ -1769,7 +1852,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "upnp_discovery": passive_discovery.get("upnp_discovery"),
         "passive_discovery": passive_discovery.get("passive_discovery"),
         "tls_certificates": _tls_certificate_entries(device),
-        "containers": _container_entries(containers),
+        "containers": containers,
         "hypervisor": hypervisor,
         "licenses": licenses,
         "relationships": _relationships_summary(db, device),
@@ -3320,6 +3403,20 @@ def _category_row_active(row):
     return str(status or "") in ("", "2", "C__RECORD_STATUS__NORMAL")
 
 
+def _is_vmware_cpu(data):
+    description = str(_plain_category_value(data.get("description")) or "")
+    return (_normalized_match_text(data.get("title")) == VMWARE_CPU_TITLE.casefold()
+            or VMWARE_CPU_SOURCE in description.splitlines())
+
+
+def _is_legacy_vmware_cpu(data):
+    """Only migrate the exact count-based rows generated by earlier LanLens."""
+    match = re.fullmatch(r"([1-9][0-9]*) vcpu", _normalized_match_text(data.get("title")))
+    return bool(match and str(_plain_category_value(data.get("description")) or "").strip()
+                == f"Virtual CPUs: {match.group(1)} (VMware)"
+                and _category_value_equal("cores", data.get("cores"), int(match.group(1))))
+
+
 def _category_identity_key(category, data):
     def text(field):
         return _normalized_match_text(data.get(field))
@@ -3337,6 +3434,8 @@ def _category_identity_key(category, data):
         marker = re.search(r"\[lanlens memory: (.+)\]$", title)
         return ("module", marker.group(1)) if marker else ("aggregate", title) if title == "system memory" else None
     if category == "C__CATG__CPU":
+        if _is_vmware_cpu(data):
+            return ("lanlens_vmware_cpu",)
         return (text("title") or text("type"),) if text("title") or text("type") else None
     if category == "C__CATG__CERTIFICATE":
         serial = _drive_serial(data.get("serial") or data.get("serial_number")).casefold()
@@ -3360,12 +3459,16 @@ def _matching_category_rows(category, rows, data, key):
         return [row for row in rows if _category_entry_id(row) == entry_id] if entry_id else []
     if category == "C__CATG__CPU":
         matches = []
+        wanted_title = _normalized_match_text(data.get("title") or data.get("type"))
+        vmware_cpu = _is_vmware_cpu(data)
         for row in rows:
             legacy = _decode_finding_value(_plain_category_value(row.get("description")))
             if isinstance(legacy, list) and len(legacy) == 1:
                 legacy = legacy[0]
             legacy_title = (legacy.get("Name") or legacy.get("name") or legacy.get("ModelName") or legacy.get("model_name")) if isinstance(legacy, dict) else None
-            if any(_normalized_match_text(value) == key[0] for value in (row.get("title"), row.get("type"), legacy_title)):
+            if ((vmware_cpu and (_is_vmware_cpu(row) or _is_legacy_vmware_cpu(row)))
+                    or any(_normalized_match_text(value) == wanted_title
+                           for value in (row.get("title"), row.get("type"), legacy_title))):
                 matches.append(row)
         return matches
     if category == "C__CATG__IP":
@@ -3405,6 +3508,44 @@ def _category_value_equal(field, current, expected):
         if field == "expire_date" and scalar(value)[:10] == want[:10]:
             return True
     return False
+
+
+def _merge_application_descriptions(left: Any, right: Any) -> Optional[str]:
+    """Combine generated evidence only; conflicting operator text stays ambiguous."""
+    lines = {line.strip() for text in (left, right) for line in str(text).splitlines() if line.strip()}
+    if any(not line.startswith(("Publisher: ", "Container: ", "Image: "))
+           and line != "LanLens container discovery" for line in lines):
+        return None
+    publishers = {_normalized_match_text(line.partition(":")[2]) for line in lines if line.startswith("Publisher: ")}
+    if len(publishers) > 1:
+        return None
+    return "\n".join(sorted(lines))[:4000]
+
+
+def _coalesce_application_assignments(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Alias titles may resolve to the same product/version; combine safe rows."""
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for index, entry in enumerate(entries):
+        key = _category_identity_key("C__CATG__APPLICATION", entry)
+        groups.setdefault(key if key is not None else ("unkeyed", index), []).append(entry)
+    result = []
+    for rows in groups.values():
+        merged: dict[str, Any] = {}
+        conflict = False
+        for row in rows:
+            for field, value in row.items():
+                if value in (None, ""):
+                    continue
+                if field not in merged or _category_value_equal(field, merged[field], value):
+                    merged.setdefault(field, value)
+                elif field == "description" and (combined := _merge_application_descriptions(merged[field], value)) is not None:
+                    merged[field] = combined
+                else:
+                    conflict = True
+        # Preserve every conflicting observation so normal identity preflight
+        # refuses all of them instead of choosing one or partially writing.
+        result.extend(rows if conflict else [merged])
+    return result
 
 
 def _category_payloads(fields: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -3637,13 +3778,14 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             if entry.get("application"):
                 categories.setdefault("C__CATG__APPLICATION", []).append(entry)
             elif entry.get("title"):
-                applications.append({"title": entry["title"], "description": "LanLens container discovery", "container": True})
+                applications.append({"title": entry["title"], "description": entry.get("description") or "LanLens container discovery",
+                                     "assigned_version": entry.get("assigned_version"), "container": True})
         details["detected_application_count"] = len(applications)
         application_entries: list[dict[str, Any]] = []
         application_details: list[dict[str, Any]] = []
         unmatched_application_titles: list[str] = []
         application_failures: list[dict] = []
-        application_names: dict[tuple, str] = {}
+        application_names: dict[tuple, list[str]] = {}
         for application in applications:
             if not isinstance(application, dict) or not application.get("title"):
                 continue
@@ -3661,7 +3803,10 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     if application.get(field) not in (None, ""):
                         assignment[field] = application[field]
                 application_entries.append(assignment)
-                application_names[(str(assignment["application"]), str(assignment.get("assigned_version", "")))] = title
+                identity = (str(assignment["application"]), str(assignment.get("assigned_version", "")))
+                aliases = application_names.setdefault(identity, [])
+                if title not in aliases:
+                    aliases.append(title)
             else:
                 unmatched_application_titles.append(str(application["title"]))
                 application_failures.append({"title": title, "version": str(application.get("assigned_version", "")), "reason": str(resolution.get("action", "match_required"))})
@@ -3669,6 +3814,8 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             existing_applications = categories.get("C__CATG__APPLICATION")
             existing_entries = existing_applications if isinstance(existing_applications, list) else ([existing_applications] if isinstance(existing_applications, dict) else [])
             categories["C__CATG__APPLICATION"] = [*existing_entries, *application_entries]
+        if categories.get("C__CATG__APPLICATION"):
+            categories["C__CATG__APPLICATION"] = _coalesce_application_assignments(categories["C__CATG__APPLICATION"])
         if getattr(client, "_application_catalog", None) is not None:
             application_run.update(catalog=client._application_catalog, complete=client._application_catalog_complete, debug=client.application_lookup_debug)
         if application_details:
@@ -3738,7 +3885,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 if category == "C__CATG__APPLICATION" and index < len(valid_entries) and result.get("status") in {"failed", "ambiguous", "partial", "verification_failed"}:
                     entry = valid_entries[index]
                     oid, version = str(entry.get("application", "")), str(entry.get("assigned_version", ""))
-                    application_failures.append({"title": application_names.get((oid, version), f"Application object {oid}"), "version": version, "reason": str(result.get("reason") or result.get("status"))})
+                    application_failures.append({"title": ", ".join(application_names.get((oid, version), [f"Application object {oid}"])), "version": version, "reason": str(result.get("reason") or result.get("status"))})
                 if result.get("status") == "ambiguous":
                     identity = result.get("identity")
                     sync_warnings.append(f"{category}: {result.get('reason', 'ambiguous identity')}" + (f" ({identity})" if identity else "") + "; no write performed")
@@ -3852,6 +3999,7 @@ async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual"
         "success": 0,
         "failure": 0,
         "skipped": 0,
+        "warnings": 0,
         "results": [],
     }
     application_run: dict = {}
@@ -3864,6 +4012,8 @@ async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual"
                 summary["skipped"] += 1
             elif result.get("upstream_write_performed"):
                 summary["success"] += 1
+                if result.get("status") == "synced_with_warnings" or result.get("warnings"):
+                    summary["warnings"] += 1
             else:
                 summary["failure"] += 1
             summary["results"].append(result)

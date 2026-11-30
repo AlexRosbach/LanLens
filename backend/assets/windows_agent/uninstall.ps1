@@ -9,6 +9,15 @@ if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
 $installDir = Join-Path $env:ProgramData 'LanLensAgent'
 $configFile = Join-Path $installDir 'agent.json'
 $registry = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LanLensAgent'
+$trayExeFile = Join-Path $installDir 'LanLensAgentTray.exe'
+foreach ($process in @(Get-Process -Name LanLensAgentTray -ErrorAction SilentlyContinue)) {
+    try {
+        if ($process.Path -and [string]::Equals([IO.Path]::GetFullPath($process.Path), [IO.Path]::GetFullPath($trayExeFile), [StringComparison]::OrdinalIgnoreCase)) {
+            $process.Kill()
+            if (-not $process.WaitForExit(10000)) { throw 'Timed out waiting for the LanLens tray companion to exit.' }
+        }
+    } finally { $process.Dispose() }
+}
 if (Get-Service LanLensAgent -ErrorAction SilentlyContinue) {
     Stop-Service LanLensAgent -Force
     & sc.exe delete LanLensAgent | Out-Null
@@ -64,12 +73,23 @@ if (-not $revoked) {
 }
 # Keep the uninstall script and app registration until all other owned files
 # have gone, so a locked executable does not leave a broken retry command.
-$ownedFiles = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log')
-foreach ($name in $ownedFiles) {
-    $path = Join-Path $installDir $name
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+function Remove-LanLensOwnedFiles {
+    $ownedFiles = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log')
+    foreach ($name in $ownedFiles) {
+        $path = Join-Path $installDir $name
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+    }
+    Get-ChildItem -LiteralPath $installDir -Filter 'agent-*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^agent-\d{4}-\d{2}-\d{2}\.log$' } | Remove-Item -Force -ErrorAction Stop
+    $traySettingsDir = Join-Path $installDir 'UserSettings'
+    if (Test-Path -LiteralPath $traySettingsDir) {
+        if ((Get-Item -LiteralPath $traySettingsDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'The tray settings directory is a junction or symbolic link; remove that link before retrying cleanup.'
+        }
+        Get-ChildItem -LiteralPath $traySettingsDir -File | Where-Object { $_.Name -eq 'tray-settings.json' -or $_.Name -match '^tray-settings\.json\.[a-f0-9]{32}\.tmp$' } | Remove-Item -Force -ErrorAction Stop
+        if (-not (Get-ChildItem -LiteralPath $traySettingsDir -Force)) { Remove-Item -LiteralPath $traySettingsDir -Force -ErrorAction Stop }
+    }
 }
-Get-ChildItem -LiteralPath $installDir -Filter 'agent-*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^agent-\d{4}-\d{2}-\d{2}\.log$' } | Remove-Item -Force -ErrorAction Stop
+Remove-LanLensOwnedFiles
 # The explicit view also removes app entries written by older 32-bit installers.
 $views = if ([Environment]::Is64BitOperatingSystem) { @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32) } else { @([Microsoft.Win32.RegistryView]::Registry32) }
 foreach ($view in $views) {

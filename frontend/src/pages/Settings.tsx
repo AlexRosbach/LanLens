@@ -127,6 +127,7 @@ const IDOIT_MAPPING_FIELDS = [
   { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
   { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
   { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
+  { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
 ] as const
 
 const IDOIT_EXPORT_EDIT_FIELDS = [
@@ -1534,17 +1535,31 @@ export default function Settings() {
     setIdoitSyncingAll(true)
     setIdoitSyncProgress(null)
     try {
-      const {success, failure, skipped} = await idoitApi.syncAll(progress => setIdoitSyncProgress(progress))
-
+      const result = await idoitApi.syncAll(progress => setIdoitSyncProgress(progress))
+      const {total, success, failure, skipped} = result
+      const warnings = result.warnings ?? result.results.filter(entry => entry.status === 'synced_with_warnings' || entry.warnings?.length).length
       setIdoitTestError(null)
-      toast.success(t('idoit_bulk_sync_success', { success: String(success), failure: String(failure), skipped: String(skipped) }))
-      loadIdoitConfig().catch(() => {})
-      loadIdoitLogs().catch(() => {})
+      const counts = { success: String(success), failure: String(failure), skipped: String(skipped), warnings: String(warnings) }
+      if (failure > 0 && success === 0) {
+        const message = t('idoit_bulk_sync_failure', counts)
+        setIdoitTestError({ message, stage: 'sync' })
+        toast.error(message)
+      } else if (total === 0) {
+        toast(t('idoit_sync_no_devices'), { icon: 'ℹ️' })
+      } else if (failure > 0 || warnings > 0) {
+        toast(t('idoit_bulk_sync_warnings', counts), { icon: '⚠️' })
+      } else if (skipped > 0) {
+        toast(t('idoit_bulk_sync_skipped', counts), { icon: 'ℹ️' })
+      } else {
+        toast.success(t('idoit_bulk_sync_success', counts))
+      }
     } catch (error) {
       const details = extractIdoitErrorDetails(error)
       setIdoitTestError(details)
       toast.error(details.message || t('idoit_sync_failed'))
     } finally {
+      loadIdoitConfig().catch(() => {})
+      loadIdoitLogs().catch(() => {})
       setIdoitSyncingAll(false)
       setIdoitSyncProgress(null)
     }

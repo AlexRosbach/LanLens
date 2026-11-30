@@ -47,13 +47,16 @@ export default function Applications() {
     return () => { active = false }
   }, [fetchSettings])
   useEffect(() => {
+    // The initial filter is already applied. A delayed initial reset could
+    // close a product opened as soon as the first inventory response arrived.
+    if (filters === applied) return
     const timer = window.setTimeout(() => {
       setApplied(filters)
       setPage(0)
       clearSelection()
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [filters])
+  }, [filters, applied])
   useEffect(() => {
     if (!ready || !enabled) return
     let active = true

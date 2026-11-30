@@ -285,7 +285,7 @@ test('device detail can test an i-doit sysid lookup and show debug details', asy
   await page.getByRole('button', { name: 'Test SYSID' }).click()
 
   await expect(page.getByText('i-doit SYSID lookup did not find a visible object')).toBeVisible()
-  await page.getByText('Details').click()
+  await page.locator('details').filter({ hasText: 'direct_candidate_count' }).locator('summary').click()
   await expect(page.getByText('direct_candidate_count')).toBeVisible()
   await expect(page.locator('pre').filter({ hasText: 'SYSID_1714817396' })).toBeVisible()
 })

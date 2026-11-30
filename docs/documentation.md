@@ -883,7 +883,7 @@ In the Device Detail page, expand the **Deep Scan** card:
 For Windows systems that cannot or should not accept inbound WinRM connections,
 open **Deep Scan → Windows Agent**. Create an installation token, choose an
 expiry (or **Never expires**), enter the public HTTPS URL of LanLens and choose
-the reporting interval. LanLens shows a one-time, administrator PowerShell
+an interval or weekday/time reporting plan. LanLens shows a one-time, administrator PowerShell
 command containing that token.
 
 The command downloads the small agent source from the selected LanLens instance,
@@ -897,14 +897,50 @@ the configured URL.
 Installation tokens are stored as hashes, are shown only at creation time, and
 can be revoked from the same tab. Each enrolled service receives its own
 replacement-safe credential and monotonically increasing report sequence;
-LanLens rejects revoked credentials and replayed reports. Use HTTPS with a
-valid certificate and revoke a token after a limited rollout.
+LanLens rejects revoked credentials and replayed reports. Use one token per
+endpoint and HTTPS with a valid certificate, or the explicitly selected Windows
+certificate exception described in the
+[certificate and lifecycle guide](windows-agent-certificate-trust.md). A token's
+expiry prevents new enrollment and does not disable an already enrolled agent.
+Revoking a used token disables its enrolled agent, so do not revoke it merely to
+close an installation window.
+
+Each new installation reports once immediately. Later reports follow the saved
+schedule; server-side schedule changes arrive with the next successful report.
+Ordinary installer reruns update or repair an active installation while retaining
+the saved identity and report sequence. The existing tray companion can request
+an immediate report and adjust the local schedule without reading service
+credentials. See the lifecycle guide for upgrade, uninstall and local logs.
 
 During i-doit synchronization, LanLens resolves each discovered software title
 against an existing `C__OBJTYPE__APPLICATION` object and writes the detected
 version to the host's `C__CATG__APPLICATION.assigned_version` assignment. Just
 like OS reconciliation, an ambiguous or missing match is not guessed; choose
 the `create_missing` policy or create the application object in i-doit first.
+
+### Outbound Linux agent
+
+**Deep Scan → Linux Agent** generates the root/sudo installation command. The
+systemd service uses outbound HTTPS with normal certificate verification and
+rejects redirects during enrollment and reporting. It persists the enrolled MAC
+instead of choosing a new identity when interface order changes. Existing
+installations without a saved MAC recover their identity through the
+authenticated server identity endpoint before submitting inventory.
+
+The agent collects local OS, hardware, software, services and available
+Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory. Optional
+collectors run only when their tools are installed; command duration and output
+are bounded. Hypervisor guest identity observations use the same host-linking
+logic as SSH Deep Scan. Missing tools or failed observations do not delete stored
+inventory. Kubernetes observations are limited to pod/container identity and
+image information; secrets and environment values are not collected.
+
+Interval or weekday/time plans are supported, and server changes arrive with the
+next accepted report. Existing `lanlens-agent status`, `restart` and `logs`
+commands provide local diagnostics; status excludes credentials. Service events
+also go to the journal and rotated local logs. The proposed interactive
+`settings` and dedicated `sync` commands are a UI/CLI design draft and are not
+part of this change.
 
 ### Finding types
 

@@ -19,7 +19,7 @@ flowchart TD
     subgraph CI["CI — read-only GitHub-hosted runners"]
         Trigger --> Fork1{+}
         Fork1 --> Backend["Backend tests and Linux agent checks"]
-        Fork1 --> Frontend["Frontend build and MCP tests"]
+        Fork1 --> Frontend["Frontend build, browser workflows and MCP tests"]
         Fork1 --> Windows["Windows agent compilation and installer syntax"]
         Fork1 --> SourceSecurity["Gitleaks and Semgrep"]
         Backend --> Join1{+}
@@ -107,7 +107,7 @@ These checks run in parallel. The image build is downstream of all four source-c
 |---|---|---|
 | Backend | Python 3.12, pytest, isolated temporary SQLite DB | Detect functional and regression failures |
 | Linux agent | `bash -n` and Python bytecode compilation | Catch installer and agent syntax errors |
-| Frontend | Node 22, `npm ci`, production build | Validate TypeScript and bundle generation |
+| Frontend | Node 22, `npm ci`, production build and complete Playwright Chromium suite | Validate TypeScript, bundle generation and browser workflows; a failed browser test blocks Docker validation/publication and retains traces/report for seven days |
 | MCP | Node 22, `npm ci`, `npm test` | Validate MCP server behaviour |
 | Windows agent | Windows runner, C# compiler used by the installer, PowerShell parser | Verify compilation and installer syntax |
 | Gitleaks | Git history with full checkout | Find potentially committed credentials |

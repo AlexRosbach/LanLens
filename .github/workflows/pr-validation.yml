@@ -32,6 +32,7 @@ jobs:
       - run: python -m py_compile backend/assets/linux_agent/lanlens-agent.py
   frontend-and-mcp:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -45,6 +46,25 @@ jobs:
             mcp/package-lock.json
       - run: npm ci && npm run build
         working-directory: frontend
+      - name: Install Chromium and its runtime dependencies
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Test browser workflows
+        run: npx playwright test --workers=2 --reporter=line,html
+        working-directory: frontend
+        env:
+          CI: 'true'
+          PLAYWRIGHT_HTML_OPEN: never
+      - name: Retain failed browser traces and report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-test-results
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
       - run: npm ci && npm test
         working-directory: mcp
   windows-agent:

@@ -11,6 +11,7 @@ import DeviceClassIcon, { DEVICE_CLASSES, isVmClass } from '../components/device
 import ServicesList from '../components/devices/ServicesList'
 import ManualConnectEntries from '../components/devices/ManualConnectEntries'
 import DeviceDnsNamesCard from '../components/devices/DeviceDnsNamesCard'
+import IdoitSyncStatus, { IdoitSyncStatusBadge } from '../components/devices/IdoitSyncStatus'
 import DeepScanPanel from '../components/deep-scan/DeepScanPanel'
 import VmHostSection from '../components/deep-scan/VmHostSection'
 import Badge from '../components/ui/Badge'
@@ -40,14 +41,6 @@ interface EditState {
   cmdbId: string
   idoitSysid: string
   vendorOverride: string
-}
-
-function idoitStatusVariant(status?: string | null): 'success' | 'danger' | 'warning' | 'primary' | 'muted' {
-  if (status === 'synced' || status === 'validated') return 'success'
-  if (status === 'error' || status === 'mapping_error') return 'danger'
-  if (status === 'preview_ready' || status === 'pending_changes' || status === 'validated_pending_sync' || status === 'synced_with_warnings') return 'warning'
-  if (status === 'linked') return 'primary'
-  return 'muted'
 }
 
 function tlsStatusLabelKey(status?: string | null) {
@@ -408,10 +401,19 @@ export default function DeviceDetail() {
     if (!device) return
     setIdoitSyncing(true)
     try {
-      await idoitApi.syncDevice(device.id)
-      const refreshed = await devicesApi.get(device.id)
-      setDevice(refreshed)
-      toast.success(t('idoit_sync_started'))
+      const result = await idoitApi.syncDevice(device.id)
+      if (result.status === 'mapping_error' || result.status === 'error' || result.errors?.length) {
+        toast.error(result.error?.message || result.errors?.join('; ') || t('idoit_sync_failed'))
+      } else if (result.skipped || result.status === 'match_required' || result.status === 'skipped') {
+        toast(t(result.skip_reason === 'match_required' || result.status === 'match_required'
+          ? 'idoit_sync_match_required' : 'idoit_sync_skipped'), { icon: 'ℹ️' })
+      } else if (result.status === 'synced_with_warnings' || result.warnings?.length) {
+        toast(t('idoit_sync_warnings'), { icon: '⚠️' })
+      } else if (result.status === 'synced' && result.upstream_write_performed) {
+        toast.success(t('idoit_sync_started'))
+      } else {
+        toast.error(t('idoit_sync_failed'))
+      }
     } catch (error) {
       const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
       const message = typeof detail === 'object' && detail && 'message' in detail
@@ -419,6 +421,9 @@ export default function DeviceDetail() {
         : t('idoit_sync_failed')
       toast.error(message)
     } finally {
+      // Refresh failures and skipped outcomes as well; do not turn a successful
+      // upstream sync into an error just because this display refresh fails.
+      devicesApi.get(device.id).then(setDevice).catch(() => {})
       setIdoitSyncing(false)
     }
   }
@@ -816,10 +821,10 @@ export default function DeviceDetail() {
 
             {showCmdbIntegrations && device.idoit_enabled && (
               <div className="border-t border-border pt-4">
-                <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                   <h2 className="text-sm font-semibold text-text-muted">{t('idoit_sync')}</h2>
-                  <div className="flex items-center gap-2">
-                    <Badge variant={idoitStatusVariant(device.idoit_sync_status)} dot>{device.idoit_sync_status || 'never_synced'}</Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <IdoitSyncStatusBadge status={device.idoit_sync_status} syncEnabled={device.idoit_sync_enabled} />
                     <Button size="sm" variant="outline" onClick={handleTestIdoitSysid} loading={idoitTestingSysid}>{t('idoit_test_sysid')}</Button>
                     <Button size="sm" variant="outline" onClick={handleIdoitSyncNow} loading={idoitSyncing}>{t('idoit_sync_now')}</Button>
                   </div>
@@ -832,6 +837,7 @@ export default function DeviceDetail() {
                   />
                   {t('idoit_device_sync_enabled_label')}
                 </label>
+                <IdoitSyncStatus status={device.idoit_sync_status} syncEnabled={device.idoit_sync_enabled} lastError={device.idoit_last_error} />
                 <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-sm">
                   <InfoRow label={t('idoit_object_id')} value={device.idoit_object_id} mono />
                   <InfoRow label={t('idoit_sysid')} value={device.idoit_sysid} mono />
@@ -864,12 +870,6 @@ export default function DeviceDetail() {
                           {JSON.stringify(idoitSysidLookup.debug || {}, null, 2)}
                         </pre>
                       </details>
-                    </div>
-                  )}
-                  {device.idoit_last_error && (
-                    <div className="col-span-2">
-                      <p className="text-text-subtle text-xs mb-0.5">{t('idoit_last_error')}</p>
-                      <p className="text-danger text-xs whitespace-pre-wrap">{device.idoit_last_error}</p>
                     </div>
                   )}
                 </div>

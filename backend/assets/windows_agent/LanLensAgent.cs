@@ -21,7 +21,7 @@ public class LanLensAgent : ServiceBase
 {
     private static readonly string InstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LanLensAgent");
     private static readonly string ConfigPath = Path.Combine(InstallDir, "agent.json");
-    private static readonly string TraySettingsPath = Path.Combine(InstallDir, "tray-settings.json");
+    private static readonly string TraySettingsPath = Path.Combine(InstallDir, "UserSettings", "tray-settings.json");
     private static readonly object LogLock = new object();
     private Timer _timer;
     private int _reporting;
@@ -43,7 +43,7 @@ public class LanLensAgent : ServiceBase
         _timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
     protected override void OnStop() { _stopping = true; if (_timer != null) _timer.Dispose(); Log("INFO", "Service stopped"); }
-    protected override void OnCustomCommand(int command) { if (command == 128 && !_stopping) Report(null); else base.OnCustomCommand(command); }
+    protected override void OnCustomCommand(int command) { if (command == 128 && !_stopping) ThreadPool.QueueUserWorkItem(Report); else base.OnCustomCommand(command); }
 
     private static void Log(string level, string message)
     {
@@ -92,22 +92,13 @@ public class LanLensAgent : ServiceBase
                 if (Convert.ToString(ack["status"]) != "accepted") throw new InvalidDataException("unexpected acknowledgement");
                 Log("INFO", "Report accepted HTTP " + status + " device_id=" + Convert.ToInt64(ack["device_id"]) +
                     " run_id=" + Convert.ToInt64(ack["run_id"]));
-                object requestedInterval;
-                if (!ack.TryGetValue("report_interval_minutes", out requestedInterval)) return currentInterval;
-                var nextInterval = Math.Max(5, Math.Min(1440, Convert.ToInt32(requestedInterval)));
-                if (nextInterval == currentInterval) return currentInterval;
-                cfg["interval_minutes"] = nextInterval;
-                object scheduleMode;
-                if (ack.TryGetValue("schedule_mode", out scheduleMode)) {
-                    cfg["schedule_mode"] = Convert.ToString(scheduleMode);
-                    object scheduleDays; if (ack.TryGetValue("schedule_days", out scheduleDays)) cfg["schedule_days"] = String.Join(",", ((ArrayList)scheduleDays).Cast<object>().Select(x => Convert.ToString(x)).ToArray());
-                    object scheduleTime; if (ack.TryGetValue("schedule_time", out scheduleTime)) cfg["schedule_time"] = scheduleTime == null ? "" : Convert.ToString(scheduleTime);
+                if (ApplyServerSchedule(cfg, ack)) {
+                    var temporary = ConfigPath + ".tmp";
+                    File.WriteAllText(temporary, _json.Serialize(cfg));
+                    File.Replace(temporary, ConfigPath, null);
+                    Log("INFO", "Reporting schedule acknowledged and saved");
                 }
-                var temporary = ConfigPath + ".tmp";
-                File.WriteAllText(temporary, _json.Serialize(cfg));
-                File.Replace(temporary, ConfigPath, null);
-                Log("INFO", "Report interval updated by LanLens to " + nextInterval + " minutes");
-                return nextInterval;
+                return Convert.ToInt32(cfg["interval_minutes"]);
             } catch { Log("WARN", "HTTP " + status + " but no valid inventory acknowledgement"); }
         }
         return currentInterval;
@@ -201,6 +192,11 @@ public class LanLensAgent : ServiceBase
 
     private static TimeSpan NextDelay(Dictionary<string, object> cfg, int interval)
     {
+        return CalculateNextDelay(cfg, interval, DateTime.Now);
+    }
+
+    public static TimeSpan CalculateNextDelay(Dictionary<string, object> cfg, int interval, DateTime now)
+    {
         object mode;
         if (cfg == null || !cfg.TryGetValue("schedule_mode", out mode) || Convert.ToString(mode) != "weekly") return TimeSpan.FromMinutes(interval);
         object daysValue, timeValue;
@@ -208,22 +204,88 @@ public class LanLensAgent : ServiceBase
         var timeText = cfg.TryGetValue("schedule_time", out timeValue) ? Convert.ToString(timeValue) : "";
         TimeSpan time; var days = daysText.Split(',').Select(x => { int day; return Int32.TryParse(x, out day) ? day : -1; }).Where(day => day >= 0 && day <= 6).Distinct().ToList();
         if (days.Count == 0 || !TimeSpan.TryParseExact(timeText, @"hh\:mm", null, out time)) return TimeSpan.FromMinutes(interval);
-        var now = DateTime.Now;
         for (var offset = 0; offset <= 7; offset++) { var candidate = now.Date.AddDays(offset).Add(time); var weekday = ((int)candidate.DayOfWeek + 6) % 7; if (days.Contains(weekday) && candidate > now) return candidate - now; }
         return TimeSpan.FromMinutes(interval);
+    }
+
+    private static Dictionary<string, object> ParseSchedule(Dictionary<string, object> value, string intervalKey)
+    {
+        object item;
+        if (!value.TryGetValue(intervalKey, out item)) throw new InvalidDataException("Missing schedule interval");
+        int interval = Convert.ToInt32(item);
+        if (interval < 5 || interval > 1440) throw new InvalidDataException("Invalid schedule interval");
+        string mode = value.TryGetValue("schedule_mode", out item) ? Convert.ToString(item) : "interval";
+        if (mode != "interval" && mode != "weekly") throw new InvalidDataException("Invalid schedule mode");
+        var days = new List<int>();
+        if (value.TryGetValue("schedule_days", out item) && item != null) {
+            IEnumerable entries = item as IEnumerable;
+            if (item is string) entries = ((string)item).Split(',');
+            if (entries == null) throw new InvalidDataException("Invalid schedule days");
+            foreach (object day in entries) {
+                string text = Convert.ToString(day);
+                if (String.IsNullOrEmpty(text)) continue;
+                int number;
+                if (!Int32.TryParse(text, out number) || number < 0 || number > 6) throw new InvalidDataException("Invalid schedule day");
+                if (!days.Contains(number)) days.Add(number);
+            }
+        }
+        days.Sort();
+        string time = value.TryGetValue("schedule_time", out item) ? Convert.ToString(item) : "";
+        if (mode == "weekly" && (days.Count == 0 || !Regex.IsMatch(time ?? "", @"\A([01]\d|2[0-3]):[0-5]\d\z"))) throw new InvalidDataException("Invalid weekly schedule");
+        return new Dictionary<string, object> {
+            { "interval_minutes", interval }, { "schedule_mode", mode },
+            { "schedule_days", mode == "weekly" ? String.Join(",", days) : "" },
+            { "schedule_time", mode == "weekly" ? time : "" }
+        };
+    }
+
+    private static string ScheduleFingerprint(Dictionary<string, object> schedule)
+    {
+        return String.Join("|", new[] { Convert.ToString(schedule["interval_minutes"]), Convert.ToString(schedule["schedule_mode"]),
+            Convert.ToString(schedule["schedule_days"]), Convert.ToString(schedule["schedule_time"]) });
+    }
+
+    // Applying a week/time change must not depend on the numerical interval.
+    // An unchanged local file is applied once; later central changes can then
+    // take effect without being overwritten on every subsequent report.
+    public static bool ApplyServerSchedule(Dictionary<string, object> cfg, Dictionary<string, object> acknowledgement)
+    {
+        var schedule = ParseSchedule(acknowledgement, "report_interval_minutes");
+        string fingerprint = ScheduleFingerprint(schedule);
+        object previous;
+        bool known = cfg.TryGetValue("last_server_schedule", out previous);
+        if (known && Convert.ToString(previous) == fingerprint) return false;
+        if (known || !cfg.ContainsKey("last_tray_schedule")) {
+            foreach (var item in schedule) cfg[item.Key] = item.Value;
+        }
+        cfg["last_server_schedule"] = fingerprint;
+        return true;
+    }
+
+    public static bool ApplyLocalSchedule(Dictionary<string, object> cfg, Dictionary<string, object> local)
+    {
+        var schedule = ParseSchedule(local, "interval_minutes");
+        string fingerprint = ScheduleFingerprint(schedule);
+        object revision;
+        Guid parsedRevision;
+        if (local.TryGetValue("revision", out revision) && Guid.TryParse(Convert.ToString(revision), out parsedRevision)) fingerprint += "|" + parsedRevision.ToString("N");
+        object previous;
+        if (cfg.TryGetValue("last_tray_schedule", out previous) && Convert.ToString(previous) == fingerprint) return false;
+        foreach (var item in schedule) cfg[item.Key] = item.Value;
+        cfg["last_tray_schedule"] = fingerprint;
+        return true;
     }
 
     private void ApplyTraySchedule(Dictionary<string, object> cfg)
     {
         try {
-            var local = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(TraySettingsPath));
-            object mode; if (!local.TryGetValue("schedule_mode", out mode)) return;
-            var text = Convert.ToString(mode);
-            if (text != "interval" && text != "weekly") return;
-            cfg["schedule_mode"] = text;
-            object value; if (local.TryGetValue("interval_minutes", out value)) cfg["interval_minutes"] = Math.Max(5, Math.Min(1440, Convert.ToInt32(value)));
-            if (local.TryGetValue("schedule_days", out value)) cfg["schedule_days"] = Convert.ToString(value);
-            if (local.TryGetValue("schedule_time", out value)) cfg["schedule_time"] = Convert.ToString(value);
+            using (var reader = new StreamReader(TraySettingsPath)) {
+                var buffer = new char[16385];
+                int count = reader.ReadBlock(buffer, 0, buffer.Length);
+                if (count > 16384) return;
+                var local = _json.Deserialize<Dictionary<string, object>>(new string(buffer, 0, count));
+                if (local.ContainsKey("schedule_mode")) ApplyLocalSchedule(cfg, local);
+            }
         } catch { }
     }
 

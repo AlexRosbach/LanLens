@@ -5,7 +5,7 @@ export type FilterOperator = 'is' | 'is_not' | 'contains' | 'not_contains' | 'st
 export interface DeviceFilterRule {
   field: string
   operator: FilterOperator
-  value?: string | number | boolean | string[]
+  value?: string | number | boolean | Array<string | number>
 }
 
 export interface SavedDeviceQuery {

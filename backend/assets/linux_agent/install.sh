@@ -36,49 +36,98 @@ command -v systemctl >/dev/null || { echo "systemd is required." >&2; exit 1; }
 SERVER_URL="${SERVER_URL%/}"
 INSTALL_DIR=/opt/lanlens-agent
 CONFIG_DIR=/etc/lanlens-agent
+LOG_DIR=/var/log/lanlens-agent
 umask 077
 install -d -m 0755 "$INSTALL_DIR"
 install -d -m 0700 "$CONFIG_DIR"
-curl --fail --silent --show-error --proto '=https' "$SERVER_URL/api/agents/linux/lanlens-agent.py" -o "$INSTALL_DIR/lanlens-agent.py"
-chmod 0755 "$INSTALL_DIR/lanlens-agent.py"
-
-python3 - "$SERVER_URL" "$ENROLLMENT_TOKEN" "$INTERVAL_MINUTES" "$SCHEDULE_MODE" "$SCHEDULE_DAYS" "$SCHEDULE_TIME" <<'PY'
-import json, os, socket, subprocess, sys, urllib.request, tempfile
-server, token, interval, schedule_mode, schedule_days, schedule_time = sys.argv[1:]
-def run(command):
-    return subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL).strip()
-mac = ""
-for name in os.listdir("/sys/class/net"):
-    if name == "lo":
-        continue
-    try:
-        candidate = open(f"/sys/class/net/{name}/address").read().strip()
-        state = open(f"/sys/class/net/{name}/operstate").read().strip()
-        if candidate != "00:00:00:00:00:00" and state in ("up", "unknown"):
-            mac = candidate
-            break
-    except OSError:
-        continue
-if not mac:
-    raise SystemExit("No active MAC address found.")
-ips = run(["sh", "-c", "ip -o -4 addr show scope global | awk '{print $4}' | cut -d/ -f1"]).splitlines()
-os_info = run(["sh", "-c", ". /etc/os-release 2>/dev/null; echo \"${PRETTY_NAME:-Linux}\""]) or "Linux"
-payload = {"token": token, "hostname": socket.gethostname(), "primary_mac": mac, "os_info": os_info, "kernel_version": run(["uname", "-r"]), "ip_addresses": ips, "platform": "linux", "report_interval_minutes": int(interval), "schedule_mode": schedule_mode, "schedule_days": [int(day) for day in schedule_days.split(",") if day != ""], "schedule_time": schedule_time}
-request = urllib.request.Request(server + "/api/agents/enroll", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
-with urllib.request.urlopen(request, timeout=30) as response:
-    enrolled = json.load(response)
-config = {"server_url": server, "agent_id": enrolled["agent_id"], "agent_secret": enrolled["agent_secret"], "interval_minutes": int(interval), "schedule_mode": schedule_mode, "schedule_days": [int(day) for day in schedule_days.split(",") if day != ""], "schedule_time": schedule_time, "sequence": 0, "platform": "linux"}
-fd, path = tempfile.mkstemp(dir="/etc/lanlens-agent")
-try:
-    with os.fdopen(fd, "w") as target:
-        json.dump(config, target)
-        target.flush()
-        os.fsync(target.fileno())
-    os.replace(path, "/etc/lanlens-agent/agent.json")
-finally:
-    if os.path.exists(path):
-        os.unlink(path)
+install -d -m 0700 "$LOG_DIR"
+AGENT_PENDING=$(mktemp "$INSTALL_DIR/.agent.XXXXXX.py")
+AGENT_WAS_RUNNING=false
+finish_install() {
+  install_result=$?
+  rm -f "$AGENT_PENDING"
+  if [[ "$install_result" -ne 0 && "$AGENT_WAS_RUNNING" == true ]]; then
+    systemctl start lanlens-agent.service || true
+  fi
+}
+trap finish_install EXIT
+curl --fail --silent --show-error --proto '=https' "$SERVER_URL/api/agents/linux/lanlens-agent.py" -o "$AGENT_PENDING"
+python3 - "$AGENT_PENDING" <<'PY'
+import ast, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    ast.parse(source.read())
 PY
+if systemctl is-active --quiet lanlens-agent.service; then
+  AGENT_WAS_RUNNING=true
+  systemctl stop lanlens-agent.service
+fi
+
+python3 - "$SERVER_URL" "$ENROLLMENT_TOKEN" "$INTERVAL_MINUTES" "$SCHEDULE_MODE" "$SCHEDULE_DAYS" "$SCHEDULE_TIME" "$AGENT_PENDING" <<'PY'
+import importlib.util, json, os, socket, sys, urllib.error
+sys.dont_write_bytecode = True
+server, token, interval, schedule_mode, schedule_days, schedule_time, source_path = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("lanlens_installer_agent", source_path)
+agent = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent)
+config = None
+try:
+    if os.path.exists(agent.CONFIG):
+        with open(agent.CONFIG, encoding="utf-8") as saved:
+            config = json.load(saved)
+        if config.get("server_url", "").rstrip("/") != server or not config.get("agent_id") or not config.get("agent_secret"):
+            raise ValueError("Saved enrollment does not match this server; restore the original configuration")
+        try:
+            identity = agent.request_json(server + "/api/agents/identity", credential=config["agent_id"] + "." + config["agent_secret"])
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                raise
+            error.close()
+            # A revoked legacy identity without its MAC cannot be guessed from
+            # the current interface order. Keep the saved configuration intact.
+            if not agent.normalise_mac(config.get("primary_mac")):
+                raise ValueError("Restore the enrolled primary_mac before recovering this legacy registration")
+        else:
+            mac = agent.normalise_mac(identity.get("primary_mac"))
+            if (identity.get("status") != "active" or identity.get("agent_id") != config["agent_id"]
+                    or identity.get("platform") != "linux" or not mac
+                    or config.get("primary_mac") and agent.normalise_mac(config["primary_mac"]) != mac):
+                raise ValueError("Saved enrollment does not match the confirmed Linux identity")
+            config["primary_mac"] = mac
+            config["sequence"] = max(int(config.get("sequence", 0)), int(identity.get("last_sequence", 0)))
+            agent.save_config(config)
+            print("Existing enrollment confirmed; updating without consuming another token.")
+            raise SystemExit(0)
+    mac, ips = agent.primary_network(config.get("primary_mac") if config else None)
+    if not mac:
+        raise ValueError("No valid network identity found")
+    days = sorted({int(day) for day in schedule_days.split(",") if day != ""})
+    if config:
+        interval = int(config.get("interval_minutes", 60))
+        if not 5 <= interval <= 1440:
+            raise ValueError("Invalid saved reporting interval")
+        schedule_mode, days, schedule_time = agent.normalise_schedule(config)
+    payload = {"token": token, "hostname": socket.gethostname(), "primary_mac": mac,
+               "os_info": agent.os_pretty_name(), "kernel_version": agent.run(["uname", "-r"]),
+               "ip_addresses": ips, "platform": "linux", "report_interval_minutes": int(interval),
+               "schedule_mode": schedule_mode, "schedule_days": days,
+               "schedule_time": schedule_time if schedule_mode == "weekly" else None}
+    enrolled = agent.request_json(server + "/api/agents/enroll", payload=payload)
+    if not enrolled.get("agent_id") or not enrolled.get("agent_secret"):
+        raise ValueError("Server did not return valid enrollment credentials")
+    config = config or {"server_url": server, "interval_minutes": int(interval), "schedule_mode": schedule_mode,
+                       "schedule_days": days, "schedule_time": schedule_time, "platform": "linux"}
+    config.update({"agent_id": enrolled["agent_id"], "agent_secret": enrolled["agent_secret"], "primary_mac": mac, "sequence": 0})
+    agent.save_config(config)
+except urllib.error.HTTPError as error:
+    status = error.code
+    error.close()
+    raise SystemExit("LanLens request failed (HTTP %s). Check the HTTPS endpoint and use a fresh token for a revoked registration." % status)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    # No raw response, credentials, command arguments or serialized configuration.
+    raise SystemExit("Could not prepare enrollment (%s); check the saved configuration, connectivity, trusted CA and disk permissions." % type(error).__name__)
+PY
+chmod 0755 "$AGENT_PENDING"
+mv -f "$AGENT_PENDING" "$INSTALL_DIR/lanlens-agent.py"
 
 cat >/etc/systemd/system/lanlens-agent.service <<'UNIT'
 [Unit]
@@ -94,7 +143,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/etc/lanlens-agent
+ReadWritePaths=/etc/lanlens-agent /var/log/lanlens-agent
 UMask=0077
 [Install]
 WantedBy=multi-user.target
@@ -110,7 +159,13 @@ case "${1:-status}" in
     systemctl --no-pager status lanlens-agent.service
     echo
     echo "Schedule configuration:"
-    python3 -m json.tool /etc/lanlens-agent/agent.json
+    python3 - <<'PY'
+import json
+with open('/etc/lanlens-agent/agent.json', encoding='utf-8') as source:
+    config = json.load(source)
+fields = ('server_url', 'platform', 'interval_minutes', 'schedule_mode', 'schedule_days', 'schedule_time', 'sequence')
+print(json.dumps({key: config.get(key) for key in fields}, indent=2))
+PY
     ;;
   restart) systemctl restart lanlens-agent.service ;;
   logs) journalctl -u lanlens-agent.service -n "${2:-100}" --no-pager ;;

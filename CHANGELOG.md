@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.7.0 — Build 20261130.0016
+
+### Reliability and completed inventory workflows
+
+- Correct agent report acknowledgements at the HTTP boundary, preserve stable
+  Linux identities, apply Windows schedule changes independently of the
+  interval, and repair tray permissions, update/rollback and uninstall handling.
+- Reject Linux enrollment/report redirects, redact credentials from status and
+  diagnostics, bound collector execution/output, rotate local logs, and complete
+  Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory integration.
+- Make VMware weekday schedules durable across scheduler ticks and restarts,
+  use the configured server timezone with explicit DST handling, support fresh
+  configurations, and retire obsolete automatically managed VM host links.
+- Add standalone ESXi SOAP inventory, older-vCenter SOAP disk identity/custom
+  attribute fallback, and vCenter tag/category discovery and guarded mapping.
+- Keep VMware CPU assignments stable across vCPU resizing, coalesce compatible
+  software aliases, and parse container images/versions before i-doit matching.
+- Report failed, partial and skipped i-doit jobs accurately. Device status now
+  uses clear labels and collapsible details; intentional skips are neutral,
+  warnings are amber, and actual synchronization/configuration errors remain red.
+- Validate dashboard rules before storage, enforce field-specific operators,
+  implement exact application/list semantics and literal text matching, and
+  normalize local date input to UTC.
+- Add HTTP, reconciliation, migration, Windows lifecycle/runtime and browser
+  regression coverage. The complete Playwright suite is now a required workflow
+  step before Docker validation/publication.
+
+The redesigned Windows settings/log window and Linux interactive settings/sync
+commands remain a reviewable mockup, pending approval of the interaction design.
+
 ## 1.7.0 — Build 20261130.0014
 
 ### Changed

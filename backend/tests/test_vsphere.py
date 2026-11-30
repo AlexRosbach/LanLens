@@ -1,7 +1,8 @@
 import os
+import json
 import unittest
 from xml.etree import ElementTree
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch, AsyncMock
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -11,14 +12,15 @@ from backend.services.notification import PinnedHttpResponse
 from backend.routers.vsphere import _client, _set_feature_enabled
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from backend.database import Base
-from backend.models import Device, DeviceHostRelationship, VsphereConnection, VsphereInventoryObject
+from backend.models import Device, DeviceHostRelationship, VsphereConnection, VsphereInventoryObject, Setting
 from backend.services.vsphere import VsphereClient, VsphereError, reconcile_inventory, validate_endpoint, disk_inventory, idoit_vsphere_values, sysid_annotation, writeback_idoit_sysid
 
 
 class VsphereTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.engine = create_engine("sqlite:///:memory:")
+        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         Base.metadata.create_all(self.engine)
         self.db = sessionmaker(bind=self.engine)()
         self.db.add(VsphereConnection(id=1))
@@ -183,6 +185,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         row.scan_schedule_days = "0,2,4"
         row.scan_schedule_time = "09:30"
         now = datetime(2026, 1, 1, 12)  # Thursday
+        row.scan_schedule_anchor_at = now
         self.assertEqual(_next_scan_at(row, now), datetime(2026, 1, 2, 9, 30))
         with self.assertRaises(ValidationError):
             ConfigUpdate(scan_schedule_mode="weekly", scan_schedule_days=[], scan_schedule_time="09:30")
@@ -202,7 +205,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_collect_with_missing_tools(self):
         class Client(VsphereClient):
-            async def _request(self, method, path, login=False, optional=False):
+            async def _request(self, method, path, login=False, optional=False, payload=None):
                 if path == "/api/session":
                     return "test-session" if login else None
                 if path.startswith("/api/vcenter/host"):
@@ -215,6 +218,8 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
                     return [{"cluster":"domain-c1","name":"Cluster"}]
                 if path.startswith("/api/vcenter/vm?") or path == "/api/vcenter/vm":
                     return [{"vm":"vm-1","name":"VM 1","power_state":"POWERED_OFF"}]
+                if path == "/api/cis/tagging/tag-association?action=list-attached-tags-on-objects":
+                    return [{"object_id": {"type": "VirtualMachine", "id": "vm-1"}, "tag_ids": []}]
                 if path.endswith("/guest/networking/interfaces"):
                     return None
                 if path == "/api/vcenter/vm/vm-1":
@@ -394,3 +399,283 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(idoit_vsphere_values(self.db, device)["vsphere_power_state"], "POWERED_OFF")
         reconcile_inventory(self.db,1,[],datetime.utcnow())
         self.assertEqual(idoit_vsphere_values(self.db, device), {})
+
+    def test_unconfigured_config_and_disabling_are_valid_http_responses(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend.database import get_db
+        from backend.auth.dependencies import get_current_user
+        from backend.routers import vsphere
+        self.db.query(VsphereConnection).delete()
+        self.db.add(Setting(key="advanced_view_enabled", value="true"))
+        self.db.commit()
+        app = FastAPI()
+        app.include_router(vsphere.router)
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: object()
+        with TestClient(app) as client:
+            response = client.get("/api/vsphere/config")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["scan_schedule_days"], [])
+            self.assertFalse(response.json()["enabled"])
+            self.assertEqual(client.put("/api/vsphere/enabled", json={"enabled": False}).status_code, 200)
+
+    def _weekly_connection(self):
+        row = self.db.get(VsphereConnection, 1)
+        row.enabled = row.auto_scan_enabled = True
+        row.endpoint, row.username, row.encrypted_secret = "https://vc.example.test", "reader", "ciphertext"
+        row.scan_schedule_mode, row.scan_schedule_days, row.scan_schedule_time = "weekly", "0", "09:30"
+        row.scan_schedule_anchor_at = datetime(2026, 11, 30, 8)
+        return row
+
+    async def test_weekly_poll_executes_after_due_time_once_across_restart(self):
+        from backend.routers import vsphere
+        row = self._weekly_connection()
+        self.db.add(Setting(key="advanced_view_enabled", value="true"))
+        self.db.commit()
+        class Clock(datetime):
+            @classmethod
+            def utcnow(cls):
+                return cls(2026, 11, 30, 9, 30, 0, 1)
+        with patch.object(vsphere.settings, "tz", "UTC"), patch.object(vsphere, "datetime", Clock), \
+             patch.object(vsphere, "SessionLocal", sessionmaker(bind=self.engine)), \
+             patch.object(vsphere, "_discovery_job", {"status": "idle"}), \
+             patch.object(vsphere, "_run_discovery_job", new_callable=AsyncMock) as job:
+            self.assertTrue(await vsphere.scheduled_discovery_tick())
+            job.assert_awaited_once_with(mode="scheduled")
+            row.last_scan_attempt_at = Clock.utcnow()
+            self.db.commit()
+            vsphere._discovery_job["status"] = "idle"  # process-local state reset
+            self.assertFalse(await vsphere.scheduled_discovery_tick())
+            self.assertEqual(job.await_count, 1)
+
+    def test_weekly_restart_coalesces_missed_runs_and_respects_new_anchor(self):
+        from backend.routers import vsphere
+        row = self._weekly_connection()
+        row.scan_schedule_anchor_at = datetime(2026, 11, 1)
+        with patch.object(vsphere.settings, "tz", "UTC"):
+            self.assertEqual(vsphere._next_scan_at(row, datetime(2026, 12, 1, 10)), datetime(2026, 11, 30, 9, 30))
+            row.scan_schedule_anchor_at = datetime(2026, 12, 1, 10)
+            self.assertEqual(vsphere._next_scan_at(row, datetime(2026, 12, 1, 10)), datetime(2026, 12, 7, 9, 30))
+
+    def test_weekly_timezone_handles_dst_gap_and_runs_fall_back_only_once(self):
+        from backend.routers import vsphere
+        row = self._weekly_connection()
+        row.scan_schedule_days, row.scan_schedule_time = "6", "02:30"
+        with patch.object(vsphere.settings, "tz", "Europe/Berlin"):
+            row.scan_schedule_anchor_at = datetime(2026, 3, 28)
+            self.assertEqual(vsphere._next_scan_at(row, datetime(2026, 3, 29, 1, 31)), datetime(2026, 3, 29, 1, 30))
+            row.scan_schedule_anchor_at = datetime(2026, 10, 24)
+            self.assertEqual(vsphere._next_scan_at(row, datetime(2026, 10, 25, 0, 31)), datetime(2026, 10, 25, 0, 30))
+            row.last_scan_attempt_at = datetime(2026, 10, 25, 0, 31)
+            self.assertEqual(vsphere._next_scan_at(row, datetime(2026, 10, 25, 1, 31)), datetime(2026, 11, 1, 1, 30))
+
+    def test_migration_to_unmatched_host_retires_only_vmware_relation(self):
+        from backend.services.idoit import _relationships_summary
+        host = Device(mac_address="02:00:00:00:00:01", hostname="esxi-a.example.test")
+        manual_host = Device(mac_address="02:00:00:00:00:02", hostname="manual.example.test")
+        self.db.add_all([host, manual_host])
+        self.db.flush()
+        vm = {"kind": "vm", "external_id": "vm-1", "name": "VM", "host_id": "host-1",
+              "instance_uuid": "11111111-2222-3333-4444-555555555555", "macs": ["00:50:56:12:34:56"], "ips": []}
+        objects = [{"kind": "host", "external_id": "host-1", "name": host.hostname},
+                   {"kind": "host", "external_id": "host-2", "name": "esxi-b.example.test"}, vm]
+        reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 8))
+        device = self.db.query(Device).filter_by(hostname="VM").one()
+        self.db.add(DeviceHostRelationship(child_device_id=device.id, host_device_id=manual_host.id,
+            relationship_type="vm_on_host", match_source="manual"))
+        self.db.flush()
+        vm["host_id"] = "host-2"
+        reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 9))
+        self.assertEqual(self.db.query(DeviceHostRelationship).filter_by(match_source="vsphere").count(), 0)
+        self.assertEqual(self.db.query(DeviceHostRelationship).filter_by(match_source="manual").count(), 1)
+        self.assertNotIn(host.hostname, _relationships_summary(self.db, device))
+
+    async def test_tag_category_ids_drive_read_only_collection_mapping_and_export(self):
+        client = VsphereClient("https://vc.example.test", "reader", "test", attribute_keys=["tag:category-1"])
+        async def request(method, path, **kwargs):
+            if path.endswith("list-attached-tags-on-objects"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["payload"], {"object_ids": [{"type": "VirtualMachine", "id": "vm-1"}]})
+                return [{"object_id": {"type": "VirtualMachine", "id": "vm-1"}, "tag_ids": ["tag-2", "tag-1"]}]
+            self.assertEqual(method, "GET")
+            if "/tag/" in path:
+                return {"name": "Web" if path.endswith("tag-2") else "Production", "category_id": "category-1"}
+            return {"name": "Role", "cardinality": "MULTIPLE"}
+        client._request = AsyncMock(side_effect=request)
+        tags, attrs = (await client._collect_tags(["vm-1"]))["vm-1"]
+        self.assertEqual(attrs, {"tag:category-1": "Production; Web"})
+        self.assertEqual([tag["name"] for tag in tags], ["Production", "Web"])
+        row = self.db.get(VsphereConnection, 1)
+        row.enabled = True
+        row.attribute_mappings_json = json.dumps({"tag:category-1": "Role"})
+        row.device_field_mappings_json = json.dumps({"tag:category-1": {"target": "purpose", "overwrite": False}})
+        vm = {"kind": "vm", "external_id": "vm-1", "name": "Example", "tags": tags, "attributes": attrs,
+              "instance_uuid": "11111111-2222-3333-4444-555555555555", "macs": ["00:50:56:12:34:56"], "ips": []}
+        reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30))
+        device = self.db.query(Device).one()
+        self.assertEqual(device.purpose, "Production; Web")
+        self.assertEqual(idoit_vsphere_values(self.db, device)["vsphere_tags"], "Role: Production\nRole: Web")
+        device.purpose = "Operator value"
+        reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30, 1))
+        self.assertEqual(device.purpose, "Operator value")
+
+    async def test_incomplete_tag_associations_fail_without_inventing_empty_snapshot(self):
+        client = VsphereClient("https://vc.example.test", "reader", "test")
+        client._request = AsyncMock(return_value=[])
+        with self.assertRaisesRegex(VsphereError, "Incomplete"):
+            await client._collect_tags(["vm-1"])
+
+    async def test_standalone_esxi_collects_paginated_soap_inventory_without_rest_vm_calls(self):
+        uid = "11111111-2222-3333-4444-555555555555"
+        host_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        service = ('<returnval><rootFolder type="Folder">ha-folder-root</rootFolder>'
+            '<propertyCollector type="PropertyCollector">ha-property-collector</propertyCollector>'
+            '<viewManager type="ViewManager">ViewManager</viewManager><sessionManager type="SessionManager">ha-sessionmgr</sessionManager>'
+            '<customFieldsManager type="CustomFieldsManager">ha-custom-fields</customFieldsManager>'
+            '<about><apiType>HostAgent</apiType><apiVersion>7.0</apiVersion></about></returnval>')
+        def prop(name, value, attributes=""):
+            return f'<propSet><name>{name}</name><val {attributes}>{value}</val></propSet>'
+        first = '<returnval><token>next-page</token><objects><obj type="HostSystem">ha-host</obj>' + \
+            prop("name", "esxi.example.test") + prop("hardware.systemInfo.uuid", host_uuid) + '</objects></returnval>'
+        device_xml = ('<VirtualDevice xsi:type="VirtualVmxnet3"><key>4000</key><macAddress>00:50:56:12:34:56</macAddress></VirtualDevice>'
+            '<VirtualDevice xsi:type="VirtualDisk"><key>2000</key><deviceInfo><label>Disk 1</label></deviceInfo>'
+            '<capacityInKB>1048576</capacityInKB><backing><uuid>6000c290-1234-5678-9012-123456789abc</uuid>'
+            '<fileName>[datastore1] example/example.vmdk</fileName></backing></VirtualDevice>')
+        second = '<returnval><objects><obj type="VirtualMachine">1</obj>' + prop("name", "Example") + \
+            prop("config.uuid", uid) + prop("config.hardware.numCPU", "2", 'xsi:type="xsd:int"') + \
+            prop("config.hardware.memoryMB", "4096", 'xsi:type="xsd:int"') + \
+            prop("runtime.host", "ha-host", 'xsi:type="ManagedObjectReference" type="HostSystem"') + \
+            prop("runtime.powerState", "poweredOff") + prop("config.guestFullName", "Example guest OS") + \
+            prop("config.hardware.device", device_xml, 'xsi:type="ArrayOfVirtualDevice"') + \
+            prop("customValue", '<CustomFieldStringValue><key>7</key><value>Example owner</value></CustomFieldStringValue>', 'xsi:type="ArrayOfCustomFieldValue"') + \
+            '</objects></returnval>'
+        operations = []
+        async def soap_transport(url, **kwargs):
+            self.assertEqual(url, "https://esxi.example.test/sdk")
+            self.assertTrue(kwargs["verify_tls"])
+            root = ElementTree.fromstring(kwargs["payload"])
+            operation = list(next(node for node in root.iter() if node.tag.endswith("}Body")))[0].tag.split("}")[-1]
+            operations.append(operation)
+            if operation == "RetrieveServiceContent":
+                body = service
+            elif operation == "CreateContainerView":
+                body = '<returnval type="ContainerView">session-view-1</returnval>'
+            elif operation == "RetrievePropertiesEx":
+                body = first
+            elif operation == "ContinueRetrievePropertiesEx":
+                self.assertIn("next-page", kwargs["payload"])
+                body = second
+            else:
+                self.assertIn(operation, ("Login", "DestroyView", "Logout"))
+                body = ""
+            text = ('<Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+                    '<Body><Response>' + body + '</Response></Body></Envelope>')
+            return PinnedHttpResponse(200, text, set_cookie='vmware_soap_session="example-session"; Path=/' if operation == "Login" else None)
+        client = VsphereClient("https://esxi.example.test", "reader", "example", attribute_keys=["7"])
+        with patch("backend.services.vsphere.request_json_via_validated_url", new_callable=AsyncMock) as rest, \
+             patch("backend.services.vsphere.request_text_via_validated_url", side_effect=soap_transport):
+            rest.return_value = PinnedHttpResponse(404, "")
+            objects, warnings = await client.collect()
+            self.assertEqual(rest.await_count, 1)
+        vm = next(item for item in objects if item["kind"] == "vm")
+        self.assertEqual(vm["power_state"], "POWERED_OFF")
+        self.assertEqual(vm["ips"], [])
+        self.assertEqual(vm["cpu_count"], 2)
+        self.assertEqual(vm["memory_size_mib"], 4096)
+        self.assertEqual(vm["attributes"], {"7": "Example owner"})
+        self.assertEqual(vm["endpoint_uuid"], host_uuid)
+        self.assertEqual(vm["disks"][0]["capacity_bytes"], 1073741824)
+        self.assertEqual(vm["disks"][0]["uuid"], "6000c290-1234-5678-9012-123456789abc")
+        self.assertIn("ContinueRetrievePropertiesEx", operations)
+        self.assertEqual(operations[-2:], ["DestroyView", "Logout"])
+        self.assertIsNone(client.soap_cookie)
+        self.assertEqual(warnings, [])
+        reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30))
+        reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 1))
+        self.assertEqual(self.db.query(Device).count(), 1)
+        self.assertEqual(self.db.query(VsphereInventoryObject).filter_by(kind="vm").one().instance_uuid, uid)
+        vm["endpoint_uuid"] = "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"
+        result = reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 2))
+        self.assertEqual(result["ambiguous"], 1)
+        result = reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 3))
+        self.assertEqual(result["ambiguous"], 1)
+        self.assertEqual(self.db.query(Device).count(), 1)
+
+    async def test_soap_pagination_rejects_repeated_token_and_cleans_up(self):
+        client = VsphereClient("https://esxi.example.test", "reader", "example")
+        client.soap_view_manager, client.soap_root_folder, client.soap_property_collector = "view", "root", "collector"
+        created = ElementTree.fromstring('<response><returnval type="ContainerView">view-1</returnval></response>')
+        page = ElementTree.fromstring('<response><returnval><token>repeat</token></returnval></response>')
+        empty = ElementTree.fromstring('<response/>')
+        client._soap_request = AsyncMock(side_effect=[created, page, page, empty, empty])
+        with self.assertRaisesRegex(VsphereError, "pagination"):
+            await client._soap_objects({"HostSystem": ("name",)})
+        self.assertIn("CancelRetrievePropertiesEx", client._soap_request.call_args_list[-2].args[0])
+        self.assertIn("DestroyView", client._soap_request.call_args_list[-1].args[0])
+
+    async def test_rest_auth_failure_never_falls_back_to_another_protocol(self):
+        from backend.services.vsphere import VsphereHttpError
+        client = VsphereClient("https://vc.example.test", "reader", "example")
+        client._request = AsyncMock(side_effect=VsphereHttpError(401))
+        client._soap_service_content = AsyncMock()
+        with self.assertRaises(VsphereHttpError):
+            await client.login()
+        client._soap_service_content.assert_not_awaited()
+
+    async def test_soap_sysid_writeback_verifies_host_bios_identity_and_does_not_overwrite(self):
+        uid, scope = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        client = VsphereClient("https://esxi.example.test", "reader", "example")
+        client.vi_login = AsyncMock(return_value=False)
+        client.vi_logout, client.soap_logout = AsyncMock(), AsyncMock()
+        client.api_type, client.soap_custom_fields_manager = "HostAgent", "ha-custom-fields"
+        client.soap_login = AsyncMock()
+        client._soap_objects = AsyncMock(return_value={("HostSystem", "ha-host"): {"hardware.systemInfo.uuid": scope}})
+        client._soap_custom_fields = AsyncMock(return_value=[{"key": 7, "name": "CMDB"}])
+        empty = ElementTree.fromstring('<val/>')
+        populated = ElementTree.fromstring('<val><CustomFieldStringValue><key>7</key><value>SYS-123</value></CustomFieldStringValue></val>')
+        client._soap_property = AsyncMock(side_effect=[[ElementTree.fromstring('<val>' + uid + '</val>')], [empty], [populated]])
+        client._soap_request = AsyncMock(return_value=ElementTree.fromstring('<response/>'))
+        result = await client.write_sysid_custom_field("1", uid, "SYS-123", 7, identity_kind="bios", endpoint_uuid=scope)
+        self.assertEqual(result, "updated")
+        client.vi_login.assert_not_awaited()
+        self.assertIn("SetField", client._soap_request.call_args.args[0])
+        client._soap_request.reset_mock()
+        client._soap_property = AsyncMock(side_effect=[[ElementTree.fromstring('<val>' + uid + '</val>')], [populated]])
+        with self.assertRaisesRegex(VsphereError, "refusing overwrite"):
+            await client.write_sysid_custom_field("1", uid, "SYS-456", 7, identity_kind="bios", endpoint_uuid=scope)
+        client._soap_request.assert_not_awaited()
+
+    async def test_soap_parser_rejects_entities_and_preserves_tls_choice(self):
+        client = VsphereClient("https://esxi.example.test", "reader", "example", verify_tls=False)
+        with patch("backend.services.vsphere.request_text_via_validated_url", new_callable=AsyncMock) as transport:
+            transport.return_value = PinnedHttpResponse(200, '<!DOCTYPE x [<!ENTITY x "expanded">]><x>&x;</x>')
+            with self.assertRaisesRegex(VsphereError, "invalid XML"):
+                await client._soap_request("<test/>")
+            self.assertFalse(transport.call_args.kwargs["verify_tls"])
+
+    def test_bios_fallback_requires_standalone_host_scope_and_disappearing_scope_conflicts(self):
+        from backend.services.vsphere import _vm_identity
+        vm = {"kind": "vm", "external_id": "1", "name": "Example", "endpoint_type": "HostAgent",
+              "bios_uuid": "11111111-2222-3333-4444-555555555555", "macs": ["00:50:56:12:34:56"], "ips": []}
+        self.assertIsNone(_vm_identity(vm))
+        vm["endpoint_uuid"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        self.assertEqual(_vm_identity(vm), vm["bios_uuid"])
+        self.assertIsNone(_vm_identity({**vm, "endpoint_type": "VirtualCenter"}))
+        reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30))
+        vm["endpoint_uuid"] = None
+        result = reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30, 1))
+        self.assertEqual(result["ambiguous"], 1)
+        result = reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30, 2))
+        self.assertEqual(result["ambiguous"], 1)
+        self.assertEqual(self.db.query(Device).count(), 1)
+        vm["endpoint_uuid"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        result = reconcile_inventory(self.db, 1, [vm], datetime(2026, 11, 30, 3))
+        self.assertEqual(result["existing"], 1)
+
+    async def test_bios_writeback_without_host_scope_refuses_before_contact(self):
+        client = VsphereClient("https://esxi.example.test", "reader", "example")
+        client.vi_login = AsyncMock()
+        with self.assertRaisesRegex(VsphereError, "host identity"):
+            await client.write_sysid_custom_field("1", "11111111-2222-3333-4444-555555555555", "SYS-123", 7, identity_kind="bios")
+        client.vi_login.assert_not_awaited()

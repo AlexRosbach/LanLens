@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.ServiceProcess;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -13,7 +14,7 @@ public static class LanLensAgentTray
 {
     // This file deliberately contains no enrollment credential.  Standard users
     // may change only their local schedule, not the service identity.
-    private const string ConfigPath = @"C:\ProgramData\LanLensAgent\tray-settings.json";
+    private static readonly string ConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LanLensAgent", "UserSettings", "tray-settings.json");
     [STAThread] public static void Main()
     {
         Application.EnableVisualStyles();
@@ -22,20 +23,45 @@ public static class LanLensAgentTray
         menu.Items.Add("Synchronize now", null, delegate { try { new ServiceController("LanLensAgent").ExecuteCommand(128); } catch { MessageBox.Show("The LanLens service is unavailable.", "LanLens Agent"); } });
         menu.Items.Add("Settings…", null, delegate { ShowSettings(); });
         menu.Items.Add("Exit", null, delegate { Application.Exit(); });
-        var icon = new NotifyIcon { Icon = SystemIcons.Information, Text = "LanLens Agent", ContextMenuStrip = menu, Visible = true };
+        var icon = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Information, Text = "LanLens Agent", ContextMenuStrip = menu, Visible = true };
         var timer = new Timer { Interval = 10000 }; timer.Tick += delegate { status.Text = CurrentStatus(); }; timer.Start();
         Application.Run(); icon.Dispose();
     }
     private static Dictionary<string, object> Load()
     {
         if (!File.Exists(ConfigPath)) return new Dictionary<string, object> { { "schedule_mode", "interval" }, { "interval_minutes", 60 } };
-        return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath));
+        using (var reader = new StreamReader(ConfigPath)) {
+            var buffer = new char[16385]; int count = reader.ReadBlock(buffer, 0, buffer.Length);
+            if (count > 16384) throw new InvalidDataException("Schedule file is too large");
+            return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new string(buffer, 0, count));
+        }
     }
     private static void Save(Dictionary<string, object> cfg)
     {
-        var temp = ConfigPath + ".tmp";
-        File.WriteAllText(temp, new JavaScriptSerializer().Serialize(cfg));
-        File.Copy(temp, ConfigPath, true); File.Delete(temp);
+        SaveSchedule(cfg, ConfigPath);
+    }
+    public static void SaveSchedule(Dictionary<string, object> cfg, string path)
+    {
+        object value;
+        string mode = cfg.TryGetValue("schedule_mode", out value) ? Convert.ToString(value) : "interval";
+        if (mode != "interval" && mode != "weekly") throw new InvalidDataException("Invalid schedule mode");
+        int interval = cfg.TryGetValue("interval_minutes", out value) ? Convert.ToInt32(value) : 60;
+        if (interval < 5 || interval > 1440) throw new InvalidDataException("Invalid report interval");
+        string days = cfg.TryGetValue("schedule_days", out value) ? Convert.ToString(value) : "";
+        string time = cfg.TryGetValue("schedule_time", out value) ? Convert.ToString(value) : "";
+        if (mode == "weekly" && (!Regex.IsMatch(days ?? "", @"\A[0-6](,[0-6])*\z") || !Regex.IsMatch(time ?? "", @"\A([01]\d|2[0-3]):[0-5]\d\z"))) throw new InvalidDataException("Invalid weekdays or time");
+        var saved = new Dictionary<string, object> {
+            { "schedule_mode", mode }, { "interval_minutes", interval }, { "schedule_days", days }, { "schedule_time", time },
+            { "revision", Guid.NewGuid().ToString("N") }
+        };
+        // This directory contains only nonsecret user settings. Each writer has
+        // a unique temporary file; readers always see one complete JSON object.
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temp, new JavaScriptSerializer().Serialize(saved));
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     private static void SetFlag(string name, object value) { try { var cfg = Load(); cfg[name] = value; Save(cfg); } catch { MessageBox.Show("The LanLens agent configuration could not be updated.", "LanLens Agent"); } }
     private static string CurrentStatus()
@@ -60,6 +86,6 @@ public static class LanLensAgentTray
             form.Controls.AddRange(new Control[] { mode, label, minutes, timeLabel, time, daysLabel, days, save }); form.AcceptButton = save;
             if (form.ShowDialog() == DialogResult.OK) { cfg["schedule_mode"] = mode.SelectedIndex == 1 ? "weekly" : "interval"; cfg["interval_minutes"] = Decimal.ToInt32(minutes.Value); cfg["schedule_time"] = time.Text; cfg["schedule_days"] = days.Text; Save(cfg); }
         }
-        catch { MessageBox.Show("The LanLens agent configuration could not be read.", "LanLens Agent"); }
+        catch { MessageBox.Show("The settings could not be saved. Check weekdays (0-6), time (HH:mm), and access to the settings file.", "LanLens Agent"); }
     }
 }

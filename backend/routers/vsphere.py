@@ -1,8 +1,9 @@
 """Authenticated vCenter configuration and manual discovery."""
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
@@ -10,11 +11,12 @@ from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
 from ..database import get_db, SessionLocal
+from ..config import settings
 from ..models import User, VsphereConnection, VsphereInventoryObject
 from ..services.vsphere_debug import log_vsphere
 from ..services.crypto import encrypt_secret, decrypt_secret
 from ..services.settings_helpers import is_advanced_view_enabled
-from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS
+from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
 
 router = APIRouter(prefix="/api/vsphere", tags=["vsphere"])
 _discovery_lock = asyncio.Lock()
@@ -68,6 +70,29 @@ def _config(db):
     return db.get(VsphereConnection, 1)
 
 
+def _schedule_timezone():
+    try:
+        return ZoneInfo(settings.tz or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        # Match the returned timezone to the effective fallback; never present
+        # an invalid configured name while secretly scheduling in UTC.
+        return ZoneInfo("UTC")
+
+
+def _weekly_occurrence(day, hour, minute, zone):
+    """One UTC instant per local calendar day, including DST transitions.
+
+    Use the first occurrence of an ambiguous time. For a nonexistent spring
+    time, advance by the DST gap (02:30 becomes 03:30 for a one-hour jump).
+    """
+    wall = datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute)
+    candidates = [wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+    valid = [value for value in candidates if value.astimezone(zone).replace(tzinfo=None) == wall]
+    if valid:
+        return min(valid).replace(tzinfo=None)
+    return max(candidates).replace(tzinfo=None)
+
+
 def _next_scan_at(row, now):
     if not (row and row.enabled and row.auto_scan_enabled and row.endpoint and row.username and row.encrypted_secret):
         return None
@@ -79,11 +104,19 @@ def _next_scan_at(row, now):
             return None
         if not days or any(day < 0 or day > 6 for day in days):
             return None
-        for offset in range(8):
-            candidate = (now + timedelta(days=offset)).replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if candidate.weekday() in days and candidate >= now:
-                return candidate
-        return None
+        zone = _schedule_timezone()
+        local_day = now.replace(tzinfo=timezone.utc).astimezone(zone).date()
+        boundary = max((value for value in (
+            row.scan_schedule_anchor_at, row.last_scan_attempt_at, row.last_discovery_at
+        ) if value is not None), default=None)
+        occurrences = [_weekly_occurrence(day, hour, minute, zone)
+                       for offset in range(-7, 9)
+                       if (day := local_day + timedelta(days=offset)).weekday() in days]
+        pending = [value for value in occurrences if boundary is None or value > boundary]
+        overdue = [value for value in pending if value <= now]
+        # Coalesce missed runs after a restart into one discovery, instead of
+        # advancing an unhandled occurrence into the future on every poll.
+        return max(overdue) if overdue else min(pending, default=None)
     last = row.last_scan_attempt_at or row.last_discovery_at
     return last + timedelta(minutes=row.scan_interval_minutes or 60) if last else now
 
@@ -100,8 +133,9 @@ def _response(row):
             "auto_scan_enabled": bool(row and row.auto_scan_enabled),
             "scan_interval_minutes": (row.scan_interval_minutes or 60) if row else 60,
             "scan_schedule_mode": row.scan_schedule_mode if row and row.scan_schedule_mode in ("interval", "weekly") else "interval",
-            "scan_schedule_days": [int(day) for day in (row.scan_schedule_days or "").split(",") if day != ""],
+            "scan_schedule_days": [int(day) for day in ((row.scan_schedule_days if row else None) or "").split(",") if day != ""],
             "scan_schedule_time": row.scan_schedule_time if row and row.scan_schedule_mode == "weekly" else None,
+            "scan_schedule_timezone": _schedule_timezone().key,
             "last_scan_attempt_at": row.last_scan_attempt_at.isoformat() + "Z" if row and row.last_scan_attempt_at else None,
             "next_scan_at": next_scan.isoformat() + "Z" if next_scan else None,
             "last_discovery_at": row.last_discovery_at.isoformat() + "Z" if row and row.last_discovery_at else None}
@@ -132,6 +166,12 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         if row is None:
             row = VsphereConnection(id=1, revision=0)
             db.add(row)
+        schedule_days = ",".join(str(day) for day in sorted(data.scan_schedule_days)) if data.scan_schedule_mode == "weekly" else None
+        schedule_changed = (not row.enabled and data.enabled) or (
+            data.auto_scan_enabled is True and not row.auto_scan_enabled
+        ) or (row.scan_schedule_mode, row.scan_schedule_days, row.scan_schedule_time) != (
+            data.scan_schedule_mode, schedule_days, data.scan_schedule_time if data.scan_schedule_mode == "weekly" else None
+        )
         if changed_target:
             # Never forward saved credentials to a different target/account.
             row.encrypted_secret = ""
@@ -152,8 +192,7 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         row.writeback_sysid = data.writeback_sysid
         row.read_sysid = data.read_sysid
         row.custom_attribute_read_method = data.custom_attribute_read_method
-        import re
-        if any(not re.fullmatch(r"-?\d{1,10}", k) or not v.strip() or len(v) > 100 for k, v in data.attribute_mappings.items()):
+        if any(not valid_mapping_source(k) or not v.strip() or len(v) > 100 for k, v in data.attribute_mappings.items()):
             raise HTTPException(400, "Invalid custom attribute mapping")
         if len({v.strip().casefold() for v in data.attribute_mappings.values()}) != len(data.attribute_mappings):
             raise HTTPException(400, "Custom field labels must be unique")
@@ -162,7 +201,7 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
             row.device_field_mappings_json = "{}"
         elif data.device_field_mappings is not None:
             mappings = {k: rule.model_dump() for k, rule in data.device_field_mappings.items()}
-            if any(not re.fullmatch(r"-?\d{1,10}", k) or rule["target"] not in DEVICE_ATTRIBUTE_TARGETS
+            if any(not valid_mapping_source(k) or rule["target"] not in DEVICE_ATTRIBUTE_TARGETS
                    for k, rule in mappings.items()):
                 raise HTTPException(400, "Invalid LanLens device field mapping")
             if len({rule["target"] for rule in mappings.values()}) != len(mappings):
@@ -173,8 +212,10 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         if data.scan_interval_minutes is not None:
             row.scan_interval_minutes = data.scan_interval_minutes
         row.scan_schedule_mode = data.scan_schedule_mode
-        row.scan_schedule_days = ",".join(str(day) for day in sorted(data.scan_schedule_days)) if data.scan_schedule_mode == "weekly" else None
+        row.scan_schedule_days = schedule_days
         row.scan_schedule_time = data.scan_schedule_time if data.scan_schedule_mode == "weekly" else None
+        if schedule_changed:
+            row.scan_schedule_anchor_at = datetime.utcnow()
         row.endpoint, row.username, row.enabled = endpoint, username, data.enabled
         row.revision = (row.revision or 0) + 1
         db.commit()
@@ -186,12 +227,14 @@ def _set_feature_enabled(db, enabled: bool):
     if row is None:
         if not enabled:
             return None
-        row = VsphereConnection(id=1, enabled=True, revision=1)
+        row = VsphereConnection(id=1, enabled=True, revision=1, scan_schedule_anchor_at=datetime.utcnow())
         db.add(row)
         db.flush()
     elif row.enabled != enabled:
         row.enabled = enabled
         row.revision = (row.revision or 0) + 1
+        if enabled:
+            row.scan_schedule_anchor_at = datetime.utcnow()
     return row
 
 
@@ -252,6 +295,21 @@ async def test_connection(db: Session = Depends(get_db), _: User = Depends(get_c
         except (VsphereError, TimeoutError) as exc:
             log_vsphere(db, "test", "error", "Connection test failed", {"error_type": type(exc).__name__})
             raise HTTPException(502, str(exc) or "vCenter test timed out") from None
+
+
+@router.get("/tag-categories")
+async def tag_categories(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    _require_advanced(db)
+    if _discovery_lock.locked():
+        raise HTTPException(409, "A vSphere operation is already running")
+    async with _discovery_lock:
+        client = _client(_config(db))
+        db.rollback()
+        try:
+            return await asyncio.wait_for(client.list_tag_categories(), timeout=90)
+        except (VsphereError, TimeoutError) as exc:
+            log_vsphere(db, "tag_categories", "error", "VMware tag category lookup failed", {"error_type": type(exc).__name__})
+            raise HTTPException(502, str(exc) or "Tag category lookup timed out") from None
 
 
 @router.post("/discover")

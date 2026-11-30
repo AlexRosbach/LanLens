@@ -410,7 +410,38 @@ _sync_tasks: set = set()
 
 def _job_progress(job, summary):
     job["progress"] = {key: summary[key] for key in ("total", "success", "failure", "skipped")}
+    job["progress"]["warnings"] = summary.get("warnings", 0)
     job["progress"]["current"] = len(summary["results"])
+
+
+def _sync_job_outcome(result: dict[str, Any], bulk: bool) -> tuple[str, Optional[dict[str, Any]]]:
+    """A finished task is not necessarily a successful synchronization."""
+    if bulk:
+        failed = result.get("failure", 0)
+        succeeded = result.get("success", 0)
+        if failed and not succeeded:
+            error = next((entry.get("error") for entry in result.get("results", [])
+                          if isinstance(entry, dict) and isinstance(entry.get("error"), dict)), {})
+            return "failed", {**error, "stage": error.get("stage", "sync"),
+                              "message": f"i-doit sync failed: {failed} failed, {result.get('skipped', 0)} skipped. "
+                                         + (str(error["message"]) if error.get("message") else "See sync logs for details."),
+                              "summary": result}
+        has_warnings = result.get("warnings", 0) or any(
+            entry.get("status") == "synced_with_warnings" or entry.get("warnings")
+            for entry in result.get("results", []) if isinstance(entry, dict)
+        )
+        return ("partial" if failed or has_warnings or result.get("skipped") else "completed"), None
+    if result.get("status") in {"error", "mapping_error"} or result.get("errors"):
+        error = result.get("error") if isinstance(result.get("error"), dict) else {}
+        return "failed", {**error, "stage": error.get("stage", "sync"),
+                          "message": error.get("message") or "; ".join(str(value) for value in result.get("errors", [])) or "i-doit sync failed; see sync logs"}
+    if result.get("skipped") or result.get("status") in {"match_required", "skipped"}:
+        return "partial", None
+    if result.get("status") == "synced_with_warnings" or result.get("warnings"):
+        return "partial", None
+    if result.get("status") == "synced" and result.get("upstream_write_performed"):
+        return "completed", None
+    return "failed", {"message": "i-doit sync did not complete successfully; see sync logs", "stage": "sync"}
 
 
 async def _run_sync_job(job_id, device_id):
@@ -430,7 +461,8 @@ async def _run_sync_job(job_id, device_id):
                     if not device:
                         raise HTTPException(404, "Device not found")
                     result = await sync_device_to_idoit(db, device, mode="manual")
-                job.update(status="completed", result=result)
+                status, error = _sync_job_outcome(result, bulk=device_id is None)
+                job.update(status=status, result=result, error=error)
     except IdoitConnectionError as exc:
         job.update(status="failed", error=exc.to_detail())
     except HTTPException as exc:

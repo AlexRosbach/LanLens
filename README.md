@@ -34,7 +34,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
 - Use the Applications inventory to filter software across devices and drill into versioned installations.
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use one enrollment token per endpoint. Revoking a token disables its enrolled agent; revoke the old token before re-enrolling. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
-- Optionally reconcile vCenter/vSphere inventory with existing devices, inspect guest hardware and map selected virtual infrastructure data without guest credentials.
+- Optionally reconcile vCenter or standalone ESXi inventory with existing devices, inspect guest hardware, and map custom attributes and vCenter tag categories without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
 - Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
 - Query saved dashboards externally with the existing read-only API token for automation platforms such as n8n; see [custom dashboard API](docs/custom-dashboards.md).
@@ -120,7 +120,7 @@ The screenshots below use sanitized demo data with documentation IP ranges and e
 |---|---|
 | ![LanLens applications inventory](docs/screenshots/lanlens-applications-inventory.png) | ![LanLens custom dashboards](docs/screenshots/lanlens-custom-dashboards.png) |
 
-For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](docs/vsphere-discovery.md).
+For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](docs/vsphere-discovery.md). Agent installation, schedules, updates and local diagnostics are covered in the [Windows agent guide](docs/windows-agent-certificate-trust.md) and [Linux agent guide](docs/linux-agent.md).
 
 ---
 

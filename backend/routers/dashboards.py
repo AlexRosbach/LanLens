@@ -4,10 +4,11 @@ The filter DSL deliberately maps only known Device columns.  This keeps saved
 queries portable and prevents arbitrary SQL from being persisted or executed.
 """
 import json
-from datetime import datetime
-from typing import Any
+import re
+from datetime import datetime, timezone
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import and_, func, not_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -37,7 +38,7 @@ _STRING_FIELDS = {
     "mac_address": Device.mac_address, "ip_address": Device.ip_address,
     "hostname": Device.hostname, "preferred_name": Device.preferred_name,
     "label": Device.label, "device_class": Device.device_class,
-    "vendor": Device.vendor, "vendor_override": Device.vendor_override,
+    "vendor": func.coalesce(func.nullif(Device.vendor_override, ""), Device.vendor), "vendor_override": Device.vendor_override,
     "purpose": Device.purpose, "description": Device.description,
     "location": Device.location, "responsible": Device.responsible,
     "password_location": Device.password_location, "os_info": Device.os_info,
@@ -53,8 +54,55 @@ _BOOLEAN_FIELDS = {
 _NUMBER_FIELDS = {"id": Device.id, "segment_id": Device.segment_id}
 _DATE_FIELDS = {"first_seen": Device.first_seen, "last_seen": Device.last_seen, "archived_at": Device.archived_at}
 _SPECIAL_FIELDS = {"idoit_sysid", "application"}
-_OPERATORS = {"is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "is_empty", "is_not_empty", "gt", "gte", "lt", "lte", "in"}
 _DISPLAYABLE_FIELDS = set(_STRING_FIELDS) | set(_BOOLEAN_FIELDS) | set(_NUMBER_FIELDS) | set(_DATE_FIELDS) | _SPECIAL_FIELDS
+_TEXT_OPERATORS = {"is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "is_empty", "is_not_empty", "in"}
+_ORDERED_OPERATORS = {"is", "is_not", "gt", "gte", "lt", "lte", "is_empty", "is_not_empty"}
+
+
+def _operators_for(field: str) -> set[str]:
+    if field in _BOOLEAN_FIELDS:
+        return {"is", "is_not"}
+    if field in _NUMBER_FIELDS:
+        return _ORDERED_OPERATORS | {"in"}
+    if field in _DATE_FIELDS:
+        return _ORDERED_OPERATORS
+    if field in _STRING_FIELDS or field in _SPECIAL_FIELDS:
+        return _TEXT_OPERATORS
+    raise HTTPException(422, detail=f"Unsupported dashboard field: {field}")
+
+
+def _list_values(value: Any) -> list[Any]:
+    values = value if isinstance(value, list) else str(value).split(",") if isinstance(value, (str, int)) and not isinstance(value, bool) else []
+    values = [item.strip() if isinstance(item, str) else item for item in values]
+    if not values or len(values) > 100 or any(item is None or item == "" for item in values):
+        raise HTTPException(422, detail="A list filter needs between 1 and 100 nonempty values")
+    return values
+
+
+def _validate_rule(rule: DeviceFilterRule) -> None:
+    if rule.operator not in _operators_for(rule.field):
+        raise HTTPException(422, detail=f"Operator {rule.operator} is not supported for {rule.field}")
+    if rule.operator in {"is_empty", "is_not_empty"}:
+        return
+    values = _list_values(rule.value) if rule.operator == "in" else [rule.value]
+    for value in values:
+        parsed = _parsed_value(rule.field, value)
+        if rule.operator in {"contains", "not_contains", "starts_with", "ends_with"} and not parsed:
+            raise HTTPException(422, detail="Text matching needs a nonempty value")
+
+
+def _validate_filters(filters: list[DeviceFilterRule]) -> None:
+    if len(filters) > 30:
+        raise HTTPException(422, detail="A dashboard supports at most 30 filters")
+    for rule in filters:
+        _validate_rule(rule)
+
+
+def _validated_name(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise HTTPException(422, detail="A name must contain non-whitespace characters")
+    return name
 
 
 def _enabled(db: Session) -> None:
@@ -63,6 +111,7 @@ def _enabled(db: Session) -> None:
 
 
 def _filters_json(filters: list[DeviceFilterRule]) -> str:
+    _validate_filters(filters)
     return json.dumps([item.model_dump() for item in filters], separators=(",", ":"))
 
 
@@ -82,14 +131,21 @@ def _columns_from_json(raw: str | None) -> list[str]:
 
 
 def _columns_json(columns: list[str]) -> str:
-    safe = [value for value in columns if value in _DISPLAYABLE_FIELDS][:20]
+    if len(columns) > 20 or any(value not in _DISPLAYABLE_FIELDS for value in columns):
+        raise HTTPException(422, detail="Choose at most 20 supported dashboard columns")
+    safe = list(dict.fromkeys(columns))
     return json.dumps(safe, separators=(",", ":"))
 
 
 def _as_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
-    return str(value).strip().lower() in {"true", "1", "yes", "on"}
+    normalised = str(value).strip().lower()
+    if normalised in {"true", "1", "yes", "on"}:
+        return True
+    if normalised in {"false", "0", "no", "off"}:
+        return False
+    raise HTTPException(422, detail="Boolean filters need true or false")
 
 
 def _parsed_value(field: str, value: Any) -> Any:
@@ -97,38 +153,46 @@ def _parsed_value(field: str, value: Any) -> Any:
         return _as_bool(value)
     if field in _NUMBER_FIELDS:
         try:
-            return int(value)
+            if isinstance(value, bool) or not re.fullmatch(r"[+-]?\d+", str(value).strip()):
+                raise ValueError()
+            result = int(value)
+            if not -(2 ** 63) <= result < 2 ** 63:
+                raise ValueError()
+            return result
         except (TypeError, ValueError):
             raise HTTPException(422, detail=f"{field} needs a numeric value")
     if field in _DATE_FIELDS:
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            result = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return result.astimezone(timezone.utc).replace(tzinfo=None) if result.tzinfo else result
         except (TypeError, ValueError):
             raise HTTPException(422, detail=f"{field} needs an ISO date/time")
-    return str(value or "")
+    if not isinstance(value, (str, int, float, bool)) or len(str(value)) > 2000:
+        raise HTTPException(422, detail=f"{field} needs a scalar text value of at most 2000 characters")
+    return str(value)
 
 
 def _column_condition(field: str, column, rule: DeviceFilterRule):
-    if rule.operator not in _OPERATORS:
-        raise HTTPException(422, detail=f"Unsupported dashboard operator: {rule.operator}")
+    _validate_rule(rule)
+    text_field = field in _STRING_FIELDS or field in _SPECIAL_FIELDS
     if rule.operator == "is_empty":
-        return or_(column.is_(None), column == "")
+        return or_(column.is_(None), column == "") if text_field else column.is_(None)
     if rule.operator == "is_not_empty":
-        return and_(column.is_not(None), column != "")
+        return and_(column.is_not(None), column != "") if text_field else column.is_not(None)
+    if rule.operator == "in":
+        return column.in_([_parsed_value(field, item) for item in _list_values(rule.value)])
     value = _parsed_value(field, rule.value)
     if rule.operator == "is": return column == value
-    if rule.operator == "is_not": return column != value
-    if rule.operator == "contains": return func.lower(column).like(f"%{value.lower()}%")
-    if rule.operator == "not_contains": return not_(func.lower(column).like(f"%{value.lower()}%"))
-    if rule.operator == "starts_with": return func.lower(column).like(f"{value.lower()}%")
-    if rule.operator == "ends_with": return func.lower(column).like(f"%{value.lower()}")
+    if rule.operator == "is_not": return or_(column.is_(None), column != value)
+    if rule.operator in {"contains", "not_contains", "starts_with", "ends_with"}:
+        literal = value.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = ("%" if rule.operator != "starts_with" else "") + literal + ("%" if rule.operator != "ends_with" else "")
+        matching = func.lower(column).like(pattern, escape="\\")
+        return or_(column.is_(None), not_(matching)) if rule.operator == "not_contains" else matching
     if rule.operator == "gt": return column > value
     if rule.operator == "gte": return column >= value
     if rule.operator == "lt": return column < value
     if rule.operator == "lte": return column <= value
-    if rule.operator == "in":
-        values = rule.value if isinstance(rule.value, list) else str(rule.value or "").split(",")
-        return column.in_([_parsed_value(field, item) for item in values if str(item).strip()])
     raise HTTPException(422, detail="Invalid dashboard filter")
 
 
@@ -150,8 +214,7 @@ def _application_values(db: Session) -> dict[int, list[str]]:
 
 
 def _condition(db: Session, rule: DeviceFilterRule):
-    if rule.field not in (_STRING_FIELDS.keys() | _BOOLEAN_FIELDS.keys() | _NUMBER_FIELDS.keys() | _DATE_FIELDS.keys() | _SPECIAL_FIELDS):
-        raise HTTPException(422, detail=f"Unsupported dashboard field: {rule.field}")
+    _validate_rule(rule)
     if rule.field == "idoit_sysid":
         populated = db.query(IdoitDeviceSync.device_id).filter(
             IdoitDeviceSync.idoit_sysid.is_not(None), IdoitDeviceSync.idoit_sysid != ""
@@ -160,20 +223,24 @@ def _condition(db: Session, rule: DeviceFilterRule):
             return not_(Device.id.in_(populated))
         if rule.operator == "is_not_empty":
             return Device.id.in_(populated)
-        condition = _column_condition(rule.field, IdoitDeviceSync.idoit_sysid, rule)
-        return Device.id.in_(db.query(IdoitDeviceSync.device_id).filter(condition))
+        positive = rule.model_copy(update={"operator": {"is_not": "is", "not_contains": "contains"}.get(rule.operator, rule.operator)})
+        condition = _column_condition(rule.field, IdoitDeviceSync.idoit_sysid, positive)
+        matched = Device.id.in_(db.query(IdoitDeviceSync.device_id).filter(condition))
+        return not_(matched) if rule.operator in {"is_not", "not_contains"} else matched
     if rule.field == "application":
-        if rule.operator in {"is_empty", "is_not_empty", "gt", "gte", "lt", "lte"}:
-            raise HTTPException(422, detail="Application supports text matching operators only")
-        terms = rule.value if rule.operator == "in" and isinstance(rule.value, list) else str(rule.value or "").split(",") if rule.operator == "in" else [str(rule.value or "")]
-        terms = [str(term).strip().casefold() for term in terms if str(term).strip()]
+        applications = _application_values(db)
+        if rule.operator in {"is_empty", "is_not_empty"}:
+            populated = Device.id.in_([device_id for device_id, names in applications.items() if names])
+            return not_(populated) if rule.operator == "is_empty" else populated
+        terms = _list_values(rule.value) if rule.operator == "in" else [rule.value]
+        terms = [_parsed_value(rule.field, term).casefold() for term in terms]
         def matches(name: str) -> bool:
             candidate = name.casefold()
-            if rule.operator == "is": return any(candidate == term for term in terms)
+            if rule.operator in {"is", "is_not", "in"}: return any(candidate == term for term in terms)
             if rule.operator == "starts_with": return any(candidate.startswith(term) for term in terms)
             if rule.operator == "ends_with": return any(candidate.endswith(term) for term in terms)
             return any(term in candidate for term in terms)
-        matching = {device_id for device_id, names in _application_values(db).items() if any(matches(name) for name in names)}
+        matching = {device_id for device_id, names in applications.items() if any(matches(name) for name in names)}
         matched = Device.id.in_(matching)
         return not_(matched) if rule.operator in {"is_not", "not_contains"} else matched
     column = (_STRING_FIELDS | _BOOLEAN_FIELDS | _NUMBER_FIELDS | _DATE_FIELDS)[rule.field]
@@ -202,6 +269,8 @@ def _device_column_values(db: Session, devices: list[Device], columns: list[str]
 
 
 def _preview(db: Session, filters: list[DeviceFilterRule], columns: list[str] | None = None, limit: int = 1000) -> DashboardPreviewResponse:
+    _validate_filters(filters)
+    _columns_json(columns or [])
     query = db.query(Device)
     for item in filters:
         query = query.filter(_condition(db, item))
@@ -229,16 +298,16 @@ def _preview(db: Session, filters: list[DeviceFilterRule], columns: list[str] | 
 def list_filter_fields(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _enabled(db)
     return {"fields": [
-        {"key": key, "type": "text"} for key in _STRING_FIELDS
-    ] + [{"key": key, "type": "boolean"} for key in _BOOLEAN_FIELDS] + [
-        {"key": key, "type": "number"} for key in _NUMBER_FIELDS
-    ] + [{"key": key, "type": "date"} for key in _DATE_FIELDS] + [
-        {"key": "idoit_sysid", "type": "text"}, {"key": "application", "type": "text"},
+        {"key": key, "type": "text", "operators": sorted(_operators_for(key))} for key in _STRING_FIELDS
+    ] + [{"key": key, "type": "boolean", "operators": sorted(_operators_for(key))} for key in _BOOLEAN_FIELDS] + [
+        {"key": key, "type": "number", "operators": sorted(_operators_for(key))} for key in _NUMBER_FIELDS
+    ] + [{"key": key, "type": "date", "operators": sorted(_operators_for(key))} for key in _DATE_FIELDS] + [
+        {"key": key, "type": "text", "operators": sorted(_operators_for(key))} for key in sorted(_SPECIAL_FIELDS)
     ]}
 
 
 @router.post("/preview", response_model=DashboardPreviewResponse)
-def preview_dashboard(filters: list[DeviceFilterRule], columns: str = Query(""), limit: int = Query(1000, ge=1, le=5000), db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def preview_dashboard(filters: Annotated[list[DeviceFilterRule], Body(max_length=30)], columns: str = Query(""), limit: int = Query(1000, ge=1, le=5000), db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _enabled(db)
     return _preview(db, filters, [column for column in columns.split(",") if column], limit)
 
@@ -253,7 +322,7 @@ def list_queries(db: Session = Depends(get_db), _: User = Depends(get_current_us
 @router.post("/queries", response_model=SavedDeviceQueryResponse, status_code=201)
 def create_query(data: SavedDeviceQueryCreate, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _enabled(db)
-    row = SavedDeviceQuery(name=data.name.strip(), description=data.description, filters_json=_filters_json(data.filters))
+    row = SavedDeviceQuery(name=_validated_name(data.name), description=data.description, filters_json=_filters_json(data.filters))
     db.add(row)
     try:
         db.commit()
@@ -267,7 +336,7 @@ def create_query(data: SavedDeviceQueryCreate, db: Session = Depends(get_db), _:
 def update_query(query_id: int, data: SavedDeviceQueryUpdate, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _enabled(db); row = db.get(SavedDeviceQuery, query_id)
     if not row: raise HTTPException(404, detail="Saved query not found")
-    if data.name is not None: row.name = data.name.strip()
+    if data.name is not None: row.name = _validated_name(data.name)
     if "description" in data.model_fields_set: row.description = data.description
     if data.filters is not None: row.filters_json = _filters_json(data.filters)
     try: db.commit()
@@ -292,7 +361,7 @@ def list_dashboards(db: Session = Depends(get_db), _: User = Depends(get_current
 
 @router.post("", response_model=CustomDashboardResponse, status_code=201)
 def create_dashboard(data: CustomDashboardCreate, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    _enabled(db); row = CustomDashboard(name=data.name.strip(), description=data.description, filters_json=_filters_json(data.filters), columns_json=_columns_json(data.columns)); db.add(row)
+    _enabled(db); row = CustomDashboard(name=_validated_name(data.name), description=data.description, filters_json=_filters_json(data.filters), columns_json=_columns_json(data.columns)); db.add(row)
     try: db.commit()
     except IntegrityError:
         db.rollback(); raise HTTPException(409, detail="A dashboard with this name already exists")
@@ -318,7 +387,7 @@ def preview_saved_dashboard(dashboard_id: int, limit: int = Query(1000, ge=1, le
 def update_dashboard(dashboard_id: int, data: CustomDashboardUpdate, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _enabled(db); row = db.get(CustomDashboard, dashboard_id)
     if not row: raise HTTPException(404, detail="Dashboard not found")
-    if data.name is not None: row.name = data.name.strip()
+    if data.name is not None: row.name = _validated_name(data.name)
     if "description" in data.model_fields_set: row.description = data.description
     if data.filters is not None: row.filters_json = _filters_json(data.filters)
     if data.columns is not None: row.columns_json = _columns_json(data.columns)

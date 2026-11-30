@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import apiClient from '../../api/client'
 import { useI18n } from '../../i18n'
 
-type Config = { auto_scan_enabled: boolean; scan_interval_minutes: number; scan_schedule_mode: 'interval'|'weekly'; scan_schedule_days: number[]; scan_schedule_time: string | null; last_scan_attempt_at: string | null; next_scan_at: string | null; device_field_mappings: Record<string,{target:string;overwrite:boolean}>; read_sysid: boolean; attribute_mappings: Record<string,string>; sysid_field_key: number | null; writeback_sysid: boolean; verify_tls: boolean; custom_attribute_read_method: 'vi_json'|'soap'; visible_fields: string[]; enabled: boolean; endpoint: string; username: string; has_password: boolean; last_discovery_at: string | null }
+type Config = { scan_schedule_timezone: string; auto_scan_enabled: boolean; scan_interval_minutes: number; scan_schedule_mode: 'interval'|'weekly'; scan_schedule_days: number[]; scan_schedule_time: string | null; last_scan_attempt_at: string | null; next_scan_at: string | null; device_field_mappings: Record<string,{target:string;overwrite:boolean}>; read_sysid: boolean; attribute_mappings: Record<string,string>; sysid_field_key: number | null; writeback_sysid: boolean; verify_tls: boolean; custom_attribute_read_method: 'vi_json'|'soap'; visible_fields: string[]; enabled: boolean; endpoint: string; username: string; has_password: boolean; last_discovery_at: string | null }
 type Item = { id: number; external_id: string; name: string; device_id: number | null; match_status: string; metadata: Record<string, unknown> }
 type Inventory = { total: number; items: Item[] }
 type Result = { networks?: number; clusters?: number; datacenters?: number; hosts?: number; vms?: number; host_count?: number; counts?: Record<string, number>; warnings?: string[] }
@@ -19,15 +19,17 @@ const fields = [
   ['host_id','vsphere_host'], ['cluster_id','vsphere_cluster'], ['datacenter_id','vsphere_datacenter'],
   ['power_state','vsphere_state'], ['macs','vsphere_macs'], ['ips','vsphere_ips'], ['guest_os','vsphere_guest_os'],
   ['instance_uuid','vsphere_instance_uuid'], ['bios_uuid','vsphere_bios_uuid'], ['cpu_count','vsphere_cpu'],
-  ['memory_size_mib','vsphere_memory'], ['disks','vsphere_disks'],
+  ['memory_size_mib','vsphere_memory'], ['disks','vsphere_disks'], ['tags','vsphere_tags'],
 ] as const
 
 export default function VsphereCard() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [config, setConfig] = useState<Config | null>(null)
   const [password, setPassword] = useState('')
   const [customFields, setCustomFields] = useState<{key: number; name: string}[]>([])
   const [customFieldsError, setCustomFieldsError] = useState('')
+  const [tagCategories, setTagCategories] = useState<{key: string; name: string}[]>([])
+  const [tagCategoriesError, setTagCategoriesError] = useState('')
   const [customFieldsLoading, setCustomFieldsLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -69,18 +71,30 @@ export default function VsphereCard() {
     if (!enabled || discovering) return
     let active = true
     setCustomFieldsError(''); setCustomFieldsLoading(true)
-    apiClient.get<{key: number; name: string}[]>('/vsphere/custom-fields')
-      .then(r => { if (active) setCustomFields(r.data) })
-      .catch((e: unknown) => { if (active) {
+    // Both endpoints share the backend operation lock; fetch them sequentially.
+    void (async () => {
+      try {
+        const {data} = await apiClient.get<{key: number; name: string}[]>('/vsphere/custom-fields')
+        if (active) setCustomFields(data)
+      } catch (e: unknown) {
         const detail = (e as {response?: {data?: {detail?: unknown}}})?.response?.data?.detail
-        setCustomFieldsError(typeof detail === 'string' ? detail : t('vsphere_failed'))
-      }})
-      .finally(() => { if (active) setCustomFieldsLoading(false) })
+        if (active) setCustomFieldsError(typeof detail === 'string' ? detail : t('vsphere_failed'))
+      }
+      if (!active) return
+      setTagCategoriesError('')
+      try {
+        const {data} = await apiClient.get<{key: string; name: string}[]>('/vsphere/tag-categories')
+        if (active) setTagCategories(data)
+      } catch (e: unknown) {
+        const detail = (e as {response?: {data?: {detail?: unknown}}})?.response?.data?.detail
+        if (active) setTagCategoriesError(typeof detail === 'string' ? detail : t('vsphere_failed'))
+      } finally { if (active) setCustomFieldsLoading(false) }
+    })()
     return () => { active = false }
   }, [enabled, refresh, discovering, attributeRefresh])
   function edit(patch: Partial<Config>) {
     if (config) setConfig({...config,...patch})
-    if ('endpoint' in patch || 'username' in patch) {setCustomFields([]);setCustomFieldsError('')}
+    if ('endpoint' in patch || 'username' in patch) {setCustomFields([]);setCustomFieldsError('');setTagCategories([]);setTagCategoriesError('')}
     setDirty(true); setResult(null); setMessage('')
   }
   async function save() {
@@ -133,6 +147,7 @@ export default function VsphereCard() {
     if (value === null || value === undefined || value === '') return '—'
     if (typeof value === 'string') return key === 'host_id' ? hostNames[value] || value :
       (key === 'cluster_id' || key === 'datacenter_id') ? topologyNames[value] || value : value
+    if (Array.isArray(value) && key === 'tags') return value.map(tag => `${tag.category}: ${tag.name}`).join('\n') || '—'
     if (Array.isArray(value)) return value.map(v => typeof v === 'object' && v !== null ?
       [v.label || v.disk_id, v.uuid || '—', typeof v.capacity_bytes === 'number' ? v.capacity_bytes + ' B' : '', v.backing_file].filter(Boolean).join(' · ') : String(v)).join('\n') || '—'
     return String(value)
@@ -205,6 +220,37 @@ export default function VsphereCard() {
         </div>)}
         <p className="text-xs text-text-muted">{t('vsphere_target_hint')}</p>
       </div>
+      <div className="space-y-2 border-t border-border pt-3">
+        <h3 className="font-medium text-sm">{t('vsphere_tag_categories')}</h3>
+        <p className="text-xs text-text-muted">{t('vsphere_tag_mapping_hint')}</p>
+        {tagCategoriesError && <p role="alert" className="text-sm text-warning">{tagCategoriesError}</p>}
+        {[
+          ...tagCategories,
+          ...Object.keys({...config.attribute_mappings,...config.device_field_mappings})
+            .filter(key=>key.startsWith('tag:')&&!tagCategories.some(category=>category.key===key))
+            .map(key=>({key,name:config.attribute_mappings[key]||key})),
+        ].map(category=><div key={category.key} className="flex flex-wrap gap-2 items-center border-b border-border pb-2">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={category.key in config.attribute_mappings} disabled={busy||discovering} onChange={e=>{
+            const mappings={...config.attribute_mappings}
+            if(e.target.checked) mappings[category.key]=category.name
+            else delete mappings[category.key]
+            edit({attribute_mappings:mappings})
+          }}/>{category.name}</label>
+          {category.key in config.attribute_mappings && <input className={control} aria-label={category.name} maxLength={100} value={config.attribute_mappings[category.key]} onChange={e=>edit({attribute_mappings:{...config.attribute_mappings,[category.key]:e.target.value}})}/>}
+          <label className="flex flex-col gap-1 text-xs text-text-muted">{t('vsphere_lanlens_target')}
+            <select className={control} disabled={busy||discovering} value={config.device_field_mappings[category.key]?.target??''} onChange={e=>{
+              const mappings={...config.device_field_mappings}
+              if(e.target.value) mappings[category.key]={target:e.target.value,overwrite:false}
+              else delete mappings[category.key]
+              edit({device_field_mappings:mappings})
+            }}>
+              <option value="">{t('vsphere_no_target')}</option>
+              {deviceTargets.map(target=><option key={target} value={target} disabled={Object.entries(config.device_field_mappings).some(([key,rule])=>key!==category.key&&rule.target===target)}>{t(target)}</option>)}
+            </select>
+          </label>
+          {config.device_field_mappings[category.key] && <label className="flex items-center gap-2 text-xs text-text-muted"><input type="checkbox" disabled={busy||discovering} checked={config.device_field_mappings[category.key].overwrite} onChange={e=>edit({device_field_mappings:{...config.device_field_mappings,[category.key]:{...config.device_field_mappings[category.key],overwrite:e.target.checked}}})}/>{t('vsphere_overwrite')}</label>}
+        </div>)}
+      </div>
       <div className="space-y-2">
         <h3 className="font-medium text-sm">{t('vsphere_fields')}</h3>
         <p className="text-xs text-text-muted">{t('vsphere_fields_hint')}</p>
@@ -217,12 +263,12 @@ export default function VsphereCard() {
         <h3 className="font-medium text-sm">{t('vsphere_scan_schedule')}</h3>
         <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={config.auto_scan_enabled} disabled={busy||discovering} onChange={e=>edit({auto_scan_enabled:e.target.checked})}/>{t('vsphere_auto_scan')}</label>
         <label className="text-sm text-text-muted flex flex-col gap-1 max-w-xs">{t('vsphere_schedule_mode')}
-          <select className={control} value={config.scan_schedule_mode} disabled={busy||discovering||!config.auto_scan_enabled} onChange={e=>edit({scan_schedule_mode:e.target.value as 'interval'|'weekly'})}><option value="interval">{t('vsphere_schedule_interval')}</option><option value="weekly">{t('vsphere_schedule_weekly')}</option></select>
+          <select className={control} value={config.scan_schedule_mode} disabled={busy||discovering||!config.auto_scan_enabled} onChange={e=>edit({scan_schedule_mode:e.target.value as 'interval'|'weekly', ...(e.target.value==='weekly' ? {scan_schedule_time:config.scan_schedule_time ?? '09:00'} : {})})}><option value="interval">{t('vsphere_schedule_interval')}</option><option value="weekly">{t('vsphere_schedule_weekly')}</option></select>
         </label>
         {config.scan_schedule_mode === 'interval' ? <label className="text-sm text-text-muted flex flex-col gap-1 max-w-xs">{t('vsphere_interval_minutes')}
           <input className={control} type="number" min={5} max={10080} step={1} value={config.scan_interval_minutes} disabled={busy||discovering||!config.auto_scan_enabled} onChange={e=>edit({scan_interval_minutes:Number(e.target.value)})}/>
-        </label> : <div className="flex flex-wrap gap-3 items-end"><label className="text-sm text-text-muted flex flex-col gap-1">{t('vsphere_schedule_time')}<input className={control} type="time" value={config.scan_schedule_time ?? '09:00'} disabled={busy||discovering||!config.auto_scan_enabled} onChange={e=>edit({scan_schedule_time:e.target.value})}/></label><div className="flex gap-1">{['Mo','Di','Mi','Do','Fr','Sa','So'].map((day,index)=><button type="button" key={day} aria-pressed={config.scan_schedule_days.includes(index)} disabled={busy||discovering||!config.auto_scan_enabled} onClick={()=>edit({scan_schedule_days:config.scan_schedule_days.includes(index)?config.scan_schedule_days.filter(value=>value!==index):[...config.scan_schedule_days,index]})} className={config.scan_schedule_days.includes(index)?'rounded border border-primary bg-primary-dim px-2 py-1 text-sm':'rounded border border-border px-2 py-1 text-sm'}>{day}</button>)}</div></div>}
-        <p className="text-xs text-text-muted">{t('vsphere_schedule_hint')}</p>
+        </label> : <div className="flex flex-wrap gap-3 items-end"><label className="text-sm text-text-muted flex flex-col gap-1">{t('vsphere_schedule_time')} ({config.scan_schedule_timezone ?? 'UTC'})<input className={control} type="time" value={config.scan_schedule_time ?? '09:00'} disabled={busy||discovering||!config.auto_scan_enabled} onChange={e=>edit({scan_schedule_time:e.target.value})}/></label><div className="flex gap-1">{Array.from({length:7},(_,index)=>new Intl.DateTimeFormat(lang,{weekday:'short',timeZone:'UTC'}).format(new Date(Date.UTC(2024,0,1+index)))).map((day,index)=><button type="button" key={day} aria-pressed={config.scan_schedule_days.includes(index)} disabled={busy||discovering||!config.auto_scan_enabled} onClick={()=>edit({scan_schedule_days:config.scan_schedule_days.includes(index)?config.scan_schedule_days.filter(value=>value!==index):[...config.scan_schedule_days,index]})} className={config.scan_schedule_days.includes(index)?'rounded border border-primary bg-primary-dim px-2 py-1 text-sm':'rounded border border-border px-2 py-1 text-sm'}>{day}</button>)}</div></div>}
+        <p className="text-xs text-text-muted">{t('vsphere_schedule_hint')} {t('vsphere_timezone')}: {config.scan_schedule_timezone ?? 'UTC'}.</p>
         {!dirty && config.auto_scan_enabled && config.next_scan_at && <p className="text-xs text-text-muted">{t('vsphere_next_scan')}: {new Date(config.next_scan_at).toLocaleString()}</p>}
         {config.last_scan_attempt_at && <p className="text-xs text-text-muted">{t('vsphere_last_attempt')}: {new Date(config.last_scan_attempt_at).toLocaleString()}</p>}
       </div>

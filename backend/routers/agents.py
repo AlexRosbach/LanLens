@@ -17,13 +17,13 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
 from ..database import get_db
-from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, User, WindowsAgent
+from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, User, WindowsAgent
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
 from ..services.inventory_timeline import record_inventory_changes
 
@@ -171,6 +171,7 @@ class AgentReportRequest(BaseModel):
     kernel_version: Optional[str] = Field(default=None, max_length=255)
     ip_addresses: list[str] = Field(default_factory=list, max_length=64)
     software: list[dict[str, Any]] = Field(default_factory=list, max_length=_MAX_SOFTWARE_ITEMS)
+    software_collected: bool = True
     findings: list[AgentFinding] = Field(default_factory=list, max_length=128)
     platform: Literal["windows", "linux"] = "windows"
 
@@ -184,6 +185,19 @@ class AgentReportRequest(BaseModel):
         if len(self.model_dump_json().encode("utf-8")) > _MAX_REPORT_BYTES:
             raise ValueError("Inventory report exceeds maximum size")
         return self
+
+
+class AgentReportResponse(BaseModel):
+    status: Literal["accepted"] = "accepted"
+    device_id: int
+    run_id: int
+    finding_count: int
+    software_count: int
+    changed_count: int
+    report_interval_minutes: int
+    schedule_mode: Literal["interval", "weekly"]
+    schedule_days: list[int]
+    schedule_time: Optional[str] = None
 
 
 def _active_token(raw_token: str, db: Session) -> AgentEnrollmentToken:
@@ -326,12 +340,12 @@ def unenroll_agent(authorization: Optional[str] = Header(default=None), db: Sess
     return {"status": "revoked"}
 
 
-@router.post("/report")
+@router.post("/report", response_model=AgentReportResponse)
 def report_agent_inventory(
     payload: AgentReportRequest,
     authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
-) -> dict[str, int | str]:
+) -> dict[str, Any]:
     agent = _authenticated_agent(authorization, db)
     if payload.sequence <= agent.last_sequence:
         raise HTTPException(status_code=409, detail="Stale or replayed agent report")
@@ -365,9 +379,10 @@ def report_agent_inventory(
     findings = [
         DeepScanFinding(device_id=device.id, run_id=run.id, finding_type="os", key="operating_system",
                         value_json=json.dumps({"name": payload.os_info, "kernel": payload.kernel_version}), source=source),
-        DeepScanFinding(device_id=device.id, run_id=run.id, finding_type="software", key="installed_software",
-                        value_json=json.dumps(payload.software), source=source),
     ]
+    if payload.software_collected:
+        findings.append(DeepScanFinding(device_id=device.id, run_id=run.id, finding_type="software", key="installed_software",
+                                       value_json=json.dumps(payload.software), source=source))
     seen = {("os", "operating_system"), ("software", "installed_software")}
     for finding in payload.findings:
         identity = (finding.finding_type, finding.key)
@@ -379,8 +394,14 @@ def report_agent_inventory(
             key=finding.key, value_json=json.dumps(finding.value), source=source,
         ))
     db.add_all(findings)
+    # Outbound hypervisor observations use the same reconciliation contract as
+    # SSH. Only identity fields from supported collectors are admitted; agent
+    # input never becomes a remote command or creates a guest device by itself.
+    if payload.platform == "linux":
+        _reconcile_agent_guests(db, device.id, run.id, payload.findings)
     run.summary_json = json.dumps({
         "software_count": len(payload.software), "finding_count": len(findings),
+        "software_collected": payload.software_collected,
         "transport": "outbound_agent", "platform": payload.platform,
     })
     changed = record_inventory_changes(db, run, f"{payload.platform}_agent", source)
@@ -397,7 +418,8 @@ def report_agent_inventory(
                 source=source, event_type="agent_inventory_received").first())
     if not recorded or changed:
         message = ("First recorded inventory report accepted" if not recorded else "Agent inventory changed")
-        message += f"; scan #{run.id}; {len(findings)} findings; {len(payload.software)} applications"
+        software_status = f"{len(payload.software)} applications" if payload.software_collected else "software collector unavailable"
+        message += f"; scan #{run.id}; {len(findings)} findings; {software_status}"
         if changed:
             message += "; changed: " + ", ".join(changed[:20])[:1000]
         db.add(DeviceChangeEvent(device_id=device.id, event_type="agent_inventory_received",
@@ -409,6 +431,54 @@ def report_agent_inventory(
             "schedule_mode": agent.desired_schedule_mode,
             "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
             "schedule_time": agent.desired_schedule_time}
+
+
+def _reconcile_agent_guests(db: Session, device_id: int, run_id: int, findings: list[AgentFinding]) -> None:
+    from ..services.deep_scanner import _parse_hypervisor_guests, _reconcile_vm_guests
+
+    guests = []
+    supported = {"proxmox_qemu", "proxmox_ct", "proxmox_qemu_configs", "proxmox_ct_configs"}
+    for finding in findings:
+        if finding.finding_type != "hypervisor":
+            continue
+        if finding.key in supported and isinstance(finding.value, str):
+            guests.extend(_parse_hypervisor_guests(finding.key, finding.value, None))
+        elif finding.key == "libvirt_guests" and isinstance(finding.value, list):
+            guests.extend(finding.value[:512])
+    # Match only reported MACs. Unresolved names remain inventory findings, and
+    # an agent cannot attach a guest merely by claiming a reused IP address.
+    safe_guests = []
+    for guest in guests[:2048]:
+        if not isinstance(guest, dict):
+            continue
+        name, mac = guest.get("name"), guest.get("mac")
+        if not isinstance(name, str) or not name.strip() or not isinstance(mac, str):
+            continue
+        mac = _normalise_mac(mac)
+        if not mac or mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1:
+            continue
+        safe_guests.append({"name": name.strip()[:255], "mac": mac, "ip": None})
+    if safe_guests:
+        macs = {guest["mac"] for guest in safe_guests}
+        devices = db.query(Device.id, Device.mac_address).filter(
+            Device.id != device_id, func.upper(Device.mac_address).in_(macs),
+        ).all()
+        by_mac = {mac.upper(): identifier for identifier, mac in devices}
+        manual = {identifier for (identifier,) in db.query(DeviceHostRelationship.child_device_id).filter(
+            DeviceHostRelationship.match_source == "manual",
+            DeviceHostRelationship.child_device_id.in_({identifier for identifier, _ in devices}),
+        ).all()}
+        grouped = {}
+        for guest in safe_guests:
+            grouped.setdefault(guest["name"].casefold(), []).append(guest)
+        confirmed = []
+        for observations in grouped.values():
+            matches = {by_mac[item["mac"]] for item in observations if item["mac"] in by_mac}
+            if len(matches) != 1 or matches & manual:
+                continue
+            confirmed.append(next(item for item in observations if item["mac"] in by_mac))
+        if confirmed:
+            _reconcile_vm_guests(db, device_id, run_id, confirmed)
 
 
 @router.get("/windows/uninstall.ps1", response_class=PlainTextResponse)

@@ -1,0 +1,262 @@
+"""Exercise resolved identities against a persistent, isolated CMDB snapshot."""
+import copy
+import json
+import unittest
+from collections import Counter
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.database import Base
+from backend.models import DeepScanFinding, DeepScanRun, Device, IdoitDeviceSync, VsphereConnection, VsphereInventoryObject
+from backend.services.idoit import (
+    IdoitClient, VMWARE_CPU_TITLE, _category_payloads, _coalesce_application_assignments,
+    _container_entries, device_payload, get_config, sync_device_to_idoit, update_config,
+)
+
+
+class SnapshotClient(IdoitClient):
+    def __init__(self, config):
+        super().__init__(config)
+        self.rows = {}
+        self.reads = Counter()
+        self.writes = []
+        self.applications = [{"id": "101", "title": "Example Runtime", "type_const": "C__OBJTYPE__APPLICATION", "status": "2"}]
+
+    async def call(self, method, params=None):
+        params = params or {}
+        if method == "idoit.login":
+            return {"session-id": "synthetic-session"}
+        if method == "idoit.logout" or method == "cmdb.object.update":
+            return True
+        if method == "cmdb.object.read":
+            return {"id": "42", "type_title": "Client", "sysid": "SYS-42"}
+        if method == "cmdb.objects.read":
+            title = params.get("filter", {}).get("title")
+            return copy.deepcopy([row for row in self.applications if not title or title == row["title"]])
+        category = params["category"]
+        rows = self.rows.setdefault(category, [])
+        if method == "cmdb.category.read":
+            self.reads[category] += 1
+            return copy.deepcopy(rows)
+        if method != "cmdb.category.save":
+            raise AssertionError((method, params))
+        self.writes.append(copy.deepcopy(params))
+        if params.get("entry"):
+            row = next(row for row in rows if int(row["id"]) == params["entry"])
+            row.update(params["data"])
+        else:
+            next_id = max((int(row["id"]) for row in rows), default=0) + 1
+            row = {"id": str(next_id), "status": "2", **params["data"]}
+            rows.append(row)
+        return {"success": True, "entry": int(row["id"])}
+
+
+class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine)()
+        self.device = Device(mac_address="00:11:22:33:44:55", hostname="review-vm", is_registered=True)
+        self.db.add(self.device)
+        self.db.commit()
+        self.config = get_config(self.db)
+        self.client = SnapshotClient(self.config)
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def cpu_payload(self, count):
+        with patch("backend.services.idoit.vmware_hardware_inventory", return_value=({}, {self.device.id: {"cpu_count": count}})):
+            categories, _ = _category_payloads(device_payload(self.device, self.config, self.db)["fields"])
+        return categories["C__CATG__CPU"]
+
+    def finding(self, finding_type, key, value):
+        run = DeepScanRun(device_id=self.device.id, profile="linux_agent", status="done")
+        self.db.add(run)
+        self.db.flush()
+        self.db.add(DeepScanFinding(device_id=self.device.id, run_id=run.id, finding_type=finding_type,
+                                   key=key, value_json=json.dumps(value), source="lanlens_linux_agent"))
+        self.db.commit()
+
+    async def test_vmware_resize_and_later_guest_model_keep_one_cpu_identity(self):
+        category = "C__CATG__CPU"
+        for count, expected in ((2, "created"), (4, "updated"), (4, "unchanged")):
+            self.client.category_snapshot = {}
+            self.client.reads.clear()
+            result = await self.client.reconcile_category("42", category, [self.cpu_payload(count)])
+            self.assertEqual(result[0]["status"], expected)
+            self.assertEqual(self.client.reads[category], 1)
+            self.assertEqual(len(self.client.rows[category]), 1)
+            self.assertEqual(self.client.rows[category][0]["cores"], count)
+            self.assertEqual(self.client.rows[category][0]["title"], VMWARE_CPU_TITLE)
+        self.finding("hardware", "processor", {"Name": "Guest CPU model", "NumberOfCores": 1})
+        self.client.category_snapshot = {}
+        result = await self.client.reconcile_category("42", category, [self.cpu_payload(8)])
+        self.assertEqual(result[0]["status"], "updated")
+        self.assertEqual(len(self.client.rows[category]), 1)
+        self.assertEqual(self.client.rows[category][0]["title"], "Guest CPU model")
+        self.assertEqual(self.client.rows[category][0]["cores"], 8)
+
+    async def test_unique_legacy_count_cpu_migrates_but_foreign_rows_are_preserved(self):
+        category = "C__CATG__CPU"
+        foreign = {"id": "10", "status": "2", "title": "2 vCPU", "cores": 2, "description": "Operator-managed CPU"}
+        legacy = {"id": "11", "status": "2", "title": "2 vCPU", "cores": "2", "description": "Virtual CPUs: 2 (VMware)"}
+        self.client.rows[category] = [copy.deepcopy(foreign), legacy]
+        self.client.category_snapshot = {}
+        result = await self.client.reconcile_category("42", category, [self.cpu_payload(4)])
+        self.assertEqual(result[0]["status"], "updated")
+        self.assertEqual(result[0]["entry_id"], "11")
+        self.assertEqual(self.client.rows[category][0], foreign)
+        self.assertEqual(len(self.client.rows[category]), 2)
+        self.assertEqual(self.client.reads[category], 1)
+        self.assertEqual((await self.client.reconcile_category("42", category, [self.cpu_payload(4)]))[0]["status"], "unchanged")
+        self.assertEqual(self.client.reads[category], 1)
+
+    async def test_ambiguous_legacy_cpu_inventory_is_not_modified_or_extended(self):
+        category = "C__CATG__CPU"
+        self.client.rows[category] = [
+            {"id": str(count), "status": "2", "title": f"{count} vCPU", "cores": count,
+             "description": f"Virtual CPUs: {count} (VMware)"} for count in (2, 4)
+        ]
+        before = copy.deepcopy(self.client.rows)
+        result = await self.client.reconcile_category("42", category, [self.cpu_payload(8)])
+        self.assertEqual(result[0]["status"], "ambiguous")
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(self.client.rows, before)
+
+    async def test_ordinary_similarly_named_cpu_is_not_claimed_as_vmware(self):
+        category = "C__CATG__CPU"
+        foreign = {"id": "1", "status": "2", "title": "2 vCPU", "cores": 2, "description": "Operator inventory"}
+        self.client.rows[category] = [copy.deepcopy(foreign)]
+        result = await self.client.reconcile_category("42", category, [self.cpu_payload(4)])
+        self.assertEqual(result[0]["status"], "created")
+        self.assertEqual(self.client.rows[category][0], foreign)
+
+    async def test_real_sync_coalesces_architecture_aliases_and_keeps_parallel_versions(self):
+        update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test", "idoit_api_key": "synthetic"})
+        self.db.add(IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42"))
+        self.db.commit()
+        self.finding("software", "installed_software", [
+            {"name": "Example Runtime (x86)", "version": "1.0", "publisher": "Example"},
+            {"name": "Example Runtime (x64)", "version": "1.0", "publisher": "Example"},
+            {"name": "Example Runtime (x64)", "version": "2.0", "publisher": "Example"},
+        ])
+        category = "C__CATG__APPLICATION"
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            for expected_writes in (2, 0):
+                self.client.reads.clear()
+                self.client.writes.clear()
+                result = await sync_device_to_idoit(self.db, self.device)
+                self.assertEqual(result["status"], "synced")
+                self.assertEqual(len(self.client.rows[category]), 2)
+                self.assertEqual({row["assigned_version"] for row in self.client.rows[category]}, {"1.0", "2.0"})
+                self.assertEqual(sum(call["category"] == category for call in self.client.writes), expected_writes)
+                self.assertEqual(self.client.reads[category], 1)
+
+    async def test_conflicting_alias_fields_still_refuse_all_writes(self):
+        entries = _coalesce_application_assignments([
+            {"application": 101, "assigned_version": "1.0", "description": "Publisher: Vendor A"},
+            {"application": 101, "assigned_version": "1.0", "description": "Publisher: Vendor B"},
+        ])
+        result = await self.client.reconcile_category("42", "C__CATG__APPLICATION", entries)
+        self.assertEqual([row["status"] for row in result], ["ambiguous", "ambiguous"])
+        self.assertEqual(self.client.writes, [])
+        operator_rows = [
+            {"application": 101, "assigned_version": "1.0", "description": "Operator note A"},
+            {"application": 101, "assigned_version": "1.0", "description": "Operator note B"},
+        ]
+        self.assertEqual(_coalesce_application_assignments(operator_rows), operator_rows)
+
+    async def test_container_sync_retries_missing_image_and_retains_tag_without_creating_catalog_objects(self):
+        update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",
+                                "idoit_api_key": "synthetic", "idoit_create_policy": "create_missing"})
+        self.db.add(IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42"))
+        self.db.commit()
+        self.finding("container", "docker_containers", '\n'.join([
+            json.dumps({"ID": "a", "Image": "redis:7.4", "Names": "cache-a"}),
+            json.dumps({"ID": "b", "Image": "redis:7.4", "Names": "cache-b"}),
+        ]))
+        category = "C__CATG__APPLICATION"
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            unresolved = await sync_device_to_idoit(self.db, self.device, skip_unchanged=True)
+            self.assertEqual(unresolved["status"], "synced_with_warnings")
+            self.assertIsNone(self.db.query(IdoitDeviceSync).filter_by(device_id=self.device.id).one().last_error)
+            self.assertFalse(any(call["category"] == category for call in self.client.writes))
+            # A later catalog entry is discovered on the next sync despite an
+            # unchanged device payload. The fake rejects catalog creation calls.
+            self.client = SnapshotClient(self.config)
+            self.client.applications = [{"id": "202", "title": "redis", "type_const": "C__OBJTYPE__APPLICATION", "status": "2"}]
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            matched = await sync_device_to_idoit(self.db, self.device, skip_unchanged=True)
+            self.assertEqual(matched["status"], "synced")
+            self.assertEqual(self.client.reads[category], 1)
+            self.assertEqual(len(self.client.rows[category]), 1)
+            assignment = self.client.rows[category][0]
+            self.assertEqual(assignment["application"], 202)
+            self.assertEqual(assignment["assigned_version"], "7.4")
+            self.assertIn("Container: cache-a", assignment["description"])
+            self.assertIn("Container: cache-b", assignment["description"])
+            self.assertIn("Image: redis:7.4", assignment["description"])
+
+    def test_container_images_parse_json_tsv_and_kubernetes_without_raw_titles(self):
+        entries = _container_entries([
+            json.dumps({"ID": "abc123", "Image": "registry.example.test:5000/team/app:1.2", "Names": "api"}),
+            "def456\tregistry.example.test:5000/team/app:1.2\tworker\tUp 2 hours",
+            {"items": [{"metadata": {"name": "cache-pod", "namespace": "demo"},
+                        "spec": {"containers": [{"image": "redis:7.4"}]}}]},
+            {"Image": "example@sha256:" + "a" * 64, "Names": ["digest-container"]},
+            {"Image": "pinned:1.0@sha256:" + "b" * 64, "Names": "pinned-container"},
+            {"ID": "missing-image"},
+            '{"Image":"broken',
+            "Legacy Product",
+        ])
+        by_title = {row["title"]: row for row in entries}
+        self.assertEqual(set(by_title), {"registry.example.test:5000/team/app", "redis", "example", "pinned", "Legacy Product"})
+        self.assertEqual(by_title["registry.example.test:5000/team/app"]["assigned_version"], "1.2")
+        self.assertIn("Container: api", by_title["registry.example.test:5000/team/app"]["description"])
+        self.assertIn("Container: worker", by_title["registry.example.test:5000/team/app"]["description"])
+        self.assertEqual(by_title["redis"]["assigned_version"], "7.4")
+        self.assertIn("demo/cache-pod", by_title["redis"]["description"])
+        self.assertEqual(by_title["example"]["assigned_version"], "sha256:" + "a" * 64)
+        self.assertEqual(by_title["pinned"]["assigned_version"], "sha256:" + "b" * 64)
+        self.assertIn("Image: pinned:1.0@sha256:", by_title["pinned"]["description"])
+
+    def test_engine_metadata_does_not_become_application_inventory(self):
+        self.finding("container", "docker_info", {"ServerVersion": "1.0", "Containers": 10})
+        self.finding("container", "docker_containers", '{"ID":"a","Image":"redis:7.4","Names":"cache"}')
+        categories, _ = _category_payloads(device_payload(self.device, self.config, self.db)["fields"])
+        self.assertEqual([row["title"] for row in categories["C__CATG__APPLICATION"]], ["redis"])
+        self.assertEqual(categories["C__CATG__APPLICATION"][0]["assigned_version"], "7.4")
+
+    def test_selected_current_vmware_tags_reach_the_configured_idoit_category(self):
+        connection = VsphereConnection(id=1, enabled=True, visible_fields_json=json.dumps(["tags"]))
+        observation = VsphereInventoryObject(connection_id=1, kind="vm", external_id="vm-1",
+            name="review-vm", device_id=self.device.id, match_status="existing", metadata_json=json.dumps({
+                "tags": [{"category": "Role", "name": "Production"}, {"category": "Role", "name": "Web"}],
+            }))
+        self.db.add_all([connection, observation])
+        self.db.commit()
+        config = update_config(self.db, {"idoit_mapping_json": {
+            "fields": {"vsphere_tags": "C__CATG__GLOBAL.description"},
+        }})
+        categories, _ = _category_payloads(device_payload(self.device, config, self.db)["fields"])
+        self.assertEqual(categories["C__CATG__GLOBAL"]["description"], "Role: Production\nRole: Web")
+        for enabled, fields, status in ((False, ["tags"], "existing"), (True, [], "existing"), (True, ["tags"], "stale")):
+            with self.subTest(enabled=enabled, fields=fields, status=status):
+                connection.enabled = enabled
+                connection.visible_fields_json = json.dumps(fields)
+                observation.match_status = status
+                self.db.commit()
+                payload = device_payload(self.device, config, self.db)
+                self.assertNotIn("C__CATG__GLOBAL.description", payload["fields"])
+
+    def test_compatible_software_and_container_evidence_is_retained(self):
+        entries = _coalesce_application_assignments([
+            {"application": 101, "assigned_version": "1.0", "description": "Publisher: Example"},
+            {"application": 101, "assigned_version": "1.0", "description": "Image: example:1.0\nContainer: api"},
+        ])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(set(entries[0]["description"].splitlines()), {"Publisher: Example", "Image: example:1.0", "Container: api"})

@@ -143,7 +143,17 @@ function Get-LanLensEnrollment {
   if (-not $adapter) { throw 'No active network adapter with a MAC address was found.' }
   $os = Get-CimInstance Win32_OperatingSystem
   $days = @($ScheduleDays -split ',' | Where-Object { $_ -match '^[0-6]$' } | ForEach-Object { [int]$_ })
-  $body = @{ token = $EnrollmentToken; hostname = $env:COMPUTERNAME; primary_mac = $adapter.MACAddress; os_info = "$($os.Caption) $($os.Version)"; kernel_version = $os.BuildNumber; ip_addresses = @($adapter.IPAddress | Where-Object { $_ -notmatch ':' }); platform = 'windows'; report_interval_minutes = $IntervalMinutes; schedule_mode = $ScheduleMode; schedule_days = $days; schedule_time = $(if ($ScheduleMode -eq 'weekly') { $ScheduleTime } else { $null }) } | ConvertTo-Json -Compress
+  $enrollmentInterval = $IntervalMinutes
+  $enrollmentMode = $ScheduleMode
+  $enrollmentTime = $ScheduleTime
+  if ($RecoverExisting) {
+    $enrollmentInterval = [int]$existing.interval_minutes
+    $enrollmentMode = if ($existing.schedule_mode) { [string]$existing.schedule_mode } else { 'interval' }
+    $enrollmentTime = [string]$existing.schedule_time
+    $days = @(([string]$existing.schedule_days) -split ',' | Where-Object { $_ -match '^[0-6]$' } | ForEach-Object { [int]$_ })
+    if ($enrollmentInterval -lt 5 -or $enrollmentInterval -gt 1440 -or $enrollmentMode -notin @('interval','weekly') -or ($enrollmentMode -eq 'weekly' -and (-not $days.Count -or $enrollmentTime -notmatch '^([01]\d|2[0-3]):[0-5]\d$'))) { throw 'Restore a valid saved reporting schedule before registering again.' }
+  }
+  $body = @{ token = $EnrollmentToken; hostname = $env:COMPUTERNAME; primary_mac = $adapter.MACAddress; os_info = "$($os.Caption) $($os.Version)"; kernel_version = $os.BuildNumber; ip_addresses = @($adapter.IPAddress | Where-Object { $_ -notmatch ':' }); platform = 'windows'; report_interval_minutes = $enrollmentInterval; schedule_mode = $enrollmentMode; schedule_days = $days; schedule_time = $(if ($enrollmentMode -eq 'weekly') { $enrollmentTime } else { $null }) } | ConvertTo-Json -Compress
   $response = Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/enroll" -Body $body | ConvertFrom-Json
   if (-not $response.agent_id -or -not $response.agent_secret) { throw 'LanLens did not return valid enrollment credentials.' }
   return @{ agent_id = $response.agent_id; agent_secret = $response.agent_secret; primary_mac = $adapter.MACAddress }
@@ -153,7 +163,8 @@ $sourceFile = Join-Path $installDir 'LanLensAgent.cs'
 $traySourceFile = Join-Path $installDir 'LanLensAgentTray.cs'
 $exeFile = Join-Path $installDir 'LanLensAgent.exe'
 $trayExeFile = Join-Path $installDir 'LanLensAgentTray.exe'
-$traySettingsFile = Join-Path $installDir 'tray-settings.json'
+$traySettingsDir = Join-Path $installDir 'UserSettings'
+$traySettingsFile = Join-Path $traySettingsDir 'tray-settings.json'
 $configFile = Join-Path $installDir 'agent.json'
 $uninstallFile = Join-Path $installDir 'uninstall.ps1'
 $iconFile = Join-Path $installDir 'LanLensAgent.ico'
@@ -232,9 +243,39 @@ function Register-LanLensService {
   & sc.exe failure LanLensAgent reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Could not configure LanLens Agent service recovery.' }
 }
+function Grant-LanLensTrayServiceAccess {
+  # Standard users may inspect status and invoke the existing inventory command,
+  # but cannot stop, reconfigure or replace the LocalSystem service.
+  $sddl = ((& sc.exe sdshow LanLensAgent) | Where-Object { $_ -match '^(O:|G:|D:|S:)' }) -join ''
+  if ($LASTEXITCODE -ne 0 -or -not $sddl) { throw 'Could not read the LanLens service permissions.' }
+  $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor -ArgumentList $sddl
+  $sid = New-Object Security.Principal.SecurityIdentifier -ArgumentList 'S-1-5-11'
+  $mask = 0x104 # SERVICE_QUERY_STATUS | SERVICE_USER_DEFINED_CONTROL
+  $exists = @($descriptor.DiscretionaryAcl | Where-Object { $_ -is [Security.AccessControl.CommonAce] -and $_.AceQualifier -eq [Security.AccessControl.AceQualifier]::AccessAllowed -and $_.SecurityIdentifier -eq $sid -and ($_.AccessMask -band $mask) -eq $mask }).Count -gt 0
+  if (-not $exists) {
+    $ace = [Security.AccessControl.CommonAce]::new([Security.AccessControl.AceFlags]::None, [Security.AccessControl.AceQualifier]::AccessAllowed, $mask, $sid, $false, [byte[]]$null)
+    $descriptor.DiscretionaryAcl.InsertAce($descriptor.DiscretionaryAcl.Count, $ace)
+    & sc.exe sdset LanLensAgent ($descriptor.GetSddlForm([Security.AccessControl.AccessControlSections]::All)) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not grant tray access to the LanLens inventory command.' }
+  }
+}
 function Register-LanLensTray {
   # Services run in session 0 and cannot own a visible notification icon.
   New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'LanLensAgentTray' -Value ('"{0}"' -f $trayExeFile) -PropertyType String -Force | Out-Null
+}
+function Stop-LanLensTray {
+  foreach ($process in @(Get-Process -Name LanLensAgentTray -ErrorAction SilentlyContinue)) {
+    try {
+      if ($process.Path -and [string]::Equals([IO.Path]::GetFullPath($process.Path), [IO.Path]::GetFullPath($trayExeFile), [StringComparison]::OrdinalIgnoreCase)) {
+        $process.Kill()
+        if (-not $process.WaitForExit(10000)) { throw 'Timed out waiting for the LanLens tray companion to exit.' }
+      }
+    } finally { $process.Dispose() }
+  }
+}
+function Protect-LanLensTrayExecutable {
+  & icacls $trayExeFile /grant:r '*S-1-5-32-545:RX' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not grant read/execute access to the LanLens tray companion.' }
 }
 function Get-LanLensAgentProcess {
   $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='LanLensAgent'" -ErrorAction Stop
@@ -278,9 +319,15 @@ New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 # Restrict the directory before downloading executable code or writing credentials.
 & icacls $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(X)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the agent directory.' }
-if (-not (Test-Path $traySettingsFile)) { [IO.File]::WriteAllText($traySettingsFile, '{}') }
-& icacls $traySettingsFile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:M' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not grant user access to LanLens tray settings.' }
+if ((Test-Path -LiteralPath $traySettingsDir) -and ((Get-Item -LiteralPath $traySettingsDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'The tray settings directory must not be a junction or symbolic link.' }
+New-Item -ItemType Directory -Force -Path $traySettingsDir | Out-Null
+& icacls $traySettingsDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not grant user access to the nonsecret LanLens tray settings directory.' }
+if (-not (Test-Path $traySettingsFile)) {
+  $legacyTraySettings = Join-Path $installDir 'tray-settings.json'
+  if (Test-Path $legacyTraySettings) { Copy-Item -LiteralPath $legacyTraySettings -Destination $traySettingsFile }
+  else { [IO.File]::WriteAllText($traySettingsFile, '{}') }
+}
 Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/LanLensAgent.cs" | Set-Content -Encoding UTF8 $sourceFile
 Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/LanLensAgentTray.cs" | Set-Content -Encoding UTF8 $traySourceFile
 Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/uninstall.ps1" | Set-Content -Encoding UTF8 $newUninstall
@@ -292,7 +339,9 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $newTrayExe)) { throw 'LanLens Agent
 if ($UpdateExisting) {
   $serviceExisted = [bool]$service
   $backedUp = $false
+  $trayBackedUp = $false
   try {
+    Stop-LanLensTray
     if ($serviceExisted) { Stop-LanLensAgentService }
     if ($recoverEnrollment) {
       # The agent may have persisted another report while assets were downloaded.
@@ -318,13 +367,19 @@ if ($UpdateExisting) {
       Copy-Item $exeFile "$exeFile.bak" -Force
       $backedUp = $true
     }
+    if (Test-Path $trayExeFile) {
+      Copy-Item $trayExeFile "$trayExeFile.bak" -Force
+      $trayBackedUp = $true
+    }
     Move-Item $newExe $exeFile -Force
     Move-Item $newTrayExe $trayExeFile -Force
+    Protect-LanLensTrayExecutable
     Move-Item $newUninstall $uninstallFile -Force
     Install-LanLensIcon
     Register-LanLensTray
     Register-LanLensUninstaller
     if (-not $serviceExisted) { Register-LanLensService }
+    Grant-LanLensTrayServiceAccess
     Start-Service LanLensAgent
     if ($recoverEnrollment) { Write-Host 'LanLens Agent registered again and updated; existing report settings retained.' -ForegroundColor Green }
     else { Write-Host 'LanLens Agent updated; existing enrollment and report settings retained.' -ForegroundColor Green }
@@ -338,10 +393,14 @@ if ($UpdateExisting) {
     if ($backedUp -and $canRestore) {
       try { Move-Item "$exeFile.bak" $exeFile -Force } catch { Write-Warning 'Could not restore the previous agent executable. Run the installation command again to repair it.' }
     }
+    if ($trayBackedUp) {
+      try { Move-Item "$trayExeFile.bak" $trayExeFile -Force; Protect-LanLensTrayExecutable } catch { Write-Warning 'Could not restore the previous tray companion. Run the installation command again to repair it.' }
+    }
     if ($serviceExisted -and $canRestore) { Start-Service LanLensAgent -ErrorAction SilentlyContinue }
     throw $updateFailure
   }
   Remove-Item "$exeFile.bak" -ErrorAction SilentlyContinue
+  Remove-Item "$trayExeFile.bak" -ErrorAction SilentlyContinue
   return
 }
 
@@ -350,10 +409,12 @@ $config = @{ server_url = $ServerUrl; agent_id = $enrolled.agent_id; agent_secre
 Save-LanLensAgentConfiguration $config
 Move-Item $newExe $exeFile -Force
 Move-Item $newTrayExe $trayExeFile -Force
+Protect-LanLensTrayExecutable
 Move-Item $newUninstall $uninstallFile -Force
 Install-LanLensIcon
 Register-LanLensTray
 Register-LanLensUninstaller
 Register-LanLensService
+Grant-LanLensTrayServiceAccess
 Start-Service LanLensAgent
 Write-Host 'LanLens Agent was installed, enrolled and started. Run the same command again to update it.' -ForegroundColor Green

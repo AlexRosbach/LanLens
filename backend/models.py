@@ -870,6 +870,7 @@ class VsphereConnection(Base):
     scan_schedule_mode = Column(String(16), nullable=False, default="interval", server_default="interval")
     scan_schedule_days = Column(String(32), nullable=True)
     scan_schedule_time = Column(String(5), nullable=True)
+    scan_schedule_anchor_at = Column(DateTime, nullable=True)
     last_scan_attempt_at = Column(DateTime, nullable=True)
     last_discovery_at = Column(DateTime, nullable=True)
 

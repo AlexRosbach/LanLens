@@ -26,6 +26,7 @@ const settings = {
 }
 
 test('applications inventory remains discoverable, filterable and drillable', async ({ page }, testInfo) => {
+  await page.clock.install()
   await page.setViewportSize({ width: 1440, height: 980 })
   await page.route('**/api/auth/me', route => route.fulfill({ json: { username: 'admin', force_password_change: false } }))
   await page.route('**/api/settings', route => route.fulfill({ json: settings }))
@@ -49,9 +50,9 @@ test('applications inventory remains discoverable, filterable and drillable', as
   await expect(page.getByRole('heading', { name: 'Applications' })).toBeVisible()
   await expect(page.getByRole('button', { name: /LanLens Agent/ })).toBeVisible()
   await expect(page.getByText('1 / 1 Device')).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('applications-inventory.png'), fullPage: true })
-
   await page.getByRole('button', { name: /LanLens Agent/ }).click()
+  await page.clock.runFor(350)
   await expect(page.getByText('Demo Linux Server', { exact: true })).toBeVisible()
   await expect(page.getByText('192.0.2.70', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('applications-inventory.png'), fullPage: true })
 })

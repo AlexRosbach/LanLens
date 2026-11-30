@@ -465,8 +465,8 @@ test('enabling i-doit feature does not load i-doit config before settings are sa
 
   await page.goto('/settings')
   await page.getByRole('button', { name: 'Features' }).click()
-  await page.getByRole('button', { name: /Enable advanced view/ }).click()
-  await page.getByRole('button', { name: /Show CMDB and i-doit features/ }).click()
+  await page.getByRole('switch', { name: /Enable advanced view/ }).click()
+  await page.getByRole('switch', { name: /Show CMDB and i-doit features/ }).click()
   await page.screenshot({ path: `${screenshotDir}/idoit-feature-toggle-before-save.png`, fullPage: true })
 
   await expect.poll(() => idoitConfigRequests).toBe(0)

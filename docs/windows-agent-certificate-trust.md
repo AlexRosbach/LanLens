@@ -6,7 +6,7 @@ The generated installation command allows untrusted certificate chains for downl
 
 **Security warning:** an untrusted certificate chain cannot authenticate the server. An attacker could impersonate the server, deliver modified executable code, or intercept enrollment and reporting credentials. Prefer a normally trusted private or public CA certificate. Only enable the exception where the network and endpoint are trusted.
 
-Linux agent behavior is unchanged.
+The Linux agent always uses the system CA trust store; see [Linux agent operation](linux-agent.md).
 
 ## Local diagnostics and updating existing Windows agents
 
@@ -14,7 +14,9 @@ Run the ordinary installation command again to update an existing Windows agent.
 
 ## Tray and reporting schedule
 
-The Windows installer also registers a small per-user tray companion. It shows whether the LanLens service is running, offers **Synchronize now**, and exposes local schedule settings. The service itself keeps running under LocalSystem; the tray companion intentionally has no credentials and only writes the protected local configuration. In Deep Scan → Windows Agent you can choose either an interval or selected Monday–Sunday weekdays and a local time when creating an installation command. For installed Windows agents the same schedule is available in the device's **Deep Scan** panel. Server-side changes are sent with the next successful agent report and the device panel makes this delay explicit.
+The Windows installer also registers a small per-user tray companion for the next sign-in. It shows whether the LanLens service is running, offers **Synchronize now**, and exposes local schedule settings. The service itself keeps running under LocalSystem. The tray companion has no credentials and atomically writes only `UserSettings\tray-settings.json`. Standard users can run the companion, save that file and invoke the existing inventory command; they cannot reconfigure or stop the service. In Deep Scan → Windows Agent you can choose either an interval or selected Monday–Sunday weekdays and a local time when creating an installation command. For installed Windows agents the same schedule is available in the device's **Deep Scan** panel. Server-side changes are sent with the next successful agent report, including changes to weekdays or time that leave the numerical interval unchanged.
+
+A newly saved local schedule takes effect when the service next reads its settings. An unchanged local file does not repeatedly overwrite subsequent central changes. An unchanged central acknowledgement likewise does not undo a newly saved local choice. Use **Synchronize now** to have the service read local changes immediately; the scan runs asynchronously and overlapping scans are prevented.
 
 Every fresh installation performs one initial inventory report immediately after the service starts. The selected interval or weekly schedule controls all following reports.
 
@@ -29,4 +31,4 @@ Create a **new installation command** in Deep Scan → Windows Agent and run it 
 
 Recovery uses the saved MAC and requires that adapter to be available. A legacy configuration without a MAC must have its enrolled `primary_mac` restored first; the installer never guesses which adapter was registered. A platform or saved-MAC mismatch is an error. Recovery stops the service and waits for its process to exit before reading its latest saved settings and replaces the configuration atomically after successful enrollment. The new identity starts at sequence zero; reporting interval, TLS settings and other saved options remain. If the new executable cannot start, the previous executable is restored with the newly issued credentials, never with the revoked identity. Missing or corrupt local credentials still require restoration or an explicit fresh installation.
 
-The agent executable embeds the LanLens logo. Windows app registration also references the installed icon so LanLens Inventory Agent can be recognized in Windows Settings. Users receive read access only to the icon, plus non-inherited traverse permission on the install directory; credentials and executable permissions remain private.
+The agent and tray executables embed the LanLens logo. Windows app registration also references the installed icon. Users receive read access to the icon, read/execute access to the tray executable and Modify access only to its nonsecret `UserSettings` directory. Credentials and service code remain private. Updates stop an existing tray process before replacing it and retain a backup for rollback; the companion starts again at the next sign-in. Uninstall stops the companion and removes its owned files and settings together with the service files. Unrelated files are retained.

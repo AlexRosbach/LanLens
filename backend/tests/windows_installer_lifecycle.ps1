@@ -29,6 +29,7 @@ function Invoke-LanLensInstallerRequest {
         $state.ActiveSecret = 'fixture-secret-' + $state.EnrollAccepted
         $state.IdentityStatus = 200
         $state.LastEnrollMac = $payload.primary_mac
+        $state.LastEnrollInterval = $payload.report_interval_minutes
         return (@{ agent_id = $state.ActiveId; agent_secret = $state.ActiveSecret } | ConvertTo-Json -Compress)
     }
     if ($Uri.EndsWith('/LanLensAgent.ico') -and $OutFile) { Copy-Item -LiteralPath $state.IconPath -Destination $OutFile; return }
@@ -52,6 +53,9 @@ function Register-LanLensUninstaller {
 $trayRegistrationStub = @'
 function Register-LanLensTray { $global:LanLensInstallerTest.TrayRegistrations++ }
 '@
+$serviceAccessStub = @'
+function Grant-LanLensTrayServiceAccess { }
+'@
 $processStub = @'
 function Get-LanLensAgentProcess {
     $process = New-Object PSObject
@@ -65,7 +69,7 @@ function Get-LanLensAgentProcess {
     return $process
 }
 '@
-$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Register-LanLensTray' = $trayRegistrationStub; 'Get-LanLensAgentProcess' = $processStub }
+$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Register-LanLensTray' = $trayRegistrationStub; 'Grant-LanLensTrayServiceAccess' = $serviceAccessStub; 'Get-LanLensAgentProcess' = $processStub }
 $functions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $replacements.ContainsKey($node.Name) }, $true))
 if ($functions.Count -ne $replacements.Count) { throw 'Installer boundary functions were not found.' }
 foreach ($function in ($functions | Sort-Object { $_.Extent.StartOffset } -Descending)) {
@@ -114,7 +118,10 @@ function sc.exe {
 function icacls {
     param([string]$Path, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Options)
     $global:LanLensInstallerTest.AclCalls += [pscustomobject]@{ Path = $Path; Options = $Options }
-    $global:LASTEXITCODE = 0
+    # Apply the real ACL to this isolated directory. The runtime regression also
+    # impersonates a standard user, so permission strings alone cannot pass.
+    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path @Options | Out-Null
+    $global:LASTEXITCODE = $LASTEXITCODE
 }
 function Get-CimInstance {
     param([string]$ClassName)
@@ -146,7 +153,7 @@ $global:LanLensInstallerTest = @{
     EnrollCalls = 0; EnrollAccepted = 0; Downloads = 0; Registrations = 0; TrayRegistrations = 0; HasService = $false
     Running = $false; FailStartOnce = $false; FailRegistrationOnce = $false
     IdentityStatus = 200; IdentityChecks = 0; IdentityMac = '00:11:22:33:44:55'; IdentityPlatform = 'windows'
-    ActiveId = ''; ActiveSecret = ''; LastEnrollMac = ''; MutateSettingsOnStop = $false
+    ActiveId = ''; ActiveSecret = ''; LastEnrollMac = ''; LastEnrollInterval = 0; MutateSettingsOnStop = $false
     MutateMacOnStop = $false; MutateIdentityOnStop = $false; FailWaitOnce = $false; WaitCalls = 0; ForceEnrollStatus = 0
     AdapterMacs = @('00:11:22:33:44:55')
     ValidTokens = @{ 'single-use-fixture-token' = $true; 'fresh-recovery-fixture-token' = $true; 'rollback-recovery-fixture-token' = $true }
@@ -165,15 +172,18 @@ try {
     $installDirectory = Split-Path $configFile
     $installedIcon = Join-Path $installDirectory 'LanLensAgent.ico'
     Assert-True (Test-Path $installedIcon) 'The app icon was not installed.'
-    Assert-True ($global:LanLensInstallerTest.AclCalls.Count -eq 3) 'Expected directory, tray-settings and icon ACLs.'
+    Assert-True ($global:LanLensInstallerTest.AclCalls.Count -eq 4) 'Expected private directory, public settings directory, tray executable and icon ACLs.'
     foreach ($acl in $global:LanLensInstallerTest.AclCalls) {
         $users = @($acl.Options | Where-Object { $_ -like '*S-1-5-32-545*' })
         Assert-True ($users.Count -eq 1) 'Expected one explicit Users permission per icon-related ACL.'
         if ($acl.Path -eq $installDirectory) { Assert-True ($users[0] -ceq '*S-1-5-32-545:(X)') 'Directory permission must allow traverse only, without inheritance.' }
-        elseif ($acl.Path -eq (Join-Path $installDirectory 'tray-settings.json')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:M') 'Tray settings must be user-writable without exposing agent credentials.' }
+        elseif ($acl.Path -eq (Join-Path $installDirectory 'UserSettings')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:(OI)(CI)M') 'Only the nonsecret settings directory must support user atomic writes.' }
+        elseif ($acl.Path -eq (Join-Path $installDirectory 'LanLensAgentTray.exe')) { Assert-True ($users[0] -ceq '*S-1-5-32-545:RX') 'The tray executable must be readable and executable by users.' }
         elseif ($acl.Path -eq $installedIcon) { Assert-True ($users[0] -ceq '*S-1-5-32-545:R') 'The icon must grant read access only.' }
         else { throw 'Users permissions were applied to a private agent file.' }
     }
+
+    & (Join-Path $PSScriptRoot 'windows_agent_runtime.ps1') -InstallDirectory $installDirectory
 
     # Existing configuration may contain a progressed sequence and a legacy pin.
     $config = Get-Content -Raw $configFile | ConvertFrom-Json
@@ -280,6 +290,7 @@ try {
     Assert-True ($global:LanLensInstallerTest.EnrollAccepted -eq 2) 'Fresh token did not recover the registration.'
     Assert-True ($recovered.agent_id -ceq $global:LanLensInstallerTest.ActiveId -and $recovered.agent_secret -ceq $global:LanLensInstallerTest.ActiveSecret -and $recovered.sequence -eq 0) 'Recovery did not save the new identity with a new sequence.'
     Assert-True ($recovered.primary_mac -eq '00:11:22:33:44:55' -and $recovered.interval_minutes -eq 23 -and $recovered.custom_setting -eq 'latest-value') 'Recovery did not preserve latest settings and enrolled MAC.'
+    Assert-True ($global:LanLensInstallerTest.LastEnrollInterval -eq 23) 'Recovery replaced the server-side interval with installer defaults.'
     Assert-True ($recovered.trust_untrusted_certificate -eq $false -and $recovered.certificate_sha256 -ceq ('a' * 64)) 'Recovery replaced saved TLS configuration.'
     Assert-True (-not (Test-Path ($configFile + '.installing'))) 'Atomic config replacement left a pending credentials file.'
 

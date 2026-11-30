@@ -46,6 +46,30 @@ class LegacyDatabaseUpgradeTests(unittest.TestCase):
         self.assertTrue(inspector.has_table("vsphere_inventory_objects"))
         self.assertTrue(inspector.has_table("vsphere_debug_logs"))
 
+    def test_existing_weekly_schedule_survives_anchor_migration_and_repeat(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("ALTER TABLE vsphere_connections DROP COLUMN scan_schedule_anchor_at"))
+            connection.execute(text(
+                "INSERT INTO vsphere_connections (id, enabled, endpoint, username, encrypted_secret, revision, "
+                "auto_scan_enabled, scan_schedule_mode, scan_schedule_days, scan_schedule_time, last_scan_attempt_at) "
+                "VALUES (1, 1, 'https://vc.example.test', 'reader', 'encrypted-example', 5, 1, 'weekly', '0,4', '09:30', '2026-11-27 09:31:00')"
+            ))
+        original_engine, original_sqlite = migrate_db.engine, migrate_db.IS_SQLITE
+        migrate_db.engine, migrate_db.IS_SQLITE = self.engine, True
+        try:
+            migrate_db.migrate()
+            migrate_db.migrate()
+        finally:
+            migrate_db.engine, migrate_db.IS_SQLITE = original_engine, original_sqlite
+        with self.engine.connect() as connection:
+            row = connection.execute(text("SELECT * FROM vsphere_connections WHERE id=1")).mappings().one()
+        self.assertIn("scan_schedule_anchor_at", row)
+        self.assertIsNone(row["scan_schedule_anchor_at"])
+        self.assertEqual(row["scan_schedule_time"], "09:30")
+        self.assertEqual(row["scan_schedule_days"], "0,4")
+        self.assertEqual(row["last_scan_attempt_at"], "2026-11-27 09:31:00")
+        self.assertEqual(row["encrypted_secret"], "encrypted-example")
+
 
 if __name__ == "__main__":
     unittest.main()

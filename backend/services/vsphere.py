@@ -1,4 +1,4 @@
-"""vCenter discovery and optional annotation writeback via DNS-pinned TLS."""
+"""vCenter/ESXi inventory and opt-in custom-field writeback over pinned TLS."""
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +10,8 @@ import json
 import re
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
-from xml.etree import ElementTree
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 from xml.sax.saxutils import escape as _xml_escape
 
 from sqlalchemy import func
@@ -26,19 +27,35 @@ MAX_HOSTS = 100
 MAX_VMS = 5000
 MAX_NETWORKS = 2000
 MAX_DISKS = 128
+MAX_TAGS = 2048
+MAX_TAG_CATEGORIES = 512
 VI_PATH = "/sdk/vim25/8.0.1.0"
 IDOIT_VSPHERE_FIELDS = {"vsphere_" + name for name in (
     "instance_uuid", "bios_uuid", "vcenter_uuid", "host", "cluster", "datacenter",
-    "power_state", "disk_uuids", "disk_inventory")}
+    "power_state", "disk_uuids", "disk_inventory", "tags")}
 
 VISIBLE_FIELDS = ("host_id", "cluster_id", "datacenter_id", "power_state", "macs", "ips",
-                  "guest_os", "instance_uuid", "bios_uuid", "cpu_count", "memory_size_mib", "disks")
+                  "guest_os", "instance_uuid", "bios_uuid", "cpu_count", "memory_size_mib", "disks", "tags")
+
+
+def valid_mapping_source(key):
+    return isinstance(key, str) and bool(re.fullmatch(r"(?:-?\d{1,10}|tag:[A-Za-z0-9_.:-]{1,256})", key))
+
+
+def _vm_identity(item):
+    # Standalone ESXi may not assign a vCenter instance UUID. Its BIOS UUID is
+    # a fallback only inside the same endpoint scope, never a global key.
+    if instance := _uuid(item.get("instance_uuid")):
+        return instance
+    if item.get("endpoint_type") == "HostAgent" and _uuid(item.get("endpoint_uuid")):
+        return _uuid(item.get("bios_uuid"))
+    return None
 
 
 def attribute_mappings(row):
     try:
         raw = json.loads(row.attribute_mappings_json or "{}") if row else {}
-        return {str(k): v for k, v in raw.items() if re.fullmatch(r"-?\d{1,10}", str(k)) and isinstance(v, str) and v.strip()} if isinstance(raw, dict) else {}
+        return {str(k): v for k, v in raw.items() if valid_mapping_source(str(k)) and isinstance(v, str) and v.strip()} if isinstance(raw, dict) else {}
     except (ValueError, TypeError):
         return {}
 
@@ -55,7 +72,7 @@ def device_field_mappings(row):
         if not isinstance(raw, dict):
             return {}
         valid = {key: rule for key, rule in raw.items()
-                 if re.fullmatch(r"-?\d{1,10}", key) and isinstance(rule, dict)
+                 if valid_mapping_source(key) and isinstance(rule, dict)
                  and isinstance(rule.get("target"), str) and rule["target"] in DEVICE_ATTRIBUTE_TARGETS
                  and type(rule.get("overwrite", False)) is bool}
         counts = Counter(rule["target"] for rule in valid.values())
@@ -78,7 +95,7 @@ def apply_device_attribute_mappings(db, connection, objects, counts, now):
     mappings = device_field_mappings(connection)
     if not mappings:
         return
-    uuid_counts = Counter(item.get("instance_uuid") for item in objects if item["kind"] == "vm")
+    uuid_counts = Counter(_vm_identity(item) for item in objects if item["kind"] == "vm")
     for row in db.query(VsphereInventoryObject).filter_by(connection_id=connection.id, kind="vm").filter(
         VsphereInventoryObject.match_status.in_(("existing", "created")),
         VsphereInventoryObject.device_id.is_not(None),
@@ -128,6 +145,12 @@ ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 class VsphereError(RuntimeError):
     pass
+
+
+class VsphereHttpError(VsphereError):
+    def __init__(self, status_code):
+        self.status_code = status_code
+        super().__init__(f"VMware API returned HTTP {status_code}; check permissions and API version")
 
 
 def validate_endpoint(value: str) -> str:
@@ -235,7 +258,9 @@ class VsphereClient:
         self.verify_tls = verify_tls
         self.session = None
         self.fields = set(VISIBLE_FIELDS if fields is None else fields)
-        self.attribute_keys = {int(key) for key in (attribute_keys or [])}
+        self.attribute_keys = {int(key) for key in (attribute_keys or []) if re.fullmatch(r"-?\d{1,10}", str(key))}
+        self.tag_categories = {key[4:] for key in (attribute_keys or [])
+                               if isinstance(key, str) and key.startswith("tag:") and valid_mapping_source(key)}
         if custom_attribute_read_method not in ("vi_json", "soap"):
             raise VsphereError("Unsupported custom attribute read method")
         self.custom_attribute_read_method = custom_attribute_read_method
@@ -246,6 +271,9 @@ class VsphereClient:
         self.soap_manager = None
         self.soap_custom_fields_manager = None
         self.soap_property_collector = None
+        self.soap_view_manager = None
+        self.soap_root_folder = None
+        self.api_type = None
         self.vcenter_uuid = None
         self.diagnostic = None
 
@@ -264,7 +292,8 @@ class VsphereClient:
     def _soap_envelope(body):
         return ('<?xml version="1.0" encoding="UTF-8"?>'
                 '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
-                'xmlns:vim25="urn:vim25"><soapenv:Body>' + body + '</soapenv:Body></soapenv:Envelope>')
+                'xmlns:vim25="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+                '<soapenv:Body>' + body + '</soapenv:Body></soapenv:Envelope>')
 
     async def _soap_request(self, body, *, login=False):
         headers = {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '"urn:vim25/7.0"'}
@@ -280,7 +309,7 @@ class VsphereClient:
             raise VsphereError("vCenter SOAP API rejected the request; check permissions and API version")
         try:
             root = ElementTree.fromstring(response.text)
-        except ElementTree.ParseError:
+        except (ElementTree.ParseError, DefusedXmlException):
             raise VsphereError("vCenter SOAP API returned invalid XML") from None
         if any(self._xml_local_name(node) == "Fault" for node in root.iter()):
             raise VsphereError("vCenter SOAP API returned a fault; check permissions and API version")
@@ -291,20 +320,31 @@ class VsphereClient:
             self.soap_cookie = cookie
         return root
 
-    async def soap_login(self):
+    async def _soap_service_content(self):
         content = await self._soap_request(
             '<vim25:RetrieveServiceContent><vim25:_this type="ServiceInstance">ServiceInstance</vim25:_this>'
             '</vim25:RetrieveServiceContent>')
         refs = {}
         for node in content.iter():
             name = self._xml_local_name(node)
-            if name in ("sessionManager", "customFieldsManager", "propertyCollector") and (node.text or "").strip():
+            if name in ("sessionManager", "customFieldsManager", "propertyCollector", "viewManager", "rootFolder") and (node.text or "").strip():
                 refs[name] = _resource_id((node.text or "").strip())
-        if not all(key in refs for key in ("sessionManager", "customFieldsManager", "propertyCollector")):
-            raise VsphereError("vCenter SOAP service content is incomplete")
+            elif name == "about":
+                self.api_type = self._xml_child_text(node, "apiType")
+                self.vcenter_uuid = _uuid(self._xml_child_text(node, "instanceUuid")) if self.api_type == "VirtualCenter" else None
+        if not all(key in refs for key in ("sessionManager", "propertyCollector")):
+            raise VsphereError("VMware SOAP service content is incomplete")
         self.soap_manager = refs["sessionManager"]
-        self.soap_custom_fields_manager = refs["customFieldsManager"]
+        self.soap_custom_fields_manager = refs.get("customFieldsManager")
         self.soap_property_collector = refs["propertyCollector"]
+        self.soap_view_manager = refs.get("viewManager")
+        self.soap_root_folder = refs.get("rootFolder")
+
+    async def soap_login(self):
+        if self.soap_cookie:
+            return
+        if not self.soap_manager:
+            await self._soap_service_content()
         await self._soap_request(
             '<vim25:Login><vim25:_this type="SessionManager">' + self.soap_manager + '</vim25:_this>'
             '<vim25:userName>' + _xml_escape(self.username) + '</vim25:userName>'
@@ -344,6 +384,8 @@ class VsphereClient:
                     yield child
 
     async def _soap_custom_fields(self):
+        if not self.soap_custom_fields_manager:
+            return []
         fields = await self._soap_property("CustomFieldsManager", self.soap_custom_fields_manager, "field")
         result = []
         for field in self._soap_value_items(fields):
@@ -361,11 +403,328 @@ class VsphereClient:
                 groups[int(key)].append(text[:2048])
         return {str(key): entries[0] for key, entries in groups.items() if len(entries) == 1}
 
+    @classmethod
+    def _soap_value(cls, element):
+        """Decode only returned inventory XML, retaining explicit VM device types."""
+        xsi_type = element.get("{http://www.w3.org/2001/XMLSchema-instance}type", "").split(":")[-1]
+        children = list(element)
+        if not children:
+            value = (element.text or "").strip()
+            if element.get("type"):
+                return {"type": element.get("type"), "value": value}
+            if xsi_type in ("int", "long", "short"):
+                try:
+                    return int(value)
+                except ValueError:
+                    return None
+            if xsi_type == "boolean":
+                return value == "true"
+            return value
+        if xsi_type.startswith("ArrayOf"):
+            return [cls._soap_value(child) for child in children]
+        result = {"_typeName": xsi_type} if xsi_type and xsi_type not in ("anyType",) else {}
+        groups = defaultdict(list)
+        for child in children:
+            groups[cls._xml_local_name(child)].append(cls._soap_value(child))
+        result.update({key: values[0] if len(values) == 1 else values for key, values in groups.items()})
+        return result
+
+    async def _soap_objects(self, properties):
+        """Bounded PropertyCollector traversal with pagination and view cleanup."""
+        if not self.soap_view_manager or not self.soap_root_folder:
+            raise VsphereError("VMware SOAP inventory managers are unavailable")
+        created = await self._soap_request(
+            '<vim25:CreateContainerView><vim25:_this type="ViewManager">' + self.soap_view_manager +
+            '</vim25:_this><vim25:container type="Folder">' + self.soap_root_folder + '</vim25:container>' +
+            ''.join('<vim25:type>' + kind + '</vim25:type>' for kind in properties) +
+            '<vim25:recursive>true</vim25:recursive></vim25:CreateContainerView>')
+        refs = [node for node in created.iter() if self._xml_local_name(node) == "returnval"]
+        if len(refs) != 1 or refs[0].get("type") != "ContainerView":
+            raise VsphereError("VMware did not return an inventory view")
+        view = _resource_id((refs[0].text or "").strip())
+        token = None
+        try:
+            prop_sets = ''.join('<vim25:propSet><vim25:type>' + kind + '</vim25:type><vim25:all>false</vim25:all>' +
+                ''.join('<vim25:pathSet>' + path + '</vim25:pathSet>' for path in paths) + '</vim25:propSet>'
+                for kind, paths in properties.items())
+            response = await self._soap_request(
+                '<vim25:RetrievePropertiesEx><vim25:_this type="PropertyCollector">' + self.soap_property_collector +
+                '</vim25:_this><vim25:specSet>' + prop_sets +
+                '<vim25:objectSet><vim25:obj type="ContainerView">' + view + '</vim25:obj><vim25:skip>true</vim25:skip>'
+                '<vim25:selectSet xsi:type="vim25:TraversalSpec"><vim25:name>inventoryView</vim25:name>'
+                '<vim25:type>ContainerView</vim25:type><vim25:path>view</vim25:path><vim25:skip>false</vim25:skip>'
+                '</vim25:selectSet></vim25:objectSet></vim25:specSet>'
+                '<vim25:options><vim25:maxObjects>100</vim25:maxObjects></vim25:options></vim25:RetrievePropertiesEx>')
+            objects, seen_tokens = {}, set()
+            limit = MAX_VMS + MAX_HOSTS + MAX_NETWORKS + 1000
+            while True:
+                pages = [node for node in response.iter() if self._xml_local_name(node) == "returnval"]
+                if len(pages) > 1:
+                    raise VsphereError("Invalid VMware property collector response")
+                page = pages[0] if pages else None
+                token = self._xml_child_text(page, "token") if page is not None else ""
+                for node in list(page) if page is not None else []:
+                    if self._xml_local_name(node) != "objects":
+                        continue
+                    refs = [child for child in node if self._xml_local_name(child) == "obj"]
+                    if len(refs) != 1:
+                        raise VsphereError("Invalid VMware inventory object")
+                    kind = refs[0].get("type")
+                    if kind not in properties:
+                        continue
+                    identifier = _resource_id((refs[0].text or "").strip())
+                    key = (kind, identifier)
+                    if key in objects:
+                        raise VsphereError("Duplicate VMware inventory object in paginated response")
+                    values = {}
+                    for prop in node:
+                        if self._xml_local_name(prop) != "propSet":
+                            continue
+                        name = self._xml_child_text(prop, "name")
+                        val = next((child for child in prop if self._xml_local_name(child) == "val"), None)
+                        if name in properties[kind] and val is not None:
+                            values[name] = self._soap_value(val)
+                    objects[key] = values
+                    if len(objects) > limit:
+                        raise VsphereError("VMware SOAP inventory exceeds the configured safety limit")
+                if not token:
+                    return objects
+                if len(token) > 4096 or token in seen_tokens or len(seen_tokens) > limit:
+                    raise VsphereError("Invalid VMware property collector pagination token")
+                seen_tokens.add(token)
+                response = await self._soap_request(
+                    '<vim25:ContinueRetrievePropertiesEx><vim25:_this type="PropertyCollector">' + self.soap_property_collector +
+                    '</vim25:_this><vim25:token>' + _xml_escape(token) + '</vim25:token></vim25:ContinueRetrievePropertiesEx>')
+        finally:
+            if token:
+                try:
+                    await self._soap_request('<vim25:CancelRetrievePropertiesEx><vim25:_this type="PropertyCollector">' +
+                        self.soap_property_collector + '</vim25:_this><vim25:token>' + _xml_escape(token) +
+                        '</vim25:token></vim25:CancelRetrievePropertiesEx>')
+                except VsphereError:
+                    pass
+            try:
+                await self._soap_request('<vim25:DestroyView><vim25:_this type="ContainerView">' + view + '</vim25:_this></vim25:DestroyView>')
+            except VsphereError:
+                pass
+
+    @staticmethod
+    def _soap_devices(value):
+        devices = value if isinstance(value, list) else [value] if isinstance(value, dict) else []
+        result = []
+        for item in devices:
+            if not isinstance(item, dict):
+                continue
+            item = dict(item)
+            for key in ("key", "capacityInKB", "capacityInBytes"):
+                if isinstance(item.get(key), str) and re.fullmatch(r"\d{1,20}", item[key]):
+                    item[key] = int(item[key])
+            result.append(item)
+        return result
+
+    async def collect_soap(self):
+        """Read standalone ESXi through the same inventory model as vCenter."""
+        properties = {
+            "HostSystem": ("name", "parent", "hardware.systemInfo.uuid", "runtime.connectionState", "runtime.powerState"),
+            "VirtualMachine": ("name", "config.instanceUuid", "config.uuid", "config.hardware.numCPU", "config.hardware.memoryMB",
+                "config.hardware.device", "runtime.host", "runtime.powerState", "config.guestFullName", "guest.net") +
+                (("customValue",) if self.attribute_keys else ()),
+            "Datacenter": ("name", "parent"), "ComputeResource": ("name", "parent"),
+            "ClusterComputeResource": ("name", "parent"), "Folder": ("name", "parent"), "Network": ("name",),
+        }
+        raw = await self._soap_objects(properties)
+        warnings = []
+        hosts = {identifier: value for (kind, identifier), value in raw.items() if kind == "HostSystem"}
+        vms = {identifier: value for (kind, identifier), value in raw.items() if kind == "VirtualMachine"}
+        networks = [key for key in raw if key[0] == "Network"]
+        if len(hosts) > MAX_HOSTS or len(vms) > MAX_VMS or len(networks) > MAX_NETWORKS:
+            raise VsphereError("VMware SOAP inventory exceeds host, VM or network limits")
+        scope = next((_uuid(item.get("hardware.systemInfo.uuid")) for item in hosts.values()
+                      if _uuid(item.get("hardware.systemInfo.uuid"))), None)
+        if self.api_type == "HostAgent" and len(hosts) != 1:
+            raise VsphereError("Standalone ESXi must return exactly one accessible host")
+        if self.api_type == "HostAgent" and not scope:
+            warnings.append("ESXi host UUID unavailable; BIOS-UUID association and SYSID writeback are disabled")
+
+        def parent_of(value):
+            reference = value.get("parent")
+            return (reference.get("type"), reference.get("value")) if isinstance(reference, dict) else None
+
+        def topology(value):
+            cluster, datacenter, seen = None, None, set()
+            parent = parent_of(value)
+            while parent and parent not in seen and len(seen) < 64:
+                seen.add(parent)
+                if parent[0] == "ClusterComputeResource":
+                    cluster = parent[1]
+                if parent[0] == "Datacenter":
+                    datacenter = parent[1]
+                    break
+                parent = parent_of(raw.get(parent, {}))
+            return cluster, datacenter
+
+        result, host_data = [], {}
+        for identifier, value in hosts.items():
+            cluster, datacenter = topology(value)
+            item = {"kind": "host", "external_id": identifier, "name": _text(value.get("name")) or identifier,
+                    "connection_state": _text(value.get("runtime.connectionState")).upper(),
+                    "power_state": _text(value.get("runtime.powerState")).upper(),
+                    "cluster_id": cluster, "datacenter_id": datacenter, "endpoint_uuid": scope, "endpoint_type": self.api_type}
+            host_data[identifier] = item
+            result.append(item)
+        for identifier, value in vms.items():
+            devices = self._soap_devices(value.get("config.hardware.device"))
+            macs = sorted({mac for device in devices if (mac := _mac(device.get("macAddress")))})
+            ips = set()
+            guest_nets = value.get("guest.net", [])
+            for nic in guest_nets if isinstance(guest_nets, list) else [guest_nets]:
+                if not isinstance(nic, dict) or _mac(nic.get("macAddress")) not in macs:
+                    continue
+                addresses = nic.get("ipAddress", [])
+                for address in addresses if isinstance(addresses, list) else [addresses]:
+                    if ip := _ip(address):
+                        ips.add(ip)
+            host_ref = value.get("runtime.host")
+            host_id = host_ref.get("value") if isinstance(host_ref, dict) and host_ref.get("type") == "HostSystem" else None
+            host = host_data.get(host_id, {})
+            attrs = defaultdict(list)
+            custom = value.get("customValue", [])
+            for attr in custom if isinstance(custom, list) else [custom]:
+                if isinstance(attr, dict) and re.fullmatch(r"-?\d{1,10}", str(attr.get("key", ""))):
+                    key = int(attr["key"])
+                    if key in self.attribute_keys and isinstance(attr.get("value"), str):
+                        attrs[str(key)].append(attr["value"][:2048])
+            def number(key):
+                val = value.get(key)
+                return int(val) if isinstance(val, (str, int)) and not isinstance(val, bool) and re.fullmatch(r"\d{1,12}", str(val)) else None
+            result.append({"kind": "vm", "external_id": identifier, "name": _text(value.get("name")) or identifier,
+                "instance_uuid": _uuid(value.get("config.instanceUuid")), "bios_uuid": _uuid(value.get("config.uuid")),
+                "vcenter_uuid": self.vcenter_uuid, "endpoint_uuid": scope, "endpoint_type": self.api_type,
+                "host_id": host_id, "cluster_id": host.get("cluster_id"), "datacenter_id": host.get("datacenter_id"),
+                "power_state": {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "suspended": "SUSPENDED"}.get(value.get("runtime.powerState"), "UNKNOWN"),
+                "guest_os": _text(value.get("config.guestFullName")), "macs": macs, "ips": sorted(ips, key=lambda val: (":" in val, val)),
+                "cpu_count": number("config.hardware.numCPU"), "memory_size_mib": number("config.hardware.memoryMB"),
+                "disks": disk_inventory({}, {"hardware": {"device": devices}}) if "disks" in self.fields else [],
+                "attributes": {key: values[0] for key, values in attrs.items() if len(values) == 1}})
+        for (kind, identifier), value in raw.items():
+            mapped = {"Datacenter": "datacenter", "ClusterComputeResource": "cluster", "Network": "network"}.get(kind)
+            if mapped:
+                item = {"kind": mapped, "external_id": identifier, "name": _text(value.get("name")) or identifier}
+                if mapped == "cluster":
+                    item["datacenter_id"] = topology(value)[1]
+                result.append(item)
+        if self.tag_categories:
+            warnings.append("Tag category mappings apply to vCenter; standalone ESXi has no CIS tagging service")
+        self._diagnose("info", "Standalone ESXi inventory collected", hosts=len(hosts), vms=len(vms))
+        return result, warnings
+
+    @staticmethod
+    def _tag_id(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", value):
+            raise VsphereError("vCenter returned an invalid tag identifier")
+        return value
+
+    async def _tag_category(self, identifier):
+        identifier = self._tag_id(identifier)
+        value = await self._request("GET", "/api/cis/tagging/category/" + quote(identifier, safe=""))
+        if not isinstance(value, dict) or not isinstance(value.get("name"), str) or not value["name"].strip():
+            raise VsphereError("vCenter returned invalid tag category metadata")
+        if value.get("cardinality") not in ("SINGLE", "MULTIPLE"):
+            raise VsphereError("vCenter returned an invalid tag category cardinality")
+        return {"id": identifier, "name": _text(value["name"]), "cardinality": value["cardinality"]}
+
+    async def list_tag_categories(self):
+        await self.login()
+        try:
+            if self.api_type == "HostAgent":
+                return []
+            identifiers = await self._request("GET", "/api/cis/tagging/category")
+            if not isinstance(identifiers, list) or len(identifiers) > MAX_TAG_CATEGORIES:
+                raise VsphereError("Invalid or oversized tag category inventory")
+            semaphore = asyncio.Semaphore(10)
+            async def get(identifier):
+                async with semaphore:
+                    return await self._tag_category(identifier)
+            categories = []
+            # Batches keep every child awaited before session cleanup, even
+            # when a permission/error response interrupts a later category.
+            for start in range(0, len(identifiers), 10):
+                results = await asyncio.gather(*(get(identifier) for identifier in identifiers[start:start + 10]), return_exceptions=True)
+                failure = next((value for value in results if isinstance(value, BaseException)), None)
+                if failure:
+                    raise failure
+                categories.extend(results)
+            return [{"key": "tag:" + item["id"], "name": item["name"], "cardinality": item["cardinality"]}
+                    for item in sorted(categories, key=lambda value: (value["name"].casefold(), value["id"]))]
+        finally:
+            await self.logout()
+
+    async def _collect_tags(self, vm_ids):
+        """Use read-only batch association queries, then resolve stable IDs."""
+        attached = {identifier: [] for identifier in vm_ids}
+        for start in range(0, len(vm_ids), 100):
+            batch = vm_ids[start:start + 100]
+            response = await self._request("POST", "/api/cis/tagging/tag-association?action=list-attached-tags-on-objects",
+                payload={"object_ids": [{"type": "VirtualMachine", "id": identifier} for identifier in batch]})
+            if not isinstance(response, list) or len(response) > len(batch):
+                raise VsphereError("Invalid tag association response")
+            seen = set()
+            for item in response:
+                reference = item.get("object_id") if isinstance(item, dict) else None
+                identifier = reference.get("id") if isinstance(reference, dict) else None
+                if not isinstance(reference, dict) or reference.get("type") != "VirtualMachine" or identifier not in batch or identifier in seen:
+                    raise VsphereError("Conflicting tag association identity")
+                tags = item.get("tag_ids")
+                if not isinstance(tags, list) or len(tags) > MAX_TAGS:
+                    raise VsphereError("Invalid or oversized VM tag list")
+                attached[identifier] = list(dict.fromkeys(self._tag_id(tag) for tag in tags))
+                seen.add(identifier)
+            if seen != set(batch):
+                raise VsphereError("Incomplete tag association snapshot")
+        tag_ids = sorted({tag for tags in attached.values() for tag in tags})
+        if len(tag_ids) > MAX_TAGS:
+            raise VsphereError("vCenter tag inventory exceeds the safety limit")
+        tags = {}
+        async def get_tag(identifier):
+            value = await self._request("GET", "/api/cis/tagging/tag/" + quote(identifier, safe=""))
+            if not isinstance(value, dict) or not isinstance(value.get("name"), str) or not value["name"].strip():
+                raise VsphereError("Invalid tag metadata")
+            return identifier, {"id": identifier, "name": _text(value["name"]), "category_id": self._tag_id(value.get("category_id"))}
+        for start in range(0, len(tag_ids), 10):
+            results = await asyncio.gather(*(get_tag(identifier) for identifier in tag_ids[start:start + 10]), return_exceptions=True)
+            failure = next((value for value in results if isinstance(value, BaseException)), None)
+            if failure:
+                raise failure
+            tags.update(results)
+        category_ids = sorted({tag["category_id"] for tag in tags.values()})
+        if len(category_ids) > MAX_TAG_CATEGORIES:
+            raise VsphereError("vCenter tag category inventory exceeds the safety limit")
+        categories = {}
+        for start in range(0, len(category_ids), 10):
+            results = await asyncio.gather(*(self._tag_category(identifier) for identifier in category_ids[start:start + 10]), return_exceptions=True)
+            failure = next((value for value in results if isinstance(value, BaseException)), None)
+            if failure:
+                raise failure
+            categories.update({value["id"]: value for value in results})
+        result = {}
+        for identifier, ids in attached.items():
+            records = [{**tags[tag], "category": categories[tags[tag]["category_id"]]["name"]} for tag in ids]
+            records.sort(key=lambda tag: (tag["category"].casefold(), tag["name"].casefold(), tag["id"]))
+            attrs = {}
+            for category in self.tag_categories:
+                values = [tag["name"] for tag in records if tag["category_id"] == category]
+                # Do not silently flatten a violated SINGLE category or clear
+                # a device field on a missing/unreadable upstream value.
+                if values and (categories[category]["cardinality"] != "SINGLE" or len(values) == 1):
+                    attrs["tag:" + category] = "; ".join(values)
+            result[identifier] = (records if "tags" in self.fields else [], attrs)
+        return result
+
     def _diagnose(self, level, message, **details):
         if self.diagnostic:
             self.diagnostic(level, message, details)
 
-    async def _request(self, method, path, login=False, optional=False):
+    async def _request(self, method, path, login=False, optional=False, payload=None):
         headers = {}
         if login:
             headers["Content-Length"] = "0"
@@ -376,7 +735,7 @@ class VsphereClient:
         try:
             response = await asyncio.wait_for(
                 request_json_via_validated_url(self.endpoint + path, method=method,
-                    headers=headers, timeout_seconds=12, label="vCenter HTTPS API", verify_tls=self.verify_tls),
+                    payload=payload, headers=headers, timeout_seconds=12, label="vCenter HTTPS API", verify_tls=self.verify_tls),
                 timeout=18,
             )
         except Exception:
@@ -388,7 +747,7 @@ class VsphereClient:
         if not 200 <= response.status_code < 300:
             self._diagnose("error", "vCenter API request rejected", method=method, status_code=response.status_code,
                            operation="session" if login else "inventory")
-            raise VsphereError(f"vCenter API returned HTTP {response.status_code}; check permissions and API version")
+            raise VsphereHttpError(response.status_code)
         if not response.text.strip():
             return None
         try:
@@ -397,13 +756,25 @@ class VsphereClient:
             raise VsphereError("vCenter returned invalid JSON") from None
 
     async def login(self):
-        token = await self._request("POST", "/api/session", login=True)
+        try:
+            token = await self._request("POST", "/api/session", login=True)
+        except VsphereHttpError as exc:
+            if exc.status_code not in (404, 405, 501):
+                raise
+            await self._soap_service_content()
+            if self.api_type != "HostAgent":
+                raise exc
+            await self.soap_login()
+            self._diagnose("info", "Standalone ESXi SOAP session established")
+            return
         if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,512}", token):
             raise VsphereError("vCenter did not return a valid session token")
         self.session = token
+        self.api_type = "VirtualCenter"
         self._diagnose("info", "vCenter REST session established")
 
     async def logout(self):
+        await self.soap_logout()
         if self.session:
             try:
                 await self._request("DELETE", "/api/session")
@@ -437,6 +808,8 @@ class VsphereClient:
         about = content.get("about") or {}
         if isinstance(about, dict):
             self.vcenter_uuid = _uuid(about.get("instanceUuid"))
+            if about.get("apiType") in ("VirtualCenter", "HostAgent"):
+                self.api_type = about["apiType"]
         try:
             self.vi_manager = _resource_id(manager.get("value") if isinstance(manager, dict) else None)
         except VsphereError:
@@ -497,23 +870,28 @@ class VsphereClient:
                 await self.soap_logout()
         try:
             if not await self.vi_login():
-                raise VsphereError("Custom attributes require vCenter 8.0 Update 1 or newer")
+                await self.soap_login()
+                return await self._soap_custom_fields()
             return await self._custom_fields()
         finally:
             await self.vi_logout()
+            await self.soap_logout()
 
-    async def write_sysid_custom_field(self, vm_id, instance_uuid, sysid, key, vcenter_uuid=None):
-        if not _uuid(instance_uuid) or type(key) is not int or not isinstance(sysid, str) or not ID_PATTERN.fullmatch(sysid):
+    async def write_sysid_custom_field(self, vm_id, instance_uuid, sysid, key, vcenter_uuid=None, identity_kind="instance", endpoint_uuid=None):
+        if not _uuid(instance_uuid) or identity_kind not in ("instance", "bios") or type(key) is not int or not isinstance(sysid, str) or not ID_PATTERN.fullmatch(sysid):
             raise VsphereError("Invalid VM identity, field key or SYSID")
+        if identity_kind == "bios" and not _uuid(endpoint_uuid):
+            raise VsphereError("ESXi host identity is required for BIOS-UUID writeback")
         vm_id = _resource_id(vm_id)
         path = "/VirtualMachine/" + quote(vm_id, safe="")
         try:
-            if not await self.vi_login():
-                raise VsphereError("Custom attribute writeback requires vCenter 8.0 Update 1 or newer")
+            if endpoint_uuid is not None or not await self.vi_login() or self.api_type == "HostAgent":
+                return await self._write_sysid_custom_field_soap(vm_id, instance_uuid, sysid, key,
+                                                               vcenter_uuid, identity_kind, endpoint_uuid)
             if vcenter_uuid and _uuid(vcenter_uuid) != self.vcenter_uuid:
                 raise VsphereError("vCenter identity changed; writeback refused")
             config, _ = await self._vi_request("GET", path + "/config")
-            if not isinstance(config, dict) or _uuid(config.get("instanceUuid")) != _uuid(instance_uuid):
+            if not isinstance(config, dict) or _uuid(config.get("instanceUuid" if identity_kind == "instance" else "uuid")) != _uuid(instance_uuid):
                 raise VsphereError("VM identity changed or could not be verified")
             if key not in {f["key"] for f in await self._custom_fields()}:
                 raise VsphereError("Configured custom attribute is not available for VMs")
@@ -534,6 +912,44 @@ class VsphereClient:
             return "updated"
         finally:
             await self.vi_logout()
+            await self.soap_logout()
+
+    async def _write_sysid_custom_field_soap(self, vm_id, identity, sysid, key, vcenter_uuid, identity_kind, endpoint_uuid):
+        await self.soap_login()
+        if vcenter_uuid and self.vcenter_uuid != _uuid(vcenter_uuid):
+            raise VsphereError("vCenter identity changed; writeback refused")
+        if (endpoint_uuid is not None or identity_kind == "bios") and self.api_type != "HostAgent":
+            raise VsphereError("ESXi endpoint type changed; writeback refused")
+        if self.api_type == "HostAgent":
+            if not _uuid(endpoint_uuid):
+                raise VsphereError("ESXi host identity unavailable; writeback refused")
+            hosts = await self._soap_objects({"HostSystem": ("hardware.systemInfo.uuid",)})
+            current = [_uuid(value.get("hardware.systemInfo.uuid")) for value in hosts.values()]
+            if current != [_uuid(endpoint_uuid)]:
+                raise VsphereError("ESXi host identity changed; writeback refused")
+        values = await self._soap_property("VirtualMachine", vm_id,
+            "config.instanceUuid" if identity_kind == "instance" else "config.uuid")
+        if len(values) != 1 or _uuid(values[0].text) != _uuid(identity):
+            raise VsphereError("VM identity changed or could not be verified")
+        if key not in {field["key"] for field in await self._soap_custom_fields()}:
+            raise VsphereError("Configured custom attribute is not available for VMs")
+        # Inspect duplicates explicitly before allowing a write.
+        values = await self._soap_property("VirtualMachine", vm_id, "customValue")
+        if not values:
+            raise VsphereError("Could not read existing custom attributes; writeback refused")
+        current = [self._xml_child_text(value, "value") for value in self._soap_value_items(values)
+                   if self._xml_child_text(value, "key") == str(key)]
+        if current == [sysid]:
+            return "unchanged"
+        if len(current) > 1 or any(value for value in current):
+            raise VsphereError("Target custom attribute already contains a different or ambiguous value; refusing overwrite")
+        await self._soap_request('<vim25:SetField><vim25:_this type="CustomFieldsManager">' + self.soap_custom_fields_manager +
+            '</vim25:_this><vim25:entity type="VirtualMachine">' + vm_id + '</vim25:entity><vim25:key>' + str(key) +
+            '</vim25:key><vim25:value>' + _xml_escape(sysid) + '</vim25:value></vim25:SetField>')
+        verified = await self._read_vm_attributes_soap(vm_id, {key})
+        if verified.get(str(key)) != sysid:
+            raise VsphereError("Custom attribute write could not be verified")
+        return "updated"
 
     async def write_sysid_annotation(self, vm_id, instance_uuid, sysid):
         """Guard against reused VM references and concurrent annotation edits."""
@@ -574,6 +990,11 @@ class VsphereClient:
             await self.vi_logout()
 
     async def hosts(self):
+        if self.api_type == "HostAgent":
+            objects = await self._soap_objects({"HostSystem": ("name",)})
+            if len(objects) != 1:
+                raise VsphereError("Standalone ESXi must return exactly one accessible host")
+            return [{"host": identifier, "name": value.get("name", identifier)} for (_, identifier), value in objects.items()]
         data = await self._request("GET", "/api/vcenter/host")
         if not isinstance(data, list) or len(data) > MAX_HOSTS:
             raise VsphereError("Invalid or oversized host inventory (maximum 100 hosts)")
@@ -582,7 +1003,7 @@ class VsphereClient:
     async def test(self):
         await self.login()
         try:
-            return {"ok": True, "host_count": len(await self.hosts())}
+            return {"ok": True, "host_count": len(await self.hosts()), "endpoint_type": self.api_type}
         finally:
             await self.logout()
 
@@ -600,6 +1021,8 @@ class VsphereClient:
 
         await self.login()
         try:
+            if self.api_type == "HostAgent":
+                return await self.collect_soap()
             hosts = {}
             for h in await self.hosts():
                 if not isinstance(h, dict):
@@ -677,9 +1100,18 @@ class VsphereClient:
                 host["datacenter_id"] = unique(member_index[(hid, "datacenter")])
             needs_vi = "disks" in self.fields or (self.attribute_keys and self.custom_attribute_read_method == "vi_json")
             vi_ready = await self.vi_login() if needs_vi else False
+            soap_disks = {}
+            if not vi_ready and "disks" in self.fields:
+                try:
+                    await self.soap_login()
+                    soap_objects = await self._soap_objects({"VirtualMachine": ("config.hardware.device",)})
+                    soap_disks = {identifier: {"hardware": {"device": self._soap_devices(value.get("config.hardware.device"))}}
+                                  for (_, identifier), value in soap_objects.items()}
+                except VsphereError:
+                    warnings.append("Disk UUID enrichment unavailable through VI/JSON and SOAP; REST disk inventory retained")
             selected_attributes = set()
             if self.attribute_keys:
-                if self.custom_attribute_read_method == "soap":
+                if self.custom_attribute_read_method == "soap" or not vi_ready:
                     try:
                         await self.soap_login()
                         selected_attributes = self.attribute_keys & {field["key"] for field in await self._soap_custom_fields()}
@@ -698,8 +1130,6 @@ class VsphereClient:
                             warnings.append("One or more configured VM custom attributes are unavailable")
                 else:
                     warnings.append("VM custom attributes require VI/JSON access")
-            if not vi_ready and "disks" in self.fields:
-                warnings.append("Disk backing UUIDs unavailable: VI/JSON requires vCenter 8.0 Update 1 or newer and read permissions")
 
             placements = defaultdict(set)
             vm_index = {}
@@ -751,7 +1181,7 @@ class VsphereClient:
                 host = hosts.get(host_id, {})
                 disks = []
                 if "disks" in self.fields:
-                    vi_config = None
+                    vi_config = soap_disks.get(vid)
                     if vi_ready:
                         async with semaphore:
                             vi_config, _ = await self._vi_request("GET", "/VirtualMachine/" + quote(vid, safe="") + "/config")
@@ -761,7 +1191,8 @@ class VsphereClient:
                 attributes = {}
                 if selected_attributes:
                     async with semaphore:
-                        values = await self._read_vm_attributes(vid, selected_attributes)
+                        values = await (self._read_vm_attributes_soap(vid, selected_attributes)
+                                        if not vi_ready else self._read_vm_attributes(vid, selected_attributes))
                     if values is None:
                         warnings.append("VM custom attributes unavailable: " + vid)
                     else:
@@ -778,6 +1209,14 @@ class VsphereClient:
                         "memory_size_mib": vm.get("memory_size_mib") if isinstance(vm.get("memory_size_mib"), int) else None}
 
             vms = await gather_all(*(details(vm) for vm in summary))
+            if "tags" in self.fields or self.tag_categories:
+                try:
+                    tags = await self._collect_tags([vm["external_id"] for vm in vms])
+                    for vm in vms:
+                        vm["tags"], attributes = tags[vm["external_id"]]
+                        vm["attributes"].update(attributes)
+                except VsphereError:
+                    warnings.append("vCenter tags unavailable or incomplete; check tag read permissions")
             if len({v["external_id"] for v in vms}) != len(vms):
                 raise VsphereError("vCenter returned duplicate VM identifiers")
             self._diagnose("info", "VM detail collection completed", count=len(vms), warning_count=len(warnings),
@@ -813,7 +1252,7 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
     for row in old.values():
         row.match_status = "stale"
     vm_mac_counts = Counter(m for item in objects if item["kind"] == "vm" for m in set(item.get("macs", [])))
-    vm_uuid_counts = Counter(item.get("instance_uuid") for item in objects if item["kind"] == "vm" and item.get("instance_uuid"))
+    vm_uuid_counts = Counter(_vm_identity(item) for item in objects if item["kind"] == "vm" and _vm_identity(item))
     vm_ip_counts = Counter(ip for item in objects if item["kind"] == "vm" for ip in set(item.get("ips", [])))
     vm_name_counts = Counter(item["name"].casefold().rstrip(".") for item in objects if item["kind"] == "vm")
     rules = db.query(DeviceIgnoreRule).filter(DeviceIgnoreRule.enabled.is_(True)).all()
@@ -829,12 +1268,12 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
             row = VsphereInventoryObject(connection_id=connection_id, kind=key[0], external_id=key[1])
             db.add(row)
         previous_metadata = json.loads(row.metadata_json or "{}")
-        same_identity = device and row.device_id == device.id and (key[0] != "vm" or (item.get("instance_uuid") and row.instance_uuid == item.get("instance_uuid")))
+        same_identity = device and row.device_id == device.id and (key[0] != "vm" or (_vm_identity(item) and row.instance_uuid == _vm_identity(item)))
         if device and status in ("existing", "created"):
             if not same_identity:
                 _vmware_change(db, device.id, "vsphere_inventory", None, item["name"], now, "VMware inventory linked")
             else:
-                for field in ("name", "power_state", "host_id", "cluster_id", "datacenter_id", "cpu_count", "memory_size_mib", "guest_os", "macs", "ips", "disks"):
+                for field in ("name", "power_state", "host_id", "cluster_id", "datacenter_id", "cpu_count", "memory_size_mib", "guest_os", "macs", "ips", "disks", "tags"):
                     if field in item and item[field] not in (None, "", [], {}) and previous_metadata.get(field) != item[field]:
                         _vmware_change(db, device.id, "vsphere_" + field, previous_metadata.get(field), item[field], now)
                 for attribute, value in item.get("attributes", {}).items():
@@ -844,10 +1283,21 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
         row.name = item["name"]
         if device:
             row.device_id = device.id
-        elif not (item.get("instance_uuid") and row.instance_uuid == item.get("instance_uuid")):
+        elif not (_vm_identity(item) and row.instance_uuid == _vm_identity(item)):
             row.device_id = None
-        row.instance_uuid = item.get("instance_uuid")
-        row.metadata_json = json.dumps(item, ensure_ascii=False)
+        row.instance_uuid = _vm_identity(item)
+        metadata = dict(item)
+        if key[0] == "vm":
+            # Keep the association's original scope even after a conflicting
+            # scan. Otherwise a second scan of the replacement endpoint would
+            # accept the conflict merely because the first replaced metadata.
+            scope = (previous_metadata.get("_association_scope_uuid") or previous_metadata.get("endpoint_uuid")
+                     or previous_metadata.get("vcenter_uuid") or item.get("endpoint_uuid") or item.get("vcenter_uuid"))
+            if _uuid(scope):
+                metadata["_association_scope_uuid"] = _uuid(scope)
+                metadata["_association_scope_type"] = (previous_metadata.get("_association_scope_type")
+                    or previous_metadata.get("endpoint_type") or item.get("endpoint_type") or "VirtualCenter")
+        row.metadata_json = json.dumps(metadata, ensure_ascii=False)
         row.match_status = status
         row.observed_at = now
         counts[status] += 1
@@ -878,14 +1328,21 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
             continue
         macs = [m for m in item.get("macs", []) if _mac(m) == m]
         ips = item.get("ips", [])
-        uid = item.get("instance_uuid")
+        uid = _vm_identity(item)
         matches = {d.id: d for mac in macs for d in mac_index.get(mac, [])}
         ip_matches = {d.id: d for ip in ips for d in ip_index.get(ip, [])}
         name = item["name"].casefold().rstrip(".")
         name_matches = {d.id: d for d in name_index.get(name, [])} if name else {}
         previous = old.get(("vm", item["external_id"]))
+        previous_metadata = json.loads(previous.metadata_json or "{}") if previous else {}
+        previous_scope = (previous_metadata.get("_association_scope_uuid")
+                          or previous_metadata.get("endpoint_uuid") or previous_metadata.get("vcenter_uuid"))
+        current_scope = item.get("endpoint_uuid") or item.get("vcenter_uuid")
+        esxi_scope = (previous_metadata.get("_association_scope_type") == "HostAgent"
+                      or previous_metadata.get("endpoint_type") == "HostAgent" or item.get("endpoint_type") == "HostAgent")
+        changed_scope = bool(previous_scope and previous_scope != current_scope and (current_scope or esxi_scope))
         # A reused MoRef must not inherit the previous VM's device association.
-        prior_id = previous.device_id if previous and uid and previous.instance_uuid == uid else None
+        prior_id = previous.device_id if previous and not changed_scope and uid and previous.instance_uuid == uid else None
         candidates = set(matches) | set(ip_matches) | set(name_matches)
         candidate = None
         for index in (matches, ip_matches, name_matches):
@@ -894,7 +1351,7 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                 break
         d = None
         status = "no_mac"
-        if (any(vm_mac_counts[m] > 1 for m in macs)
+        if (changed_scope or any(vm_mac_counts[m] > 1 for m in macs)
                 or (uid and vm_uuid_counts[uid] > 1)
                 or len(candidates) > 1
                 or (prior_id and candidates and prior_id not in candidates)
@@ -958,6 +1415,23 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                     relationship.last_confirmed_at = now
         record(item, d, status)
     db.flush()
+    # A formerly observed host must not remain an asserted current relation
+    # after migration, disappearance or an ambiguous VM match. Only retire
+    # links owned by this collector; manual and guest-collector links survive.
+    current_hosts = {}
+    for row in db.query(VsphereInventoryObject).filter_by(connection_id=connection_id, kind="vm").filter(
+        VsphereInventoryObject.match_status.in_(("existing", "created")),
+        VsphereInventoryObject.device_id.is_not(None),
+    ):
+        metadata = json.loads(row.metadata_json)
+        host = host_matches.get(metadata.get("host_id"))
+        if host:
+            current_hosts.setdefault(row.device_id, set()).add(host.id)
+    for relationship in db.query(DeviceHostRelationship).filter_by(match_source="vsphere").all():
+        if current_hosts.get(relationship.child_device_id) != {relationship.host_device_id}:
+            _vmware_change(db, relationship.child_device_id, "vsphere_host_relationship",
+                           relationship.host_device_id, None, now, "Previous VMware host relationship is no longer current")
+            db.delete(relationship)
     connection = db.get(VsphereConnection, connection_id)
     if connection and connection.read_sysid and connection.sysid_field_key is not None:
         key = str(connection.sysid_field_key)
@@ -1127,6 +1601,9 @@ def idoit_vsphere_values(db, device):
             values["vsphere_disk_inventory"] = "\n".join(
                 f'{d.get("label") or d.get("disk_id")}: {d.get("uuid") or "UUID unavailable"}; {d.get("capacity_bytes") if d.get("capacity_bytes") is not None else "unknown"} B'
                 for d in disks if isinstance(d, dict))
+    if "tags" in visible_fields(connection) and isinstance(metadata.get("tags"), list):
+        values["vsphere_tags"] = "\n".join(f'{tag["category"]}: {tag["name"]}' for tag in metadata["tags"]
+            if isinstance(tag, dict) and isinstance(tag.get("category"), str) and isinstance(tag.get("name"), str))
     return values
 
 
@@ -1166,11 +1643,14 @@ async def writeback_idoit_sysid(db, device_id, sysid):
         client = VsphereClient(connection.endpoint, connection.username,
                                decrypt_secret(connection.encrypted_secret), verify_tls=connection.verify_tls)
         field_key = connection.sysid_field_key
-        vcenter_uuid = json.loads(row.metadata_json).get("vcenter_uuid")
+        metadata = json.loads(row.metadata_json)
+        vcenter_uuid = metadata.get("vcenter_uuid")
+        identity_kind = "instance" if _uuid(metadata.get("instance_uuid")) else "bios"
         db.commit()
         log_vsphere(db, "sysid_writeback", "info", "SYSID custom attribute writeback started", device_id=device_id)
         try:
-            result = await asyncio.wait_for(client.write_sysid_custom_field(vm_id, uid, sysid, field_key, vcenter_uuid), timeout=120)
+            result = await asyncio.wait_for(client.write_sysid_custom_field(vm_id, uid, sysid, field_key, vcenter_uuid,
+                identity_kind=identity_kind, endpoint_uuid=metadata.get("endpoint_uuid")), timeout=120)
         except Exception as exc:
             log_vsphere(db, "sysid_writeback", "error", "SYSID custom attribute writeback failed",
                         {"error_type": type(exc).__name__}, device_id=device_id)
