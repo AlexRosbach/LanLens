@@ -26,6 +26,7 @@ from ..database import get_db
 from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, User, WindowsAgent
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
 from ..services.inventory_timeline import record_inventory_changes
+from ..services.agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "windows_agent"
@@ -174,6 +175,23 @@ class AgentReportRequest(BaseModel):
     software_collected: bool = True
     findings: list[AgentFinding] = Field(default_factory=list, max_length=128)
     platform: Literal["windows", "linux"] = "windows"
+    schedule_owner: Optional[Literal["server", "local"]] = None
+    effective_report_interval_minutes: Optional[int] = Field(default=None, ge=5, le=1440, strict=True)
+    effective_schedule_mode: Optional[Literal["interval", "weekly"]] = None
+    effective_schedule_days: Optional[list[int]] = Field(default=None, max_length=7)
+    effective_schedule_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    schedule_timezone: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")
+    agent_version: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._+-]+$")
+    agent_build: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._+-]+$")
+    agent_release_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    update_capable: bool = Field(default=False, strict=True)
+
+    @field_validator("effective_schedule_days", mode="before")
+    @classmethod
+    def validate_effective_days(cls, values):
+        if values is not None and (not isinstance(values, list) or any(type(day) is not int or day < 0 or day > 6 for day in values) or len(set(values)) != len(values)):
+            raise ValueError("effective_schedule_days must be unique weekdays from 0 through 6")
+        return values
 
     @field_validator("ip_addresses")
     @classmethod
@@ -182,6 +200,17 @@ class AgentReportRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_inventory(self):
+        if (self.update_capable or self.agent_release_id is not None) and (not self.agent_version or not self.agent_build):
+            raise ValueError("An update-capable agent or reported release requires version and build metadata")
+        if self.schedule_owner is not None:
+            if self.effective_report_interval_minutes is None or self.effective_schedule_mode is None or self.effective_schedule_days is None:
+                raise ValueError("A reported schedule owner requires a complete effective schedule")
+            if self.effective_schedule_mode == "weekly" and (not self.effective_schedule_days or self.effective_schedule_time is None):
+                raise ValueError("An effective weekly schedule requires weekdays and a time")
+            if self.effective_schedule_mode == "interval" and (self.effective_schedule_days or self.effective_schedule_time is not None):
+                raise ValueError("An effective interval schedule must not include weekdays or a time")
+        elif any(value is not None for value in (self.effective_report_interval_minutes, self.effective_schedule_mode, self.effective_schedule_days, self.effective_schedule_time, self.schedule_timezone)):
+            raise ValueError("An effective schedule requires its owner")
         if len(self.model_dump_json().encode("utf-8")) > _MAX_REPORT_BYTES:
             raise ValueError("Inventory report exceeds maximum size")
         return self
@@ -198,6 +227,17 @@ class AgentReportResponse(BaseModel):
     schedule_mode: Literal["interval", "weekly"]
     schedule_days: list[int]
     schedule_time: Optional[str] = None
+    update: Optional[dict[str, str]] = None
+
+
+class AgentUpdateProgress(BaseModel):
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    status: Literal["downloading", "installing", "succeeded", "failed", "rolled_back"]
+    error_code: Optional[Literal["download_failed", "verification_failed", "install_failed", "restart_failed",
+                                 "rollback_failed", "interrupted", "unsupported", "configuration_failed"]] = None
+    agent_version: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._+-]+$")
+    agent_build: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._+-]+$")
+    agent_release_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 def _active_token(raw_token: str, db: Session) -> AgentEnrollmentToken:
@@ -271,6 +311,24 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
             WindowsAgent.desired_schedule_mode: payload.schedule_mode,
             WindowsAgent.desired_schedule_days: ",".join(str(day) for day in sorted(payload.schedule_days)) if payload.schedule_mode == "weekly" else None,
             WindowsAgent.desired_schedule_time: payload.schedule_time if payload.schedule_mode == "weekly" else None,
+            WindowsAgent.schedule_owner: None,
+            WindowsAgent.effective_report_interval_minutes: None,
+            WindowsAgent.effective_schedule_mode: None,
+            WindowsAgent.effective_schedule_days: None,
+            WindowsAgent.effective_schedule_time: None,
+            WindowsAgent.schedule_timezone: None,
+            WindowsAgent.agent_version: None,
+            WindowsAgent.agent_build: None,
+            WindowsAgent.agent_release_id: None,
+            WindowsAgent.update_capable: False,
+            WindowsAgent.update_request_id: None,
+            WindowsAgent.update_release_id: None,
+            WindowsAgent.update_version: None,
+            WindowsAgent.update_build: None,
+            WindowsAgent.update_status: None,
+            WindowsAgent.update_error_code: None,
+            WindowsAgent.update_requested_at: None,
+            WindowsAgent.update_updated_at: None,
         }, synchronize_session=False)
         if replaced != 1:
             db.rollback()
@@ -321,6 +379,78 @@ def get_agent_identity(
     }
 
 
+@router.get("/connection")
+def agent_connection_info() -> dict[str, str | int]:
+    """Credential-free compatibility probe used before changing an endpoint."""
+    return {"service": "LanLens", "agent_api": 1}
+
+
+@router.get("/{platform}/manifest")
+def agent_update_manifest(platform: Literal["windows", "linux"], response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return get_agent_manifest(platform)
+
+
+@router.get("/settings")
+def get_agent_settings(
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Read the central schedule without uploading inventory or changing state."""
+    agent = _authenticated_agent(authorization, db)
+    return {
+        "report_interval_minutes": agent.desired_report_interval_minutes,
+        "schedule_mode": agent.desired_schedule_mode or "interval",
+        "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
+        "schedule_time": agent.desired_schedule_time,
+        "update": pending_agent_update(agent),
+    }
+
+
+@router.post("/update-status")
+def record_agent_update_progress(
+    payload: AgentUpdateProgress,
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    agent = _authenticated_agent(authorization, db)
+    if not agent.update_capable or agent.update_request_id != payload.request_id:
+        raise HTTPException(status_code=409, detail="Update request is no longer current")
+    if payload.status == "succeeded" and payload.agent_release_id != agent.update_release_id:
+        raise HTTPException(status_code=409, detail="The running agent does not match the requested release")
+    if payload.status == "succeeded" and payload.agent_version is not None and payload.agent_version != agent.update_version:
+        raise HTTPException(status_code=409, detail="The agent version does not match the requested release")
+    # Progress may skip steps after a network interruption, but a delayed
+    # downloading/installing message must never revert a terminal result.
+    if agent.update_status not in ACTIVE_UPDATE_STATES and agent.update_status != payload.status:
+        raise HTTPException(status_code=409, detail="The update already has a terminal result")
+    if agent.update_status == "installing" and payload.status == "downloading":
+        raise HTTPException(status_code=409, detail="The update has already started installing")
+    previous_status = agent.update_status
+    values = {WindowsAgent.update_status: payload.status, WindowsAgent.update_updated_at: datetime.utcnow(),
+              WindowsAgent.update_error_code: payload.error_code if payload.status in {"failed", "rolled_back"} else None}
+    if payload.status in {"succeeded", "rolled_back"}:
+        for field in ("agent_version", "agent_build", "agent_release_id"):
+            value = getattr(payload, field)
+            if value is not None:
+                values[getattr(WindowsAgent, field)] = value
+    if payload.status == "succeeded":
+        # Older completion clients may omit the display metadata. The queued
+        # target is authoritative for the verified release; do not retain the
+        # previous version while displaying an update as successful.
+        values[WindowsAgent.agent_version] = payload.agent_version or agent.update_version
+        values[WindowsAgent.agent_build] = payload.agent_build or agent.update_build
+    changed = db.query(WindowsAgent).filter(
+        WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id, WindowsAgent.revoked_at.is_(None),
+        WindowsAgent.update_request_id == payload.request_id, WindowsAgent.update_status == previous_status,
+    ).update(values, synchronize_session=False)
+    if changed != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Update state changed concurrently")
+    db.commit()
+    return {"status": "recorded"}
+
+
 @router.post("/unenroll")
 def unenroll_agent(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)):
     agent = _authenticated_agent(authorization, db)
@@ -358,14 +488,46 @@ def report_agent_inventory(
     if agent.last_seen_at and now - agent.last_seen_at < _MIN_REPORT_INTERVAL:
         raise HTTPException(status_code=429, detail="Agent reporting too frequently")
     # Compare-and-set guards against concurrent reports and concurrent revocation.
+    observed_schedule = {
+        WindowsAgent.schedule_owner: payload.schedule_owner,
+        WindowsAgent.effective_report_interval_minutes: payload.effective_report_interval_minutes,
+        WindowsAgent.effective_schedule_mode: payload.effective_schedule_mode,
+        WindowsAgent.effective_schedule_days: ",".join(str(day) for day in sorted(payload.effective_schedule_days or [])) if payload.schedule_owner else None,
+        WindowsAgent.effective_schedule_time: payload.effective_schedule_time,
+        WindowsAgent.schedule_timezone: payload.schedule_timezone,
+        WindowsAgent.agent_version: payload.agent_version,
+        WindowsAgent.agent_build: payload.agent_build,
+        WindowsAgent.agent_release_id: payload.agent_release_id,
+        WindowsAgent.update_capable: payload.update_capable,
+    }
+    update_observation = {}
+    # A successful inventory from the requested bundle also acknowledges the
+    # update when the separate completion POST was lost during restart. Apply
+    # this through its own request-bound CAS below: another operator request
+    # may have replaced the one seen by this report's initial authentication.
+    if (agent.update_request_id and payload.agent_release_id == agent.update_release_id and payload.agent_release_id
+            and payload.agent_version == agent.update_version):
+        update_observation = {WindowsAgent.update_status: "succeeded", WindowsAgent.update_error_code: None,
+                              WindowsAgent.update_updated_at: now}
+    elif agent.update_status in ACTIVE_UPDATE_STATES and not payload.update_capable:
+        update_observation = {WindowsAgent.update_status: "failed", WindowsAgent.update_error_code: "unsupported",
+                              WindowsAgent.update_updated_at: now}
     updated = db.query(WindowsAgent).filter(
         WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
         WindowsAgent.revoked_at.is_(None), WindowsAgent.last_sequence == agent.last_sequence,
     ).update({WindowsAgent.last_sequence: payload.sequence, WindowsAgent.last_seen_at: now,
-              WindowsAgent.platform: payload.platform}, synchronize_session=False)
+              WindowsAgent.platform: payload.platform, **observed_schedule}, synchronize_session=False)
     if updated != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Agent identity or sequence changed")
+    if update_observation:
+        db.query(WindowsAgent).filter(
+            WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
+            WindowsAgent.revoked_at.is_(None), WindowsAgent.last_sequence == payload.sequence,
+            WindowsAgent.update_request_id == agent.update_request_id,
+            WindowsAgent.update_release_id == agent.update_release_id,
+            WindowsAgent.update_status == agent.update_status,
+        ).update(update_observation, synchronize_session=False)
     previous_identity = {field: getattr(device, field) for field in ("hostname", "ip_address", "os_info", "kernel_version")}
     device = _find_or_create_device(payload, db)
     identity_changes = [f"device/{field}" for field, old in previous_identity.items() if getattr(device, field) != old]
@@ -430,7 +592,8 @@ def report_agent_inventory(
             "report_interval_minutes": agent.desired_report_interval_minutes,
             "schedule_mode": agent.desired_schedule_mode,
             "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
-            "schedule_time": agent.desired_schedule_time}
+            "schedule_time": agent.desired_schedule_time,
+            "update": pending_agent_update(agent)}
 
 
 def _reconcile_agent_guests(db: Session, device_id: int, run_id: int, findings: list[AgentFinding]) -> None:

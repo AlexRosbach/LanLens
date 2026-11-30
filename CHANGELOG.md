@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.0 — Build 20261130.0017
+
+### Agent management and centrally requested updates
+
+- Implement the approved Windows tray with Status, Settings and Logs, manual
+  synchronization, weekday/time or interval schedules, local/central ownership,
+  and a protected administrator flow for changing the HTTPS target server.
+- Add the Linux settings wizard, nonsecret status/JSON output, dedicated manual
+  sync with optional completion wait, and filtered/following local logs. Control
+  commands operate on the existing daemon and do not start overlapping scans.
+- Validate and save a replacement registration before retiring the old server
+  connection; keep credentials out of user settings, command lines and logs.
+- Show actual reported schedule ownership in LanLens for both platforms, and
+  prevent ineffective central edits while an endpoint is managed locally.
+- Add per-device update requests, installed/available version and progress,
+  fixed SHA-256-verified packages, preserved enrollment/settings and rollback.
+  A separate minute control poll delivers requests even with weekly inventory.
+- Document the one-time local upgrade needed by older agents, subsequent central
+  updates, native Windows controls, Linux commands and failure recovery.
+
 ## 1.7.0 — Build 20261130.0016
 
 ### Reliability and completed inventory workflows
@@ -32,8 +52,8 @@
   regression coverage. The complete Playwright suite is now a required workflow
   step before Docker validation/publication.
 
-The redesigned Windows settings/log window and Linux interactive settings/sync
-commands remain a reviewable mockup, pending approval of the interaction design.
+The Windows settings/log window and Linux interactive settings/sync commands
+were reviewed as a mockup in this build and implemented in build 20261130.0017.
 
 ## 1.7.0 — Build 20261130.0014
 

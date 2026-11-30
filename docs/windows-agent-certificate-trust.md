@@ -1,4 +1,11 @@
-# Windows agent: private or self-signed HTTPS certificates
+# Windows inventory agent
+
+The Windows service collects inventory under LocalSystem. A separate companion
+in the signed-in user's notification area provides **Status**, **Settings** and
+**Logs**. The service keeps running when the window is closed or the companion
+is exited.
+
+## HTTPS certificates
 
 TLS verification is enabled by default. On the Deep Scan → Windows Agent installation page, enable **Explicitly trust an untrusted certificate** if necessary. No certificate fingerprint is required.
 
@@ -14,11 +21,78 @@ Run the ordinary installation command again to update an existing Windows agent.
 
 ## Tray and reporting schedule
 
-The Windows installer also registers a small per-user tray companion for the next sign-in. It shows whether the LanLens service is running, offers **Synchronize now**, and exposes local schedule settings. The service itself keeps running under LocalSystem. The tray companion has no credentials and atomically writes only `UserSettings\tray-settings.json`. Standard users can run the companion, save that file and invoke the existing inventory command; they cannot reconfigure or stop the service. In Deep Scan → Windows Agent you can choose either an interval or selected Monday–Sunday weekdays and a local time when creating an installation command. For installed Windows agents the same schedule is available in the device's **Deep Scan** panel. Server-side changes are sent with the next successful agent report, including changes to weekdays or time that leave the numerical interval unchanged.
+Open the LanLens tray icon or use its **Settings** and **Logs** menu items.
+You can also open **Start → LanLens Agent** to show the window.
+The companion uses German on a German Windows locale and English otherwise.
 
-A newly saved local schedule takes effect when the service next reads its settings. An unchanged local file does not repeatedly overwrite subsequent central changes. An unchanged central acknowledgement likewise does not undo a newly saved local choice. Use **Synchronize now** to have the service read local changes immediately; the scan runs asynchronously and overlapping scans are prevented.
+| View/action | What it shows or changes |
+|---|---|
+| Status | Service state, configured server, last successful/next scheduled sync, local timezone, version and update result |
+| Settings | Server connection test and change action, schedule ownership, interval or weekday/time schedule |
+| Synchronize now | Queue an inventory run on the existing service; no restart and no overlapping scans |
+| Logs | Recent messages, severity filter, refresh and copy |
+
+In **Settings**, choose **local** to manage a 5–1,440 minute interval or select
+Monday–Sunday checkboxes and a local time. Choose **central** to retrieve and use
+the schedule in the device's LanLens **Deep Scan** panel. Saving waits for the
+service's acknowledgement and recalculates the next run. Central settings and
+update requests are polled about every minute without forcing another inventory
+run. The device view shows the last reported owner and effective schedule; local
+ownership disables central edits until the endpoint switches back and reports.
+
+Manual requests share the same inventory worker. An existing run is not
+duplicated, and a request shortly after a report is queued until the server's
+reporting limit permits it. The status distinguishes queued, running, accepted
+and failed work. An unavailable service is shown as unavailable, not as success.
+
+The normal companion can read safe status/logs, request synchronization and
+change the schedule without reading the service's enrollment credentials.
+Commands go through a local Windows named pipe with caller permissions. The
+client checks that it is connected to the actual service process before sending
+sensitive data. On the first start after an upgrade, legacy
+`UserSettings\tray-settings.json` is imported once and the effective schedule is
+retained with an explicit owner. Subsequent changes use the service; an old
+settings file no longer competes with the selected local or central owner.
+
+### Change the target server
+
+1. Create a fresh installation token on the new LanLens server.
+2. Open **Settings → Change server** and accept the Windows administrator/UAC
+   prompt. Enter the new HTTPS URL and token in that elevated dialog.
+3. Use the connection test, then apply the change.
+
+The token is never passed on a command line or stored in the shared user
+settings directory. The old registration is kept until the new endpoint,
+registration and device identity are verified and the new private configuration
+is saved. The service then sends inventory to the new server and attempts to
+revoke the old registration. If old-server cleanup fails, the result tells you
+to revoke the old token manually. Previously stored server inventory remains.
+Failure during validation or saving leaves the existing configuration usable.
+
+Certificate exceptions and pins belong to their server. The new server starts
+with normal certificate verification; an exception must be selected explicitly
+for that target. A connection test does not send the existing agent secret to a
+different host.
 
 Every fresh installation performs one initial inventory report immediately after the service starts. The selected interval or weekly schedule controls all following reports.
+
+## Updates requested from LanLens
+
+Open **Device → Deep Scan → Agent updates** in LanLens to compare installed and
+available builds, then request the verified package from the configured server.
+The service downloads only the fixed package files, checks their size/SHA-256,
+stages them privately and launches the verified installer separately. The
+installer stops the service, preserves registration and settings, replaces the
+binary and verifies startup. Failed installation restores the previous files
+when possible and reports a failure or rollback instead of success.
+
+The tray shows installed version and update progress. A service restart may
+briefly make it unavailable. The installer closes the old companion before
+replacing it; reopen **Start → LanLens Agent** afterward, or it starts at the next
+sign-in. A failed request needs an explicit retry in
+LanLens; it does not loop indefinitely. Older installations must run the current
+installation command once locally to gain this management channel. See the
+[agent update guide](agent-updates.md) for all states and recovery instructions.
 
 ### Upgrade, uninstall and source timeline
 

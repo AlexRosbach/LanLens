@@ -32,16 +32,19 @@ class WindowsAgentTests(unittest.TestCase):
         self.assertIn("$request.ServerCertificateValidationCallback", installer)
         self.assertIn("$request.AllowAutoRedirect = $false", installer)
         self.assertNotIn("[Net.ServicePointManager]::ServerCertificateValidationCallback =", installer)
-        self.assertIn('cfg.TryGetValue("certificate_sha256"', agent)
-        self.assertIn('cfg.TryGetValue("trust_untrusted_certificate"', agent)
-        self.assertIn("ValidateUntrustedCertificate(cert, errors, trustUntrusted)", agent)
+        self.assertIn('Text(cfg, "certificate_sha256")', agent)
+        self.assertIn('Flag(cfg, "trust_untrusted_certificate")', agent)
+        self.assertIn("ValidateUntrustedCertificate(cert, errors, trust)", agent)
         self.assertIn("return enabled && cert != null;", agent)
         self.assertIn("AllowAutoRedirect = false", agent)
         self.assertIn("ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12", agent)
-        self.assertIn("ex.InnerException.Message", agent)
+        # Native HTTPS/control tests verify useful diagnostics and that secrets
+        # are not echoed. Preserve exception types/status without raw messages.
+        self.assertIn("ex.InnerException.GetType().Name", agent)
         self.assertIn("agent.log", agent)
         self.assertIn("today.AddDays(-29)", agent)
-        self.assertIn("Report accepted HTTP", agent)
+        self.assertIn("Report accepted device_id=", agent)
+        self.assertIn('"Report HTTP "', agent)
         self.assertIn("[switch]$UpdateExisting", installer)
 
     def test_mac_normalisation_and_existing_device_reuse(self):

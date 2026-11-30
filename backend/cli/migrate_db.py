@@ -1069,6 +1069,32 @@ def migrate():
             conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_time VARCHAR(5)"))
             print("Migration: added windows_agents.desired_schedule_time")
 
+        # A nullable observation preserves compatibility with agents that do
+        # not yet report whether their schedule is managed locally or centrally.
+        for column, sql_type in (
+            ("schedule_owner", "VARCHAR(16)"),
+            ("effective_report_interval_minutes", "INTEGER"),
+            ("effective_schedule_mode", "VARCHAR(16)"),
+            ("effective_schedule_days", "VARCHAR(32)"),
+            ("effective_schedule_time", "VARCHAR(5)"),
+            ("schedule_timezone", "VARCHAR(128)"),
+            ("agent_version", "VARCHAR(64)"),
+            ("agent_build", "VARCHAR(128)"),
+            ("agent_release_id", "VARCHAR(64)"),
+            ("update_capable", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("update_request_id", "VARCHAR(32)"),
+            ("update_release_id", "VARCHAR(64)"),
+            ("update_version", "VARCHAR(64)"),
+            ("update_build", "VARCHAR(128)"),
+            ("update_status", "VARCHAR(16)"),
+            ("update_error_code", "VARCHAR(32)"),
+            ("update_requested_at", "TIMESTAMP"),
+            ("update_updated_at", "TIMESTAMP"),
+        ):
+            if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", column):
+                conn.execute(text(f"ALTER TABLE windows_agents ADD COLUMN {column} {sql_type}"))
+                print(f"Migration: added windows_agents.{column}")
+
         # ── v1.7.0 ── Saved device queries and custom dashboards ──────────
         if IS_SQLITE and not _table_exists(conn, "saved_device_queries"):
             conn.execute(text(

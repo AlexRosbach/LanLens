@@ -11,7 +11,10 @@ param(
   [ValidateSet('interval', 'weekly')][string]$ScheduleMode = 'interval',
   [string]$ScheduleDays = '',
   [string]$ScheduleTime = '',
-  [switch]$TrustUntrustedCertificate
+  [switch]$TrustUntrustedCertificate,
+  [string]$AssetDirectory,
+  [ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedReleaseId,
+  [ValidatePattern('^[0-9a-f]{32}$')][string]$UpdateRequestId
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +26,7 @@ if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
 $ServerUrl = $ServerUrl.TrimEnd('/')
 $serverUri = $null
 if (-not [Uri]::TryCreate($ServerUrl, [UriKind]::Absolute, [ref]$serverUri) -or $serverUri.Scheme -ne 'https' -or $serverUri.UserInfo -or $serverUri.Query -or $serverUri.Fragment) { throw 'ServerUrl must be an HTTPS URL without credentials, query or fragment.' }
+$ServerUrl = $serverUri.GetLeftPart([UriPartial]::Path).TrimEnd('/')
 $installerCertificatePin = ''
 $installerAllowUntrusted = [bool]$TrustUntrustedCertificate
 function Get-LanLensInstallerTlsCallback {
@@ -51,7 +55,7 @@ public static class LanLensInstallerTlsValidation {
   return [LanLensInstallerTlsValidation]::Create($installerCertificatePin, $installerAllowUntrusted)
 }
 function Invoke-LanLensInstallerRequest {
-  param([string]$Uri, [string]$Body, [string]$Authorization, [string]$OutFile)
+  param([string]$Uri, [string]$Body, [string]$Authorization, [string]$OutFile, [int]$MaximumBytes = 2097152)
   $target = [Uri]$Uri
   if ($target.Scheme -ne 'https' -or $target.UserInfo) { throw 'HTTPS required.' }
   $request = [Net.HttpWebRequest][Net.WebRequest]::Create($target)
@@ -93,14 +97,29 @@ function Invoke-LanLensInstallerRequest {
   try {
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) { throw 'Unexpected HTTP status.' }
     if ($OutFile) {
+      if ($response.ContentLength -gt $MaximumBytes) { throw 'Agent download exceeds the permitted size.' }
       $inputStream = $response.GetResponseStream()
       try {
         $outputStream = [IO.File]::Create($OutFile)
-        try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+        try {
+          $buffer = New-Object byte[] 8192
+          $total = 0
+          while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $total += $count
+            if ($total -gt $MaximumBytes) { throw 'Agent download exceeds the permitted size.' }
+            $outputStream.Write($buffer, 0, $count)
+          }
+          $outputStream.Flush($true)
+        } finally { $outputStream.Dispose() }
       } finally { $inputStream.Dispose() }
     } else {
       $reader = New-Object IO.StreamReader($response.GetResponseStream())
-      try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+      try {
+        $buffer = New-Object char[] 16385
+        $count = $reader.ReadBlock($buffer, 0, $buffer.Length)
+        if ($count -gt 16384) { throw 'LanLens response exceeds the permitted size.' }
+        New-Object string -ArgumentList (, $buffer), 0, $count
+      } finally { $reader.Dispose() }
     }
   } finally { $response.Dispose() }
 }
@@ -199,7 +218,7 @@ function Protect-LanLensInstallation {
   }
   if (-not $rootItem) { New-Item -ItemType Directory -Path $installDir -ErrorAction Stop | Out-Null }
   Protect-LanLensOwnedPath -Path $installDir -Access PrivateDirectory
-  $owned = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.ps1','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log')
+  $owned = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.ps1','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log','release.json','update-state.json')
   foreach ($name in $owned) {
     $path = Join-Path $installDir $name
     if (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) {
@@ -210,6 +229,121 @@ function Protect-LanLensInstallation {
   foreach ($log in @(Get-ChildItem -LiteralPath $installDir -Filter 'agent-*.log' -File | Where-Object { $_.Name -match '^agent-\d{4}-\d{2}-\d{2}\.log$' })) {
     Protect-LanLensOwnedPath -Path $log.FullName -Access PrivateFile
   }
+  $updates = Join-Path $installDir 'Updates'
+  if (-not (Test-Path -LiteralPath $updates)) { New-Item -ItemType Directory -Path $updates | Out-Null }
+  Protect-LanLensOwnedPath -Path $updates -Access PrivateDirectory
+}
+function Save-LanLensMetadata([string]$Path, $Value) {
+  $pending = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 16 -Compress))
+    $stream = New-Object IO.FileStream -ArgumentList $pending, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
+    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+    if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($pending, $Path, [System.Management.Automation.Language.NullString]::Value) }
+    else { [IO.File]::Move($pending, $Path) }
+  } finally { if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue } }
+}
+function Set-LanLensUpdateResult([string]$Status, [string]$ErrorCode, $Manifest) {
+  if (-not $UpdateRequestId) { return }
+  $cfg = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+  $state = @{ request_id = $UpdateRequestId; release_id = $ExpectedReleaseId; status = $Status; at = [DateTime]::UtcNow.ToString('o'); published = $false }
+  $state.server_url = $cfg.server_url
+  $state.agent_id = $cfg.agent_id
+  $state.message = if ($Status -eq 'succeeded') { 'Agent-Update erfolgreich installiert.' } elseif ($Status -eq 'rolled_back') { 'Update fehlgeschlagen; bisherige Version wurde wieder gestartet.' } else { 'Update fehlgeschlagen. Die bisherige Registrierung bleibt erhalten.' }
+  if ($ErrorCode) { $state.error_code = $ErrorCode }
+  try { Save-LanLensMetadata (Join-Path $installDir 'update-state.json') $state } catch { Write-Warning 'Could not persist the agent update result.' }
+  try {
+    $body = @{ request_id = $UpdateRequestId; status = $Status }
+    if ($ErrorCode) { $body.error_code = $ErrorCode }
+    $release = if (Test-Path -LiteralPath (Join-Path $installDir 'release.json')) { Get-Content -LiteralPath (Join-Path $installDir 'release.json') -Raw | ConvertFrom-Json } else { $null }
+    if ($release) { $body.agent_version = $release.version; $body.agent_build = $release.build; $body.agent_release_id = $release.release_id }
+    $response = Invoke-LanLensInstallerRequest -Uri ($cfg.server_url.TrimEnd('/') + '/api/agents/update-status') -Authorization ("Bearer {0}.{1}" -f $cfg.agent_id, $cfg.agent_secret) -Body ($body | ConvertTo-Json -Compress) | ConvertFrom-Json
+    if ($response.status -eq 'recorded') { $state.published = $true; Save-LanLensMetadata (Join-Path $installDir 'update-state.json') $state }
+  } catch { Write-Warning 'The local update result will be reported when LanLens is reachable again.' }
+}
+function Get-LanLensVerifiedAssets {
+  if ($AssetDirectory) {
+    $directory = [IO.Path]::GetFullPath($AssetDirectory)
+    $stagingRoot = [IO.Path]::GetFullPath((Join-Path $installDir 'Updates')).TrimEnd('\') + '\'
+    if (-not $directory.StartsWith($stagingRoot, [StringComparison]::OrdinalIgnoreCase) -or ([IO.Path]::GetFileName($directory) -notmatch '^[0-9a-f]{32}$') -or -not $ExpectedReleaseId) { throw 'The verified update directory is invalid.' }
+    Protect-LanLensOwnedPath -Path $directory -Access PrivateDirectory
+    $manifestPath = Join-Path $directory 'manifest.json'
+    Protect-LanLensOwnedPath -Path $manifestPath -Access PrivateFile
+    if ((Get-Item -LiteralPath $manifestPath).Length -gt 16384) { throw 'Agent manifest is too large.' }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+  } else {
+    $manifest = Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/manifest" | ConvertFrom-Json
+    $directory = Join-Path (Join-Path $installDir 'Updates') ([Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    Protect-LanLensOwnedPath -Path $directory -Access PrivateDirectory
+  }
+  if ($manifest.protocol -ne 1 -or $manifest.platform -cne 'windows' -or $manifest.release_id -cnotmatch '^[0-9a-f]{64}$' -or $manifest.version -notmatch '^[0-9A-Za-z._-]{1,64}$' -or $manifest.build -notmatch '^[0-9A-Za-z._-]{1,64}$' -or ($ExpectedReleaseId -and $manifest.release_id -cne $ExpectedReleaseId)) { throw 'Agent release manifest is invalid or does not match the requested release.' }
+  $expected = @('install.ps1','uninstall.ps1','LanLensAgent.cs','LanLensAgentTray.cs','LanLensAgent.ico')
+  $seen = @{}
+  [long]$total = 0
+  if (@($manifest.files).Count -ne $expected.Count) { throw 'Agent release manifest is incomplete.' }
+  foreach ($file in $manifest.files) {
+    if ($file.name -cnotin $expected -or $seen.ContainsKey([string]$file.name) -or $file.path -cne ('/api/agents/windows/' + $file.name) -or $file.sha256 -cnotmatch '^[0-9a-f]{64}$' -or [long]$file.size -le 0 -or [long]$file.size -gt 2097152) { throw 'Agent release asset is invalid.' }
+    $seen[[string]$file.name] = $true
+    $total += [long]$file.size
+    if ($total -gt 5242880) { throw 'Agent release exceeds the bundle limit.' }
+  }
+  foreach ($file in $manifest.files) {
+    $path = Join-Path $directory $file.name
+    if (-not $AssetDirectory) { Invoke-LanLensInstallerRequest -Uri ($ServerUrl + $file.path) -OutFile $path }
+    Protect-LanLensOwnedPath -Path $path -Access PrivateFile
+    if ((Get-Item -LiteralPath $path).Length -ne [long]$file.size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $file.sha256) { throw 'Agent asset failed size or SHA256 verification. Existing service files were not replaced.' }
+  }
+  return @{ Directory = $directory; Manifest = $manifest }
+}
+function Confirm-LanLensServiceStart {
+  $started = Get-Service -Name LanLensAgent -ErrorAction Stop
+  $started.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  if (-not ('LanLensInstallerPipeProbe' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class LanLensInstallerPipeProbe {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+}
+'@
+  }
+  $pipe = New-Object IO.Pipes.NamedPipeClientStream -ArgumentList '.', 'LanLensAgent.Control.v1', ([IO.Pipes.PipeAccessRights]::ReadWrite), ([IO.Pipes.PipeOptions]::Asynchronous), ([Security.Principal.TokenImpersonationLevel]::Impersonation), ([IO.HandleInheritability]::None)
+  try {
+    $pipe.Connect(5000)
+    [uint32]$serverPid = 0
+    $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='LanLensAgent'" -ErrorAction Stop
+    if (-not [LanLensInstallerPipeProbe]::GetNamedPipeServerProcessId($pipe.SafePipeHandle, [ref]$serverPid) -or $serverPid -ne [uint32]$serviceInfo.ProcessId -or $serverPid -eq 0) { throw 'The agent control pipe does not belong to the started service.' }
+    $request = [Text.Encoding]::UTF8.GetBytes("{`"command`":`"status`"}`n")
+    if (-not $pipe.WriteAsync($request, 0, $request.Length).Wait(5000)) { throw 'The agent readiness request timed out.' }
+    $buffer = New-Object byte[] 65536
+    $used = 0
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      $read = $pipe.ReadAsync($buffer, $used, $buffer.Length - $used)
+      if (-not $read.Wait([Math]::Max(1, 5000 - [int]$deadline.ElapsedMilliseconds))) { throw 'The agent readiness response timed out.' }
+      if ($read.Result -le 0) { throw 'The agent readiness connection closed.' }
+      $used += $read.Result
+      if ($used -ge $buffer.Length) { throw 'The agent readiness response is too large.' }
+    } while ([Array]::IndexOf($buffer, [byte]10, 0, $used) -lt 0 -and $deadline.ElapsedMilliseconds -lt 5000)
+    $status = [Text.Encoding]::UTF8.GetString($buffer, 0, $used) | ConvertFrom-Json
+    if (-not $status.ok -or $status.serverUrl.TrimEnd('/') -ne $ServerUrl) { throw 'The new agent did not confirm its configured server.' }
+  } finally { $pipe.Dispose() }
+}
+trap {
+  $failure = $_
+  if ($UpdateRequestId -and $configFile -and (Test-Path -LiteralPath $configFile)) {
+    try {
+      $statePath = Join-Path $installDir 'update-state.json'
+      $recorded = if (Test-Path -LiteralPath $statePath) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json } else { $null }
+      if (-not $recorded -or $recorded.request_id -ne $UpdateRequestId -or $recorded.status -notin @('succeeded','failed','rolled_back')) {
+        Set-LanLensUpdateResult 'failed' 'configuration_failed' $null
+      }
+    } catch { Write-Warning 'The update result could not be recorded. Check the existing service and retry from LanLens.' }
+  }
+  throw $failure
 }
 $installDir = Join-Path $env:ProgramData 'LanLensAgent'
 $sourceFile = Join-Path $installDir 'LanLensAgent.cs'
@@ -233,7 +367,7 @@ if (Test-Path $configFile) {
   if ([string]::IsNullOrWhiteSpace([string]$existing.server_url) -or [string]::IsNullOrWhiteSpace([string]$existing.agent_id) -or [string]::IsNullOrWhiteSpace([string]$existing.agent_secret)) {
     throw 'Existing agent configuration has no usable enrollment. Restore the original agent.json, or uninstall and revoke its installation token in LanLens before installing again.'
   }
-  if ($existing.server_url.TrimEnd('/') -ne $ServerUrl) { throw 'Installation URL must match the existing agent server URL. Uninstall before changing servers.' }
+  if (([Uri]$existing.server_url).GetLeftPart([UriPartial]::Path).TrimEnd('/') -ne $ServerUrl) { throw 'Installation URL must match the existing agent server URL. Use the agent settings to change servers.' }
   $installerCertificatePin = [string]$existing.certificate_sha256
   if ($installerCertificatePin -and $installerCertificatePin -notmatch '^[0-9a-fA-F]{64}$') { throw 'The saved certificate fingerprint is invalid.' }
   $installerAllowUntrusted = $installerAllowUntrusted -or ($existing.trust_untrusted_certificate -eq $true)
@@ -316,6 +450,23 @@ function Grant-LanLensTrayServiceAccess {
 function Register-LanLensTray {
   # Services run in session 0 and cannot own a visible notification icon.
   New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'LanLensAgentTray' -Value ('"{0}"' -f $trayExeFile) -PropertyType String -Force | Out-Null
+  Install-LanLensStartMenuShortcut
+}
+function Install-LanLensStartMenuShortcut {
+  param([string]$ShortcutDirectory = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonPrograms))
+  $path = Join-Path $ShortcutDirectory 'LanLens Agent.lnk'
+  if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'The LanLens Start menu shortcut must not be a symbolic link.' }
+  $shell = New-Object -ComObject WScript.Shell
+  try {
+    $shortcut = $shell.CreateShortcut($path)
+    $shortcut.TargetPath = $trayExeFile
+    $shortcut.Arguments = '--show'
+    $shortcut.WorkingDirectory = $installDir
+    $shortcut.IconLocation = $trayExeFile + ',0'
+    $shortcut.Description = 'LanLens Agent: Status, Einstellungen und Protokoll'
+    $shortcut.Save()
+    Protect-LanLensOwnedPath -Path $path -Access Icon
+  } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
 }
 function Stop-LanLensTray {
   foreach ($process in @(Get-Process -Name LanLensAgentTray -ErrorAction SilentlyContinue)) {
@@ -375,10 +526,12 @@ if (-not (Test-Path $traySettingsFile)) {
   if (Test-Path $legacyTraySettings) { Copy-Item -LiteralPath $legacyTraySettings -Destination $traySettingsFile }
   else { [IO.File]::WriteAllText($traySettingsFile, '{}') }
 }
-Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/LanLensAgent.cs" | Set-Content -Encoding UTF8 $sourceFile
-Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/LanLensAgentTray.cs" | Set-Content -Encoding UTF8 $traySourceFile
-Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/uninstall.ps1" | Set-Content -Encoding UTF8 $newUninstall
-Invoke-LanLensInstallerRequest -Uri "$ServerUrl/api/agents/windows/LanLensAgent.ico" -OutFile $newIcon
+$bundle = Get-LanLensVerifiedAssets
+$manifest = $bundle.Manifest
+Copy-Item -LiteralPath (Join-Path $bundle.Directory 'LanLensAgent.cs') -Destination $sourceFile -Force
+Copy-Item -LiteralPath (Join-Path $bundle.Directory 'LanLensAgentTray.cs') -Destination $traySourceFile -Force
+Copy-Item -LiteralPath (Join-Path $bundle.Directory 'uninstall.ps1') -Destination $newUninstall -Force
+Copy-Item -LiteralPath (Join-Path $bundle.Directory 'LanLensAgent.ico') -Destination $newIcon -Force
 & $compiler /nologo /target:exe /out:$newExe /win32icon:$newIcon /r:System.ServiceProcess.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Net.Http.dll $sourceFile
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $newExe)) { throw 'LanLens Agent compilation failed.' }
 & $compiler /nologo /target:winexe /out:$newTrayExe /win32icon:$newIcon /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll $traySourceFile
@@ -387,15 +540,19 @@ if ($UpdateExisting) {
   $serviceExisted = [bool]$service
   $backedUp = $false
   $trayBackedUp = $false
+  $releaseFile = Join-Path $installDir 'release.json'
+  $previousRelease = if (Test-Path -LiteralPath $releaseFile) { Get-Content -LiteralPath $releaseFile -Raw | ConvertFrom-Json } else { $null }
   try {
     Stop-LanLensTray
     if ($serviceExisted) { Stop-LanLensAgentService }
+    # A user can change servers while an ordinary repair downloads its bundle.
+    # Never install code from the old target over a newly enrolled connection.
+    $latest = Get-Content -Raw $configFile | ConvertFrom-Json
+    $latestMac = ([string]$latest.primary_mac -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
+    $previousMac = ([string]$existing.primary_mac -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
+    if ($latest.agent_id -cne $existing.agent_id -or $latest.agent_secret -cne $existing.agent_secret -or $latest.server_url -cne $existing.server_url -or $latestMac -cne $previousMac) { throw 'Agent configuration changed during installation. Run the installation command again.' }
     if ($recoverEnrollment) {
       # The agent may have persisted another report while assets were downloaded.
-      $latest = Get-Content -Raw $configFile | ConvertFrom-Json
-      $latestMac = ([string]$latest.primary_mac -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
-      $previousMac = ([string]$existing.primary_mac -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
-      if ($latest.agent_id -cne $existing.agent_id -or $latest.agent_secret -cne $existing.agent_secret -or $latest.server_url -cne $existing.server_url -or $latestMac -cne $previousMac) { throw 'Agent configuration changed during installation. Run the installation command again.' }
       $existing = $latest
       $installerCertificatePin = [string]$existing.certificate_sha256
       if ($installerCertificatePin -and $installerCertificatePin -notmatch '^[0-9a-fA-F]{64}$') { throw 'The saved certificate fingerprint is invalid.' }
@@ -429,6 +586,9 @@ if ($UpdateExisting) {
     if (-not $serviceExisted) { Register-LanLensService }
     Grant-LanLensTrayServiceAccess
     Start-Service LanLensAgent
+    Confirm-LanLensServiceStart
+    Save-LanLensMetadata (Join-Path $installDir 'release.json') @{ version = $manifest.version; build = $manifest.build; release_id = $manifest.release_id }
+    Set-LanLensUpdateResult 'succeeded' '' $manifest
     if ($recoverEnrollment) { Write-Host 'LanLens Agent registered again and updated; existing report settings retained.' -ForegroundColor Green }
     else { Write-Host 'LanLens Agent updated; existing enrollment and report settings retained.' -ForegroundColor Green }
   } catch {
@@ -437,14 +597,28 @@ if ($UpdateExisting) {
     # newly issued credentials: the previous revoked identity cannot be restored.
     $updateFailure = $_
     $canRestore = $true
+    $restoredExe = $false
+    $restoredTray = -not $trayBackedUp
     try { Stop-LanLensAgentService } catch { $canRestore = $false; Write-Warning 'Could not stop the current agent process for rollback. Run the installation command again after it exits.' }
     if ($backedUp -and $canRestore) {
-      try { Move-Item "$exeFile.bak" $exeFile -Force } catch { Write-Warning 'Could not restore the previous agent executable. Run the installation command again to repair it.' }
+      try {
+        Move-Item "$exeFile.bak" $exeFile -Force
+        $restoredExe = $true
+        if ($previousRelease) { Save-LanLensMetadata $releaseFile $previousRelease }
+        elseif (Test-Path -LiteralPath $releaseFile) { Remove-Item -LiteralPath $releaseFile -Force }
+      } catch { $restoredExe = $false; Write-Warning 'Could not restore the previous agent executable/release. Run the installation command again to repair it.' }
     }
     if ($trayBackedUp) {
-      try { Move-Item "$trayExeFile.bak" $trayExeFile -Force; Protect-LanLensTrayExecutable } catch { Write-Warning 'Could not restore the previous tray companion. Run the installation command again to repair it.' }
+      try { Move-Item "$trayExeFile.bak" $trayExeFile -Force; Protect-LanLensTrayExecutable; $restoredTray = $true } catch { Write-Warning 'Could not restore the previous tray companion. Run the installation command again to repair it.' }
     }
-    if ($serviceExisted -and $canRestore) { Start-Service LanLensAgent -ErrorAction SilentlyContinue }
+    $rollbackOk = $false
+    if ($serviceExisted -and $canRestore) {
+      try { Start-Service LanLensAgent -ErrorAction Stop; $rollbackOk = $true } catch { Write-Warning 'The previous agent could not be restarted; repair it with the installation command.' }
+    }
+    if ($UpdateRequestId) {
+      if ($backedUp -and $canRestore -and $restoredExe -and $restoredTray -and $rollbackOk) { Set-LanLensUpdateResult 'rolled_back' 'install_failed' $null }
+      else { Set-LanLensUpdateResult 'failed' 'rollback_failed' $null }
+    }
     throw $updateFailure
   }
   Remove-Item "$exeFile.bak" -ErrorAction SilentlyContinue
@@ -453,7 +627,7 @@ if ($UpdateExisting) {
 }
 
 $enrolled = Get-LanLensEnrollment
-$config = @{ server_url = $ServerUrl; agent_id = $enrolled.agent_id; agent_secret = $enrolled.agent_secret; interval_minutes = $IntervalMinutes; schedule_mode = $ScheduleMode; schedule_days = $ScheduleDays; schedule_time = $ScheduleTime; sequence = 0; primary_mac = $enrolled.primary_mac; trust_untrusted_certificate = [bool]$TrustUntrustedCertificate }
+$config = @{ server_url = $ServerUrl; agent_id = $enrolled.agent_id; agent_secret = $enrolled.agent_secret; interval_minutes = $IntervalMinutes; schedule_owner = 'server'; schedule_mode = $ScheduleMode; schedule_days = $ScheduleDays; schedule_time = $ScheduleTime; sequence = 0; primary_mac = $enrolled.primary_mac; trust_untrusted_certificate = [bool]$TrustUntrustedCertificate }
 Save-LanLensAgentConfiguration $config
 Move-Item $newExe $exeFile -Force
 Move-Item $newTrayExe $trayExeFile -Force
@@ -466,4 +640,6 @@ Register-LanLensUninstaller
 Register-LanLensService
 Grant-LanLensTrayServiceAccess
 Start-Service LanLensAgent
+Confirm-LanLensServiceStart
+Save-LanLensMetadata (Join-Path $installDir 'release.json') @{ version = $manifest.version; build = $manifest.build; release_id = $manifest.release_id }
 Write-Host 'LanLens Agent was installed, enrolled and started. Run the same command again to update it.' -ForegroundColor Green

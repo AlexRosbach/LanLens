@@ -29,17 +29,18 @@ export default function WindowsAgentPanel({ platform = 'windows' }: Props) {
   const [loading, setLoading] = useState(false)
 
   const validServerUrl = /^https:\/\/[a-zA-Z0-9.\-\[\]:]+(?:\/[a-zA-Z0-9._~\/-]*)?$/.test(serverUrl)
-  const buildCommand = () => {
-    if (!validServerUrl || (platform === 'linux' && !created)) return ''
+  const buildCommand = (existingOnly = false) => {
+    if (!validServerUrl || (platform === 'linux' && !created && !existingOnly)) return ''
     const url = serverUrl.replace(/\/$/, '')
     if (platform === 'linux') {
       const scheduleArgs = scheduleMode === 'weekly'
         ? `--schedule-mode weekly --schedule-days '${scheduleDays.join(',')}' --schedule-time '${scheduleTime}'`
         : `--schedule-mode interval --interval-minutes ${interval}`
-      return `curl --proto '=https' --proto-redir '=https' -fsS '${url}/api/agents/linux/install.sh' | sudo bash -s -- --server-url '${url}' --enrollment-token '${created?.token ?? ''}' ${scheduleArgs}`
+      const enrollmentArgs = existingOnly ? '--update-existing' : `--enrollment-token '${created?.token ?? ''}' ${scheduleArgs}`
+      return `curl --proto '=https' --proto-redir '=https' -fsS '${url}/api/agents/linux/install.sh' | sudo bash -s -- --server-url '${url}' ${enrollmentArgs}`
     }
     const scheduleArgs = scheduleMode === 'weekly' ? `-ScheduleMode weekly -ScheduleDays '${scheduleDays.join(',')}' -ScheduleTime '${scheduleTime}'` : `-ScheduleMode interval -IntervalMinutes ${interval}`
-    const args = created ? `-EnrollmentToken '${created.token}' ${scheduleArgs}` : scheduleArgs
+    const args = existingOnly ? '-UpdateExisting' : created ? `-EnrollmentToken '${created.token}' ${scheduleArgs}` : scheduleArgs
     const install = `& ([ScriptBlock]::Create((iwr -UseBasicParsing -MaximumRedirection 0 '${url}/api/agents/windows/install.ps1').Content)) -ServerUrl '${url}' ${args}`
     if (!trustCertificate) return `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "${install}"`
     const bootstrap = `$ErrorActionPreference = 'Stop'
@@ -71,6 +72,7 @@ try {
     return 'powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + btoa(bytes)
   }
   const command = buildCommand()
+  const updateCommand = buildCommand(true)
 
   async function refresh() {
     try { setTokens((await agentsApi.listTokens()).data) } catch { toast.error('Could not load installation tokens') }
@@ -122,12 +124,15 @@ try {
       <textarea readOnly value={command} className="input-field min-h-32 font-mono text-xs" />
       <Button variant="outline" size="sm" onClick={copy} disabled={!command}>Copy installation command</Button>
     </div>}
-    {platform === 'windows' && <div className="rounded-xl border border-border p-3 space-y-2">
-      <h3 className="font-semibold text-text-base">{german ? 'Ein Befehl für Installation und Updates' : 'One command for installation and updates'}</h3>
-      <p className="text-xs text-text-muted">{german ? 'Den Installationsbefehl einfach erneut als Administrator ausführen. Die vorhandene Installation wird erkannt und aktualisiert; Registrierung, Intervall und Sequenz bleiben erhalten. Für aktive Registrierungen ist kein neues Token oder Update-Schalter erforderlich. Bei gesperrter Registrierung oben einen neuen Installationsbefehl erstellen und ausführen. Fehlende Dienste werden repariert. Serveradresse und Zertifikatsoption wie bei der ursprünglichen Installation wählen. Deinstallation: Windows-Einstellungen → Apps → LanLens Inventory Agent.' : 'Run the installation command again as administrator. It detects and updates an existing installation, preserving enrollment, interval and sequence. An active registration needs no new token or update switch. For a revoked registration, create a new installation command above and run it. Missing services are repaired. Use the original server URL and certificate option. Uninstall: Windows Settings → Apps → LanLens Inventory Agent.'}</p>
-      <Button variant="outline" size="sm" disabled={!command} onClick={async()=>{await navigator.clipboard.writeText(command); toast.success(german ? 'Installationsbefehl kopiert' : 'Installation command copied')}}>{german ? 'Befehl für vorhandene Installation kopieren' : 'Copy command for existing installation'}</Button>
-      <p className="text-xs text-text-muted">Log: C:\ProgramData\LanLensAgent\agent.log</p>
-    </div>}
+    <div className="rounded-xl border border-border p-3 space-y-2">
+      <h3 className="font-semibold text-text-base">{german ? 'Vorhandenen Agent aktualisieren oder reparieren' : 'Update or repair an existing agent'}</h3>
+      <p className="text-xs text-text-muted">{platform === 'windows'
+        ? (german ? 'Den Befehl als Administrator in PowerShell ausführen. Die vorhandene Installation wird aktualisiert; Registrierung, Zeitplan und Sequenz bleiben erhalten. Verwende die ursprüngliche Serveradresse und Zertifikatsoption. Deinstallation: Windows-Einstellungen → Apps → LanLens Inventory Agent.' : 'Run the command as administrator in PowerShell. It updates the existing installation while retaining registration, schedule and sequence. Use the original server URL and certificate option. Uninstall: Windows Settings → Apps → LanLens Inventory Agent.')
+        : (german ? 'Den Befehl auf dem Linux-Gerät mit sudo ausführen. Die aktive Registrierung wird geprüft und ohne neues Token übernommen; Zeitplan und Sequenz bleiben erhalten. Verwende die ursprüngliche Serveradresse und eine vertrauenswürdige HTTPS-Verbindung.' : 'Run the command with sudo on the Linux device. The active registration is verified and reused without a new token; schedule and sequence are retained. Use the original server URL and trusted HTTPS connection.')}</p>
+      <p className="text-xs text-text-muted">{german ? 'Nach diesem einmaligen Update lassen sich weitere Agent-Updates in LanLens unter Gerät → Deep Scan → Agent-Updates anfordern. Bei widerrufener Registrierung stattdessen oben einen neuen Installationsbefehl erstellen.' : 'After this one-time upgrade, request subsequent agent updates in LanLens under Device → Deep Scan → Agent updates. For a revoked registration, create a new installation command above instead.'}</p>
+      <Button variant="outline" size="sm" disabled={!updateCommand} onClick={async()=>{await navigator.clipboard.writeText(updateCommand); toast.success(german ? 'Updatebefehl kopiert' : 'Update command copied')}}>{german ? 'Befehl für vorhandene Installation kopieren' : 'Copy command for existing installation'}</Button>
+      <p className="text-xs text-text-muted">Log: {platform === 'windows' ? 'C:\\ProgramData\\LanLensAgent\\agent.log' : '/var/log/lanlens-agent/agent.log'}</p>
+    </div>
     <div className="space-y-2"><h3 className="font-semibold text-text-base">Installation tokens</h3>
       <p className="text-xs text-text-muted">{german ? 'Das Ablaufdatum gilt nur für die Registrierung und stoppt keinen bereits installierten Agent. „Agent sperren“ verhindert dagegen weitere Berichte. Für eine erneute Registrierung danach einen neuen Installationsbefehl erstellen.' : 'Token expiration only limits enrollment and does not stop an installed agent. Disable agent rejects further reports. To register it again afterwards, create a new installation command.'}</p>
       {tokens.length === 0 ? <p className="text-sm text-text-subtle">No installation tokens yet.</p> : tokens.map((token) => <div key={token.id} className="rounded-lg border border-border bg-surface2 p-3 flex items-center justify-between gap-3"><div><p className="text-sm font-medium text-text-base">{token.name}</p><p className="text-xs text-text-subtle">{token.revoked_at ? (german ? 'Widerrufen' : 'Revoked') : token.last_used_at ? 'Used (agent enrolled)' : token.expires_at ? `Expires ${new Date(token.expires_at).toLocaleString()}` : 'Never expires'}</p></div>{token.revoked_at ? <Button size="sm" variant="ghost" onClick={() => removeRevoked(token.id)}><span className="text-danger">{german ? 'Entfernen' : 'Remove'}</span></Button> : <Button size="sm" variant="ghost" onClick={() => revoke(token.id)}><span className="text-danger">{token.last_used_at ? (german ? 'Agent sperren' : 'Disable agent') : (german ? 'Token widerrufen' : 'Revoke token')}</span></Button>}</div>)}</div>

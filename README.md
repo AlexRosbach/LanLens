@@ -34,6 +34,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
 - Use the Applications inventory to filter software across devices and drill into versioned installations.
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use one enrollment token per endpoint. Revoking a token disables its enrolled agent; revoke the old token before re-enrolling. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
+- Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.
 - Optionally reconcile vCenter or standalone ESXi inventory with existing devices, inspect guest hardware, and map custom attributes and vCenter tag categories without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
 - Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
@@ -121,6 +122,45 @@ The screenshots below use sanitized demo data with documentation IP ranges and e
 | ![LanLens applications inventory](docs/screenshots/lanlens-applications-inventory.png) | ![LanLens custom dashboards](docs/screenshots/lanlens-custom-dashboards.png) |
 
 For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](docs/vsphere-discovery.md). Agent installation, schedules, updates and local diagnostics are covered in the [Windows agent guide](docs/windows-agent-certificate-trust.md) and [Linux agent guide](docs/linux-agent.md).
+
+### Manage installed inventory agents
+
+Create the initial installation command under **Deep Scan → Windows Agent** or
+**Linux Agent**, then run it on the endpoint as administrator/root. The server
+must be reachable over HTTPS. Once installed:
+
+| Task | Windows | Linux |
+|---|---|---|
+| Check service, last/next sync and version | Open the LanLens tray icon → **Status** | `lanlens-agent status` |
+| Change server or reporting schedule | **Settings**; server changes request administrator elevation | `sudo lanlens-agent settings` |
+| Send inventory now | **Synchronize now** | `sudo lanlens-agent sync --wait` |
+| Read recent messages | **Logs**, with level filter and copy | `sudo lanlens-agent logs` |
+| Follow new messages | Keep the Logs tab open and refresh | `sudo lanlens-agent logs --follow` |
+| Update the installed agent | **Device → Deep Scan → Agent updates → Install update** in LanLens | The same LanLens action |
+
+Choose **local** scheduling to manage an interval of 5–1,440 minutes or selected
+weekdays and a local time on the endpoint. Choose **central** scheduling to use
+the device's schedule in LanLens. The device view shows the last reported owner
+and effective schedule; local ownership prevents ineffective central edits.
+Manual synchronization works independently of either schedule, without
+restarting the service. A recently accepted report may briefly delay another
+request to respect the server's reporting limit.
+
+Changing servers requires a fresh installation token from the new server. The
+existing registration remains in use until the replacement has been validated
+and safely saved. Tokens are entered through the protected settings flow and
+never appear in status or logs.
+
+For updates, first deploy the desired LanLens server version, then request the
+agent update in the device panel. Connected agents check for requests about
+every minute, including when inventory uses a weekly schedule. They verify the
+fixed package files against the server's manifest, retain registration and
+settings, and restart their service during installation. A failed installation
+attempts to restore the previous version and reports the result. Updates are
+explicitly requested; there is no silent automatic rollout to all endpoints.
+Agents installed before this management feature need **one local rerun of the
+current installation command** to enable subsequent central updates. See the
+[agent update guide](docs/agent-updates.md) for states, rollback and troubleshooting.
 
 ---
 

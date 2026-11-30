@@ -127,15 +127,10 @@ def test_kubernetes_inventory_requests_only_nonsecret_columns():
 
 
 def test_linux_status_output_uses_safe_fields_only():
-    installer = (Path(__file__).resolve().parents[1] / "assets/linux_agent/install.sh").read_text()
-    block = installer.split("python3 - <<'PY'", 1)[1].split("\nPY", 1)[0]
-    source = io.StringIO(json.dumps(config()))
-    output = io.StringIO()
-    with patch("builtins.open", return_value=source), patch("sys.stdout", output):
-        exec(block, {})
-    assert "server_url" in output.getvalue()
-    assert "agent_secret" not in output.getvalue()
-    assert "never-log-this-secret" not in output.getvalue()
+    output = json.dumps(agent.redacted_config(config()))
+    assert "server_url" in output
+    assert "agent_secret" not in output
+    assert "never-log-this-secret" not in output
 
 
 @pytest.mark.parametrize("count", [2000, 2001])

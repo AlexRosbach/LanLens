@@ -19,6 +19,7 @@ import DeepScanConfigForm from './DeepScanConfigForm'
 import FindingsGrid from './FindingsGrid'
 import HostGuestPanel from './HostGuestPanel'
 import VsphereDeviceInventory from './VsphereDeviceInventory'
+import AgentUpdatePanel from './AgentUpdatePanel'
 import type { VsphereDeviceObservation } from '../../api/devices'
 
 const SOURCE_LABELS: Record<string, string> = { windows_agent: 'Windows Agent', linux_agent: 'Linux Agent', winrm: 'WinRM', ssh: 'SSH', vsphere: 'VMware / vSphere', unknown: 'Unknown' }
@@ -90,7 +91,12 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
       ])
       setLoadError(false)
       setAgentStatus(agentResp.data)
-      if (agentResp.data) { setAgentScheduleMode(agentResp.data.schedule_mode); setAgentScheduleDays(agentResp.data.schedule_days); setAgentScheduleTime(agentResp.data.schedule_time ?? '09:00') }
+      if (agentResp.data) {
+        setAgentInterval(agentResp.data.report_interval_minutes ?? 60)
+        setAgentScheduleMode(agentResp.data.schedule_mode ?? 'interval')
+        setAgentScheduleDays(agentResp.data.schedule_days ?? [])
+        setAgentScheduleTime(agentResp.data.schedule_time ?? '09:00')
+      }
       setConfig(cfgResp.data)
       setLatestRun(runsResp.data[0] ?? null)
       setFindings(findingsResp.data)
@@ -181,16 +187,16 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
   }
 
   const saveAgentInterval = async () => {
-    if (agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440) return
+    if (agentStatus?.schedule_owner === 'local' || agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440) return
     setSavingAgentInterval(true)
     try {
       if (agentScheduleMode === 'weekly' && (agentScheduleDays.length === 0 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(agentScheduleTime))) return
       const response = await deepScanApi.updateAgentReportInterval(deviceId, { report_interval_minutes: agentInterval, schedule_mode: agentScheduleMode, schedule_days: agentScheduleDays, schedule_time: agentScheduleMode === 'weekly' ? agentScheduleTime : null })
       setAgentStatus((current) => current ? { ...current, ...response.data } : current)
       setAgentInterval(response.data.report_interval_minutes)
-      toast.success(german ? 'Windows-Agent-Intervall gespeichert' : 'Windows agent interval saved')
+      toast.success(german ? 'Agent-Zeitplan gespeichert' : 'Agent schedule saved')
     } catch (error: any) {
-      toast.error(error.response?.data?.detail || (german ? 'Windows-Agent-Intervall konnte nicht gespeichert werden' : 'Could not save Windows agent interval'))
+      toast.error(error.response?.data?.detail || (german ? 'Agent-Zeitplan konnte nicht gespeichert werden' : 'Could not save agent schedule'))
     } finally {
       setSavingAgentInterval(false)
     }
@@ -301,17 +307,31 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
         <div className="text-text-muted">Device ID: {agentStatus.device_id} · POST /api/agents/report</div>
         <div className="text-text-muted">{german ? 'Letzter empfangener Report' : 'Last accepted report'}: {agentStatus.last_seen_at ? formatRelativeTime(agentStatus.last_seen_at, lang) : '—'} · Sequence: {agentStatus.last_sequence}{agentStatus.last_run_id ? ' · Scan #' + agentStatus.last_run_id : ''}</div>
         {agentStatus.summary && <div className="text-text-muted">{german ? 'Anwendungen' : 'Applications'}: {agentStatus.summary.software_count ?? '—'} · Findings: {agentStatus.summary.finding_count ?? '—'}</div>}
-        {agentStatus.platform === 'windows' && !agentStatus.revoked && <div className="flex flex-wrap items-end gap-2 pt-2">
-          <label className="flex flex-col gap-1 text-text-muted">{german ? 'Zeitplan' : 'Schedule'}
+        {agentStatus.schedule_owner && <div className="space-y-1 pt-2" data-testid="agent-schedule-source">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="muted">{agentStatus.schedule_owner === 'local' ? (german ? 'Lokal verwaltet' : 'Managed locally') : (german ? 'Zentral verwaltet' : 'Managed centrally')}</Badge>
+            <span className="text-text-muted">{german ? 'Zuletzt gemeldeter Zeitplan:' : 'Last reported schedule:'} {agentStatus.effective_schedule_mode === 'weekly'
+              ? `${(agentStatus.effective_schedule_days ?? []).map(day => (german ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])[day]).join(', ')} · ${agentStatus.effective_schedule_time ?? '—'}`
+              : `${german ? 'alle' : 'every'} ${agentStatus.effective_report_interval_minutes ?? '—'} ${german ? 'Minuten' : 'minutes'}`}{agentStatus.schedule_timezone ? ` · ${agentStatus.schedule_timezone}` : ''}</span>
+          </div>
+          {agentStatus.schedule_owner === 'local' && <p className="max-w-2xl text-text-subtle">{agentStatus.platform === 'linux'
+            ? (german ? 'Ändere den Zeitplan mit sudo lanlens-agent settings auf dem Gerät. Für Änderungen hier wähle dort die zentrale Verwaltung und synchronisiere anschließend.' : 'Change the schedule with sudo lanlens-agent settings on the device. To edit it here, select central management there and then synchronize.')
+            : (german ? 'Ändere den Zeitplan in den Einstellungen des Windows-Trays. Für Änderungen hier wähle dort die zentrale Verwaltung und synchronisiere anschließend.' : 'Change the schedule in the Windows tray settings. To edit it here, select central management there and then synchronize.')}</p>}
+        </div>}
+        {!agentStatus.revoked && <fieldset disabled={agentStatus.schedule_owner === 'local'} aria-label={german ? 'Zentraler Agent-Zeitplan' : 'Central agent schedule'} className="flex flex-wrap items-end gap-2 pt-2 disabled:opacity-60">
+          <label className="flex flex-col gap-1 text-text-muted">{german ? 'Zentraler Zeitplan' : 'Central schedule'}
             <select className="input-field w-48" value={agentScheduleMode} onChange={(event) => setAgentScheduleMode(event.target.value as 'interval' | 'weekly')}><option value="interval">{german ? 'Alle X Minuten' : 'Every X minutes'}</option><option value="weekly">{german ? 'Wochentage und Uhrzeit' : 'Weekdays and time'}</option></select>
           </label>
           <label className="flex flex-col gap-1 text-text-muted">{german ? 'Berichtsintervall (Minuten)' : 'Reporting interval (minutes)'}
             <input disabled={agentScheduleMode === 'weekly'} className="input-field w-32" type="number" min={5} max={1440} value={agentInterval ?? agentStatus.report_interval_minutes} onChange={(event) => setAgentInterval(Number(event.target.value))} />
           </label>
-          {agentScheduleMode === 'weekly' && <><label className="flex flex-col gap-1 text-text-muted">{german ? 'Uhrzeit' : 'Time'}<input className="input-field w-28" type="time" value={agentScheduleTime} onChange={event => setAgentScheduleTime(event.target.value)} /></label><div className="flex gap-1">{['Mo','Di','Mi','Do','Fr','Sa','So'].map((day, index) => <button type="button" key={day} aria-pressed={agentScheduleDays.includes(index)} onClick={() => setAgentScheduleDays(days => days.includes(index) ? days.filter(value => value !== index) : [...days, index])} className={agentScheduleDays.includes(index) ? 'rounded border border-primary bg-primary-dim px-2 py-1' : 'rounded border border-border px-2 py-1'}>{day}</button>)}</div></>}
-          <Button size="sm" variant="outline" loading={savingAgentInterval} disabled={agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440 || (agentScheduleMode === 'weekly' && agentScheduleDays.length === 0)} onClick={saveAgentInterval}>{german ? 'Zeitplan speichern' : 'Save schedule'}</Button>
-          <p className="max-w-md text-text-subtle">{german ? 'Die Änderung wird mit dem nächsten erfolgreichen Bericht übernommen.' : 'The change is applied with the next successful report.'}</p>
-        </div>}
+          {agentScheduleMode === 'weekly' && <><label className="flex flex-col gap-1 text-text-muted">{german ? 'Uhrzeit' : 'Time'}<input className="input-field w-28" type="time" value={agentScheduleTime} onChange={event => setAgentScheduleTime(event.target.value)} /></label><div className="flex flex-wrap gap-1">{(german ? ['Mo','Di','Mi','Do','Fr','Sa','So'] : ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).map((day, index) => <button type="button" key={day} aria-pressed={agentScheduleDays.includes(index)} onClick={() => setAgentScheduleDays(days => days.includes(index) ? days.filter(value => value !== index) : [...days, index])} className={agentScheduleDays.includes(index) ? 'rounded border border-primary bg-primary-dim px-2 py-1' : 'rounded border border-border px-2 py-1'}>{day}</button>)}</div></>}
+          <Button size="sm" variant="outline" loading={savingAgentInterval} disabled={agentInterval === null || !Number.isInteger(agentInterval) || agentInterval < 5 || agentInterval > 1440 || (agentScheduleMode === 'weekly' && (agentScheduleDays.length === 0 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(agentScheduleTime)))} onClick={saveAgentInterval}>{german ? 'Zeitplan speichern' : 'Save schedule'}</Button>
+          {agentStatus.schedule_owner !== 'local' && <p className="max-w-md text-text-subtle">{agentStatus.update?.capable
+            ? (german ? 'Der Agent prüft bei bestehender Verbindung etwa jede Minute auf Änderungen. Wochenpläne verwenden die lokale Zeitzone des Geräts.' : 'While connected, the agent checks for changes about once a minute. Weekly schedules use the device’s local timezone.')
+            : (german ? 'Die Änderung wird mit dem nächsten erfolgreichen Bericht übernommen. Wochenpläne verwenden die lokale Zeitzone des Geräts.' : 'The change is applied with the next successful report. Weekly schedules use the device’s local timezone.')}</p>}
+        </fieldset>}
+        {agentStatus.update && <AgentUpdatePanel deviceId={deviceId} value={agentStatus.update} revoked={agentStatus.revoked} onChange={update => setAgentStatus(current => current ? { ...current, update } : current)} />}
       </div>}
       {sources.length > 0 && <div className="rounded-lg border border-border p-3 space-y-2">
         <h3 className="text-xs font-semibold text-text-base">{german ? 'Datenquellen' : 'Data sources'}</h3>

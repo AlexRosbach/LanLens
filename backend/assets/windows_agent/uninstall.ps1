@@ -10,6 +10,14 @@ $installDir = Join-Path $env:ProgramData 'LanLensAgent'
 $configFile = Join-Path $installDir 'agent.json'
 $registry = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LanLensAgent'
 $trayExeFile = Join-Path $installDir 'LanLensAgentTray.exe'
+$shortcutPath = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonPrograms)) 'LanLens Agent.lnk'
+if (Test-Path -LiteralPath $shortcutPath) {
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $shortcut = $shell.CreateShortcut($shortcutPath)
+        if ([string]::Equals($shortcut.TargetPath, $trayExeFile, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $shortcutPath -Force }
+    } finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
+}
 $rootItem = Get-Item -LiteralPath $installDir -Force -ErrorAction SilentlyContinue
 if ($rootItem -and (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $rootItem.PSIsContainer)) {
     throw 'The LanLens installation directory is a junction or symbolic link. Remove that link before retrying cleanup.'
@@ -78,12 +86,27 @@ if (-not $revoked) {
 # Keep the uninstall script and app registration until all other owned files
 # have gone, so a locked executable does not leave a broken retry command.
 function Remove-LanLensOwnedFiles {
-    $ownedFiles = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log')
+    $ownedFiles = @('LanLensAgent.exe','LanLensAgent.cs','LanLensAgent.new.exe','LanLensAgent.exe.bak','LanLensAgentTray.exe','LanLensAgentTray.cs','LanLensAgentTray.new.exe','LanLensAgentTray.exe.bak','tray-settings.json','tray-settings.json.tmp','uninstall.new.ps1','LanLensAgent.ico','LanLensAgent.new.ico','agent.json','agent.json.tmp','agent.json.installing','agent.log','release.json','update-state.json')
     foreach ($name in $ownedFiles) {
         $path = Join-Path $installDir $name
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
     }
     Get-ChildItem -LiteralPath $installDir -Filter 'agent-*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^agent-\d{4}-\d{2}-\d{2}\.log$' } | Remove-Item -Force -ErrorAction Stop
+    Get-ChildItem -LiteralPath $installDir -Filter '*.tmp' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(agent|release|update-state)\.json\.[a-f0-9]{32}\.tmp$' } | Remove-Item -Force -ErrorAction Stop
+    $updates = Join-Path $installDir 'Updates'
+    if (Test-Path -LiteralPath $updates) {
+        if ((Get-Item -LiteralPath $updates -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The update staging directory is a link; remove that link before retrying cleanup.' }
+        foreach ($stage in @(Get-ChildItem -LiteralPath $updates -Directory)) {
+            if ($stage.Name -notmatch '^[a-f0-9]{32}$') { continue }
+            if ($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'An update stage is a link; remove that link before retrying cleanup.' }
+            foreach ($name in @('manifest.json','install.ps1','uninstall.ps1','LanLensAgent.cs','LanLensAgentTray.cs','LanLensAgent.ico')) {
+                $path = Join-Path $stage.FullName $name
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+            }
+            if (-not (Get-ChildItem -LiteralPath $stage.FullName -Force)) { Remove-Item -LiteralPath $stage.FullName -Force }
+        }
+        if (-not (Get-ChildItem -LiteralPath $updates -Force)) { Remove-Item -LiteralPath $updates -Force }
+    }
     $traySettingsDir = Join-Path $installDir 'UserSettings'
     if (Test-Path -LiteralPath $traySettingsDir) {
         if ((Get-Item -LiteralPath $traySettingsDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {

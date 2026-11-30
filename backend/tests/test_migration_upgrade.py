@@ -70,6 +70,30 @@ class LegacyDatabaseUpgradeTests(unittest.TestCase):
         self.assertEqual(row["last_scan_attempt_at"], "2026-11-27 09:31:00")
         self.assertEqual(row["encrypted_secret"], "encrypted-example")
 
+    def test_agent_control_columns_preserve_legacy_identity_on_repeated_upgrade(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("INSERT INTO devices (id, mac_address) VALUES (41, '02:00:00:00:00:41')"))
+            connection.execute(text("INSERT INTO windows_agents (id, agent_id, device_id, secret_hash, last_sequence) VALUES (1, 'fixture-agent', 41, 'fixture-hash', 12)"))
+        original_engine, original_sqlite = migrate_db.engine, migrate_db.IS_SQLITE
+        migrate_db.engine, migrate_db.IS_SQLITE = self.engine, True
+        try:
+            migrate_db.migrate()
+            migrate_db.migrate()
+        finally:
+            migrate_db.engine, migrate_db.IS_SQLITE = original_engine, original_sqlite
+        with self.engine.connect() as connection:
+            row = connection.execute(text("SELECT * FROM windows_agents WHERE id=1")).mappings().one()
+        self.assertEqual(row["agent_id"], "fixture-agent")
+        self.assertEqual(row["secret_hash"], "fixture-hash")
+        self.assertEqual(row["last_sequence"], 12)
+        self.assertEqual(row["desired_report_interval_minutes"], 60)
+        self.assertFalse(row["update_capable"])
+        for column in ("schedule_owner", "effective_report_interval_minutes", "effective_schedule_mode",
+                       "effective_schedule_days", "effective_schedule_time", "schedule_timezone", "agent_version",
+                       "agent_build", "agent_release_id", "update_request_id", "update_release_id", "update_status",
+                       "update_error_code", "update_requested_at", "update_updated_at"):
+            self.assertIsNone(row[column])
+
 
 if __name__ == "__main__":
     unittest.main()

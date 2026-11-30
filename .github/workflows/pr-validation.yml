@@ -11,6 +11,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -69,6 +70,7 @@ jobs:
         working-directory: mcp
   windows-agent:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -112,6 +114,20 @@ jobs:
       - name: Verify ordinary installer reruns update and repair
         shell: powershell
         run: ./backend/tests/windows_installer_lifecycle.ps1
+      - name: Verify local agent control and verified updates
+        shell: powershell
+        run: ./backend/tests/windows_agent_control.ps1
+      - name: Verify native tray controls and service authentication
+        shell: powershell
+        run: ./backend/tests/windows_agent_tray.ps1
+      - name: Retain native tray previews
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-agent-tray-previews
+          path: ${{ runner.temp }}/lanlens-tray-preview/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify explicit untrusted certificate option
         shell: powershell
         run: |

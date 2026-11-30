@@ -906,11 +906,20 @@ Revoking a used token disables its enrolled agent, so do not revoke it merely to
 close an installation window.
 
 Each new installation reports once immediately. Later reports follow the saved
-schedule; server-side schedule changes arrive with the next successful report.
+schedule. Centrally managed settings and update requests are polled about every
+minute without forcing additional inventory reports.
 Ordinary installer reruns update or repair an active installation while retaining
-the saved identity and report sequence. The existing tray companion can request
-an immediate report and adjust the local schedule without reading service
-credentials. See the lifecycle guide for upgrade, uninstall and local logs.
+the saved identity and report sequence. The tray companion provides Status,
+Settings and Logs, manual sync, local/central schedule ownership and an elevated
+target-server change flow with a fresh registration token. Standard-user
+schedule/sync/log operations do not expose service credentials. See the lifecycle
+guide for upgrade, uninstall and local logs.
+
+**Device → Deep Scan → Agent updates** shows installed/available builds and lets
+an operator request the verified package shipped by the configured LanLens
+server. Managed updates preserve registration/settings, verify fixed file
+hashes and attempt rollback if installation fails. Older agents need one local
+installer rerun to gain this management channel. See [agent updates](agent-updates.md).
 
 During i-doit synchronization, LanLens resolves each discovered software title
 against an existing `C__OBJTYPE__APPLICATION` object and writes the detected
@@ -935,12 +944,20 @@ logic as SSH Deep Scan. Missing tools or failed observations do not delete store
 inventory. Kubernetes observations are limited to pod/container identity and
 image information; secrets and environment values are not collected.
 
-Interval or weekday/time plans are supported, and server changes arrive with the
-next accepted report. Existing `lanlens-agent status`, `restart` and `logs`
-commands provide local diagnostics; status excludes credentials. Service events
-also go to the journal and rotated local logs. The proposed interactive
-`settings` and dedicated `sync` commands are a UI/CLI design draft and are not
-part of this change.
+Interval or weekday/time plans can be managed locally or centrally. Use
+`lanlens-agent status` for nonsecret service/last/next/version information,
+`sudo lanlens-agent settings` for the interactive server/schedule wizard,
+`sudo lanlens-agent sync --wait` to request inventory and wait for its result,
+and `sudo lanlens-agent logs --follow` to follow diagnostics. The wizard masks
+new tokens, confirms the draft before saving and preserves the existing
+configuration if switching servers fails. Manual sync does not restart the
+daemon. Service events also go to the journal and rotated local logs.
+
+Linux supports the same central update action as Windows. A dedicated fixed
+systemd update unit verifies and installs the package, checks the replacement
+service and restores the previous files when needed. The 60-second control poll
+runs independently of the inventory schedule. See the [Linux guide](linux-agent.md)
+and [agent update guide](agent-updates.md) for permissions, status and recovery.
 
 ### Finding types
 

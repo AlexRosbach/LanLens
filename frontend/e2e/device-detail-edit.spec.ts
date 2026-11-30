@@ -106,7 +106,7 @@ test('device detail saves cleared label and asset tag as null values', async ({ 
     await route.fulfill({ json: [] })
   })
   await page.route('**/api/devices/1/deep-scan/**', async (route) => {
-    await route.fulfill({ json: route.request().url().includes('/config') ? {} : [] })
+    await route.fulfill({ json: route.request().url().includes('/config') ? {} : route.request().url().includes('/agent-status') ? null : [] })
   })
   await page.route('**/api/credentials', async (route) => {
     await route.fulfill({ json: [] })
@@ -133,7 +133,7 @@ test('device detail saves cleared label and asset tag as null values', async ({ 
       input.dispatchEvent(new Event('input', { bubbles: true }))
     }, value)
   }
-  await page.getByRole('button', { name: 'Save' }).evaluate((button: HTMLButtonElement) => button.click())
+  await page.getByRole('button', { name: 'Save', exact: true }).evaluate((button: HTMLButtonElement) => button.click())
 
   await expect.poll(() => updatePayload).not.toBeNull()
   expect(updatePayload?.label).toBeNull()
@@ -154,7 +154,7 @@ test('device detail omits an unchanged kernel value from unrelated edits', async
   await page.route('**/api/devices/1/mark-viewed', (route) => route.fulfill({ json: { message: 'ok' } }))
   await page.route('**/api/devices/1/ip-history', (route) => route.fulfill({ json: [] }))
   await page.route('**/api/devices/1/timeline', (route) => route.fulfill({ json: [] }))
-  await page.route('**/api/devices/1/deep-scan/**', (route) => route.fulfill({ json: route.request().url().includes('/config') ? {} : [] }))
+  await page.route('**/api/devices/1/deep-scan/**', (route) => route.fulfill({ json: route.request().url().includes('/config') ? {} : route.request().url().includes('/agent-status') ? null : [] }))
   await page.route('**/api/credentials', (route) => route.fulfill({ json: [] }))
   await page.route('**/api/devices/1', async (route) => {
     if (route.request().method() === 'PUT') {
@@ -168,7 +168,7 @@ test('device detail omits an unchanged kernel value from unrelated edits', async
   await page.goto('/devices/1')
   await page.getByRole('button', { name: 'Edit' }).click()
   await page.getByPlaceholder('e.g. Virtualisation host').fill('Updated purpose')
-  await page.getByRole('button', { name: 'Save' }).evaluate((button: HTMLButtonElement) => button.click())
+  await page.getByRole('button', { name: 'Save', exact: true }).evaluate((button: HTMLButtonElement) => button.click())
 
   await expect.poll(() => updatePayload).not.toBeNull()
   expect(updatePayload).not.toHaveProperty('kernel_version')

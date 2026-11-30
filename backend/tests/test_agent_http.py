@@ -137,3 +137,100 @@ def test_unavailable_software_collector_does_not_replace_previous_inventory(agen
         observations = db.query(DeepScanFinding).filter_by(key="installed_software").all()
         assert len(observations) == 1
         assert "fixture-package" in observations[0].value_json
+
+
+def test_connection_probe_and_authenticated_settings_do_not_change_inventory(agent_api):
+    client, sessions = agent_api
+    assert client.get("/api/agents/connection").json() == {"service": "LanLens", "agent_api": 1}
+    identity, headers = enroll(client, sessions, "linux", report_interval_minutes=45,
+                               schedule_mode="weekly", schedule_days=[0, 4], schedule_time="08:15")
+    assert client.get("/api/agents/settings").status_code == 401
+    assert client.get("/api/agents/settings", headers={"Authorization": "Bearer invalid.credential"}).status_code == 401
+    settings = client.get("/api/agents/settings", headers=headers)
+    assert settings.status_code == 200
+    assert settings.json() == {"report_interval_minutes": 45, "schedule_mode": "weekly",
+                               "schedule_days": [0, 4], "schedule_time": "08:15", "update": None}
+    with sessions() as db:
+        agent = db.query(WindowsAgent).one()
+        assert agent.last_sequence == 0
+        assert agent.last_seen_at is None
+        assert db.query(DeepScanRun).count() == 0
+    assert client.post("/api/agents/unenroll", headers=headers).status_code == 200
+    assert client.get("/api/agents/settings", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_local_schedule_is_observed_without_overwriting_central_policy(agent_api, platform):
+    from fastapi import HTTPException
+    from backend.routers.deep_scan import AgentReportIntervalUpdate, get_agent_status, update_agent_report_interval
+
+    client, sessions = agent_api
+    identity, headers = enroll(client, sessions, platform, report_interval_minutes=60)
+    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "platform": platform,
+               "sequence": 1, "schedule_owner": "local", "effective_report_interval_minutes": 25,
+               "effective_schedule_mode": "weekly", "effective_schedule_days": [4, 0],
+               "effective_schedule_time": "10:15", "schedule_timezone": "Europe/Berlin"}
+    response = client.post("/api/agents/report", headers=headers, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["report_interval_minutes"] == 60
+    assert response.json()["schedule_mode"] == "interval"
+    with sessions() as db:
+        status = get_agent_status(identity["device_id"], db, None)
+        assert status["schedule_owner"] == "local"
+        assert status["effective_schedule_days"] == [0, 4]
+        assert status["effective_schedule_time"] == "10:15"
+        assert status["effective_report_interval_minutes"] == 25
+        assert status["schedule_timezone"] == "Europe/Berlin"
+        assert status["report_interval_minutes"] == 60
+        with pytest.raises(HTTPException) as blocked:
+            update_agent_report_interval(identity["device_id"], AgentReportIntervalUpdate(report_interval_minutes=15), db, None)
+        assert blocked.value.status_code == 409
+        db.query(WindowsAgent).one().last_seen_at = datetime.utcnow() - timedelta(minutes=1)
+        db.commit()
+    payload.update(sequence=2, schedule_owner="server", effective_report_interval_minutes=60,
+                   effective_schedule_mode="interval", effective_schedule_days=[], effective_schedule_time=None)
+    assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
+    with sessions() as db:
+        assert get_agent_status(identity["device_id"], db, None)["schedule_owner"] == "server"
+        result = update_agent_report_interval(identity["device_id"], AgentReportIntervalUpdate(report_interval_minutes=15), db, None)
+        assert result["report_interval_minutes"] == 15
+    assert client.get("/api/agents/settings", headers=headers).json()["report_interval_minutes"] == 15
+
+
+@pytest.mark.parametrize("invalid", [
+    {"schedule_owner": "local"},
+    {"schedule_owner": "invalid"},
+    {"effective_report_interval_minutes": 60},
+    {"schedule_owner": "local", "effective_report_interval_minutes": True, "effective_schedule_mode": "interval", "effective_schedule_days": []},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 4, "effective_schedule_mode": "interval", "effective_schedule_days": []},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 60, "effective_schedule_mode": "weekly", "effective_schedule_days": []},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 60, "effective_schedule_mode": "weekly", "effective_schedule_days": [1, 1], "effective_schedule_time": "09:00"},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 60, "effective_schedule_mode": "weekly", "effective_schedule_days": [True], "effective_schedule_time": "09:00"},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 60, "effective_schedule_mode": "interval", "effective_schedule_days": [1]},
+    {"schedule_owner": "local", "effective_report_interval_minutes": 60, "effective_schedule_mode": "interval", "effective_schedule_days": [], "schedule_timezone": "UTC\nunsafe"},
+])
+def test_invalid_effective_schedule_is_rejected_before_inventory_changes(agent_api, invalid):
+    client, sessions = agent_api
+    _, headers = enroll(client, sessions)
+    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "sequence": 1, **invalid}
+    assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 422
+    with sessions() as db:
+        assert db.query(WindowsAgent).one().last_sequence == 0
+        assert db.query(DeepScanRun).count() == 0
+
+
+def test_legacy_report_clears_obsolete_schedule_ownership(agent_api):
+    client, sessions = agent_api
+    _, headers = enroll(client, sessions)
+    with sessions() as db:
+        agent = db.query(WindowsAgent).one()
+        agent.schedule_owner = "local"
+        agent.effective_report_interval_minutes = 17
+        db.commit()
+    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "sequence": 1}
+    assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
+    with sessions() as db:
+        agent = db.query(WindowsAgent).one()
+        assert agent.schedule_owner is None
+        assert agent.effective_report_interval_minutes is None
+        assert agent.desired_report_interval_minutes == 60

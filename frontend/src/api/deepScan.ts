@@ -64,6 +64,24 @@ export interface DeviceHostRelationship {
   last_confirmed_at: string
 }
 
+export interface AgentUpdateState {
+  capable: boolean
+  installed_version: string | null
+  installed_build: string | null
+  installed_release_id: string | null
+  available_version: string | null
+  available_build: string | null
+  available_release_id: string | null
+  available: boolean
+  request_id: string | null
+  target_version: string | null
+  target_build: string | null
+  status: 'queued' | 'downloading' | 'installing' | 'succeeded' | 'failed' | 'rolled_back' | null
+  error_code: string | null
+  requested_at: string | null
+  updated_at: string | null
+}
+
 export interface AgentStatus {
   device_id: number
   platform: string | null
@@ -74,11 +92,19 @@ export interface AgentStatus {
   schedule_mode: 'interval' | 'weekly'
   schedule_days: number[]
   schedule_time: string | null
+  schedule_owner?: 'server' | 'local' | null
+  effective_report_interval_minutes?: number | null
+  effective_schedule_mode?: 'interval' | 'weekly' | null
+  effective_schedule_days?: number[]
+  effective_schedule_time?: string | null
+  schedule_timezone?: string | null
+  update?: AgentUpdateState
   last_run_id: number | null
   summary: { software_count?: number; finding_count?: number } | null
 }
 
 export const deepScanApi = {
+  requestAgentUpdate: (deviceId: number) => apiClient.post<AgentUpdateState>(`/devices/${deviceId}/deep-scan/agent-update`),
   getAgentStatus: (deviceId: number) => apiClient.get<AgentStatus | null>(`/devices/${deviceId}/deep-scan/agent-status`),
   updateAgentReportInterval: (deviceId: number, data: { report_interval_minutes: number, schedule_mode: 'interval' | 'weekly', schedule_days: number[], schedule_time: string | null }) =>
     apiClient.put<{ report_interval_minutes: number, schedule_mode: 'interval' | 'weekly', schedule_days: number[], schedule_time: string | null }>(`/devices/${deviceId}/deep-scan/agent-report-interval`, data),

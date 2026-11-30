@@ -32,12 +32,29 @@ function Invoke-LanLensInstallerRequest {
         $state.LastEnrollInterval = $payload.report_interval_minutes
         return (@{ agent_id = $state.ActiveId; agent_secret = $state.ActiveSecret } | ConvertTo-Json -Compress)
     }
-    if ($Uri.EndsWith('/LanLensAgent.ico') -and $OutFile) { Copy-Item -LiteralPath $state.IconPath -Destination $OutFile; return }
-    if ($Uri.EndsWith('/LanLensAgent.cs') -or $Uri.EndsWith('/LanLensAgentTray.cs')) {
-        $state.Downloads++
-        return ('public static class Entry' + $state.Downloads + ' { [System.STAThread] public static void Main() { } }')
+    if ($Uri.EndsWith('/manifest')) {
+        $state.Assets = @{
+            'LanLensAgent.cs' = [Text.Encoding]::UTF8.GetBytes(('public static class Entry' + ($state.Downloads + 1) + ' { [System.STAThread] public static void Main() { } }'))
+            'LanLensAgentTray.cs' = [Text.Encoding]::UTF8.GetBytes(('public static class Entry' + ($state.Downloads + 2) + ' { [System.STAThread] public static void Main() { } }'))
+            'install.ps1' = [Text.Encoding]::UTF8.GetBytes('# fixture installer')
+            'uninstall.ps1' = [Text.Encoding]::UTF8.GetBytes('# fixture uninstaller')
+            'LanLensAgent.ico' = [IO.File]::ReadAllBytes($state.IconPath)
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $files = @(foreach ($name in @('install.ps1','uninstall.ps1','LanLensAgent.cs','LanLensAgentTray.cs','LanLensAgent.ico')) {
+                $bytes = $state.Assets[$name]
+                @{ name = $name; path = '/api/agents/windows/' + $name; size = $bytes.Length; sha256 = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+            })
+            $release = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($files | ConvertTo-Json -Depth 8 -Compress)))).Replace('-', '').ToLowerInvariant()
+        } finally { $sha.Dispose() }
+        return (@{ protocol = 1; platform = 'windows'; version = '1.7.0'; build = 'fixture'; release_id = $release; files = $files } | ConvertTo-Json -Depth 8 -Compress)
     }
-    if ($Uri.EndsWith('/uninstall.ps1')) { return '# fixture uninstaller' }
+    $name = [IO.Path]::GetFileName(([Uri]$Uri).AbsolutePath)
+    if ($OutFile -and $state.Assets.ContainsKey($name)) {
+        if ($name.EndsWith('.cs')) { $state.Downloads++ }
+        [IO.File]::WriteAllBytes($OutFile, $state.Assets[$name]); return
+    }
     throw 'Unexpected download endpoint.'
 }
 '@
@@ -56,6 +73,9 @@ function Register-LanLensTray { $global:LanLensInstallerTest.TrayRegistrations++
 $serviceAccessStub = @'
 function Grant-LanLensTrayServiceAccess { }
 '@
+$readinessStub = @'
+function Confirm-LanLensServiceStart { if (-not $global:LanLensInstallerTest.Running) { throw 'Fixture service did not start.' } }
+'@
 $processStub = @'
 function Get-LanLensAgentProcess {
     $process = New-Object PSObject
@@ -69,7 +89,7 @@ function Get-LanLensAgentProcess {
     return $process
 }
 '@
-$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Register-LanLensTray' = $trayRegistrationStub; 'Grant-LanLensTrayServiceAccess' = $serviceAccessStub; 'Get-LanLensAgentProcess' = $processStub }
+$replacements = @{ 'Invoke-LanLensInstallerRequest' = $requestStub; 'Register-LanLensUninstaller' = $registrationStub; 'Register-LanLensTray' = $trayRegistrationStub; 'Grant-LanLensTrayServiceAccess' = $serviceAccessStub; 'Get-LanLensAgentProcess' = $processStub; 'Confirm-LanLensServiceStart' = $readinessStub }
 $functions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $replacements.ContainsKey($node.Name) }, $true))
 if ($functions.Count -ne $replacements.Count) { throw 'Installer boundary functions were not found.' }
 foreach ($function in ($functions | Sort-Object { $_.Extent.StartOffset } -Descending)) {

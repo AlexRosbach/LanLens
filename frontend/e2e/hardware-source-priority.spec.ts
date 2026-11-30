@@ -15,7 +15,7 @@ const guestFindings = [
   id: index + 1, device_id: 1, run_id: 1, finding_type: 'hardware', source: 'lanlens_windows_agent', collection_source: 'windows_agent', observed_at: '2026-11-26T09:00:00Z', ...finding,
 }))
 
-async function openDevice(page: Page, observations: unknown[] = [vmware], findings: unknown[] = guestFindings, agentRevoked = false, agentPlatform: 'windows' | 'linux' = 'windows') {
+async function openDevice(page: Page, observations: unknown[] = [vmware], findings: unknown[] = guestFindings, agentRevoked = false, agentPlatform: 'windows' | 'linux' = 'windows', agentSchedule: Record<string, unknown> = {}) {
   await page.addInitScript(() => localStorage.setItem('lanlens.language', 'en'))
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -34,14 +34,98 @@ async function openDevice(page: Page, observations: unknown[] = [vmware], findin
     if (path === '/api/devices/1/deep-scan/config') json = { device_id: 1, enabled: true, credential_id: 4, scan_profile: 'hardware_only', auto_scan_enabled: false, interval_minutes: 60, last_scan_at: null }
     if (path === '/api/credentials') json = [{ id: 4, name: 'Demo WinRM', credential_type: 'windows_winrm' }]
     if (path === '/api/devices/1/deep-scan/findings') json = findings
-    if (path === '/api/devices/1/deep-scan/agent-status') json = { device_id: 1, platform: agentPlatform, revoked: agentRevoked, last_seen_at: now, last_sequence: 2, last_run_id: 1, summary: null }
+    if (path === '/api/devices/1/deep-scan/agent-status') json = { device_id: 1, platform: agentPlatform, revoked: agentRevoked, last_seen_at: now, last_sequence: 2, last_run_id: 1, summary: null, report_interval_minutes: 60, schedule_mode: 'interval', schedule_days: [], schedule_time: null, ...agentSchedule }
     return route.fulfill({ json })
   })
   await page.goto('/devices/1')
   const panel = page.locator('#device-deep-scan')
-  await expect(panel.getByRole('button', { name: 'Hardware', exact: true })).toBeVisible()
+  await expect(panel.getByText('Device ID: 1 · POST /api/agents/report', { exact: true })).toBeVisible()
   return panel
 }
+
+for (const platform of ['windows', 'linux'] as const) {
+  test(`${platform} locally managed schedule shows actual values and prevents ineffective central changes`, async ({ page }) => {
+    const panel = await openDevice(page, [], [], false, platform, {
+      schedule_owner: 'local', effective_report_interval_minutes: 25, effective_schedule_mode: 'weekly',
+      effective_schedule_days: [0, 4], effective_schedule_time: '10:15', schedule_timezone: 'Europe/Berlin',
+    })
+    const source = panel.getByTestId('agent-schedule-source')
+    await expect(source).toContainText('Managed locally')
+    await expect(source).toContainText('Mon, Fri · 10:15 · Europe/Berlin')
+    await expect(source).toContainText(platform === 'linux' ? 'sudo lanlens-agent settings' : 'Windows tray settings')
+    const schedule = panel.getByRole('group', { name: 'Central agent schedule' })
+    await expect(schedule.getByRole('combobox')).toBeDisabled()
+    await expect(schedule.getByRole('button', { name: 'Save schedule' })).toBeDisabled()
+  })
+}
+
+test('Linux central weekly schedule saves days and time without an interval edit', async ({ page }) => {
+  const panel = await openDevice(page, [], [], false, 'linux', {
+    schedule_owner: 'server', effective_report_interval_minutes: 60, effective_schedule_mode: 'interval',
+    effective_schedule_days: [], effective_schedule_time: null, schedule_timezone: 'UTC',
+  })
+  let saved: Record<string, unknown> | undefined
+  await page.route('**/api/devices/1/deep-scan/agent-report-interval', async route => {
+    saved = route.request().postDataJSON()
+    await route.fulfill({ json: saved })
+  })
+  await expect(panel.getByTestId('agent-schedule-source')).toContainText('Managed centrally')
+  const schedule = panel.getByRole('group', { name: 'Central agent schedule' })
+  await schedule.getByRole('combobox').selectOption('weekly')
+  await schedule.getByRole('button', { name: 'Mon', exact: true }).click()
+  await schedule.getByRole('button', { name: 'Fri', exact: true }).click()
+  await schedule.getByLabel('Time', { exact: true }).fill('07:45')
+  await schedule.getByRole('button', { name: 'Save schedule' }).click()
+  await expect(page.getByText('Agent schedule saved', { exact: true })).toBeVisible()
+  expect(saved).toEqual({ report_interval_minutes: 60, schedule_mode: 'weekly', schedule_days: [0, 4], schedule_time: '07:45' })
+})
+
+const agentUpdate = {
+  capable: true, installed_version: '1.7.0', installed_build: 'previous-build', installed_release_id: 'a'.repeat(64),
+  available_version: '1.7.0', available_build: 'next-build', available_release_id: 'b'.repeat(64), available: true,
+  request_id: null, target_version: null, target_build: null, status: null, error_code: null, requested_at: null, updated_at: null,
+}
+
+test('agent update is requested explicitly and shows waiting instead of premature success', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  const schedule = { update: { ...agentUpdate } as Record<string, unknown> }
+  const panel = await openDevice(page, [], [], false, 'linux', schedule)
+  const updates = panel.getByRole('region', { name: 'Agent updates' })
+  await expect(updates).toContainText('Installed: 1.7.0 · Build previous-build')
+  await expect(updates).toContainText('Available: 1.7.0 · Build next-build')
+  let requests = 0
+  await page.route('**/api/devices/1/deep-scan/agent-update', route => {
+    requests++
+    expect(route.request().method()).toBe('POST')
+    schedule.update = { ...agentUpdate, request_id: 'c'.repeat(32), status: 'queued', target_version: '1.7.0', target_build: 'next-build' }
+    return route.fulfill({ json: schedule.update })
+  })
+  await updates.getByRole('button', { name: 'Install update', exact: true }).click()
+  await expect(updates).toContainText('Waiting for agent')
+  await expect(updates.getByRole('button', { name: 'Install update', exact: true })).toBeDisabled()
+  await expect(updates).not.toContainText('Up to date')
+  expect(requests).toBe(1)
+  await updates.screenshot({ path: testInfo.outputPath('agent-updates-mobile.png') })
+})
+
+test('legacy agent explains the one-time local upgrade without offering an ineffective action', async ({ page }) => {
+  const panel = await openDevice(page, [], [], false, 'windows', { update: { ...agentUpdate, capable: false, available: false, installed_version: null, installed_build: null } })
+  const updates = panel.getByRole('region', { name: 'Agent updates' })
+  await expect(updates).toContainText('One local upgrade required')
+  await expect(updates.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings')
+  await expect(updates.getByRole('button')).toHaveCount(0)
+})
+
+test('rolled-back update keeps its result when requesting a retry fails', async ({ page }) => {
+  const panel = await openDevice(page, [], [], false, 'windows', { update: { ...agentUpdate, status: 'rolled_back', error_code: 'restart_failed' } })
+  const updates = panel.getByRole('region', { name: 'Agent updates' })
+  await page.route('**/api/devices/1/deep-scan/agent-update', route => route.fulfill({ status: 503, json: { detail: 'Update queue temporarily unavailable' } }))
+  await updates.getByRole('button', { name: 'Retry update' }).click()
+  await expect(page.getByText('Update queue temporarily unavailable', { exact: true })).toBeVisible()
+  await expect(updates).toContainText('Previous version restored')
+  await expect(updates.getByRole('alert')).toContainText('The updated service could not start.')
+  await expect(updates).not.toContainText('Waiting for agent')
+})
 
 test('VMware wins hardware despite a newer guest report; source filters retain raw values', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 })
