@@ -4,6 +4,7 @@ from xml.etree import ElementTree
 from datetime import datetime
 from unittest.mock import patch, AsyncMock
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-vsphere-inventory-123456")
 from backend.services.notification import PinnedHttpResponse
@@ -148,7 +149,6 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
     def test_vmware_schedule_uses_last_attempt_and_respects_feature_toggle(self):
         from datetime import timedelta
         from backend.routers.vsphere import _next_scan_at, ConfigUpdate
-        from pydantic import ValidationError
         row = self.db.get(VsphereConnection, 1)
         now = datetime(2026, 1, 1, 12)
         row.enabled = True
