@@ -66,7 +66,9 @@ public static class TrayNativeTest
             + "; vertical=" + viewport.VerticalScroll.Visible + "; controls: " + String.Join("; ", children);
     }
     public static void AssertServerLayout(Form form) {
-        form.PerformLayout(); Application.DoEvents();
+        // Observe the application's settled event loop. The assertion must not
+        // repair a layout that the real dialog fails to finish by itself.
+        Application.DoEvents();
         var viewport = (Panel)Find(form, "ServerViewport");
         if (viewport.HorizontalScroll.Visible || viewport.AutoScrollPosition.X != 0)
             throw new Exception("Server dialog requires horizontal scrolling." + ServerLayoutDetails(form));

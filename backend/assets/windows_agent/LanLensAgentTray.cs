@@ -510,7 +510,14 @@ public sealed class AgentServerForm : Form
             // layout. Measure only after that pass, then refresh scroll extents.
             BeginInvoke(new Action(delegate {
                 _layoutQueued = false;
-                if (!IsDisposed && !Disposing && IsHandleCreated) LayoutContent();
+                if (!IsDisposed && !Disposing && IsHandleCreated) {
+                    LayoutContent();
+                    // Finish the parent Dock layout before recalculating the
+                    // viewport. A resize can otherwise leave stale scrollbars
+                    // until another unrelated parent layout happens.
+                    PerformLayout();
+                    _viewport.PerformLayout();
+                }
             }));
         } catch (InvalidOperationException) { _layoutQueued = false; }
     }
