@@ -17,7 +17,7 @@ export interface SavedDeviceQuery {
   updated_at: string
 }
 
-export interface CustomDashboard extends SavedDeviceQuery {}
+export interface CustomDashboard extends SavedDeviceQuery { columns: string[] }
 
 export interface DashboardDevice {
   id: number
@@ -33,6 +33,7 @@ export interface DashboardDevice {
   is_registered: boolean
   is_archived: boolean
   last_seen?: string | null
+  values: Record<string, unknown>
 }
 
 export interface DashboardPreview {
@@ -41,16 +42,17 @@ export interface DashboardPreview {
   offline: number
   registered: number
   devices: DashboardDevice[]
+  columns: string[]
 }
 
 export const dashboardsApi = {
   list: () => apiClient.get<CustomDashboard[]>('/dashboards').then(r => r.data),
   get: (id: number) => apiClient.get<CustomDashboard>(`/dashboards/${id}`).then(r => r.data),
-  create: (data: Pick<CustomDashboard, 'name' | 'description' | 'filters'>) => apiClient.post<CustomDashboard>('/dashboards', data).then(r => r.data),
-  update: (id: number, data: Partial<Pick<CustomDashboard, 'name' | 'description' | 'filters'>>) => apiClient.put<CustomDashboard>(`/dashboards/${id}`, data).then(r => r.data),
+  create: (data: Pick<CustomDashboard, 'name' | 'description' | 'filters' | 'columns'>) => apiClient.post<CustomDashboard>('/dashboards', data).then(r => r.data),
+  update: (id: number, data: Partial<Pick<CustomDashboard, 'name' | 'description' | 'filters' | 'columns'>>) => apiClient.put<CustomDashboard>(`/dashboards/${id}`, data).then(r => r.data),
   remove: (id: number) => apiClient.delete(`/dashboards/${id}`),
-  preview: (filters: DeviceFilterRule[]) => apiClient.post<DashboardPreview>('/dashboards/preview', filters).then(r => r.data),
-  previewSaved: (id: number) => apiClient.get<DashboardPreview>(`/dashboards/${id}/preview`).then(r => r.data),
+  preview: (filters: DeviceFilterRule[], limit = 1000, columns: string[] = []) => apiClient.post<DashboardPreview>('/dashboards/preview', filters, { params: { limit, columns: columns.join(',') } }).then(r => r.data),
+  previewSaved: (id: number, limit = 1000) => apiClient.get<DashboardPreview>(`/dashboards/${id}/preview`, { params: { limit } }).then(r => r.data),
   listQueries: () => apiClient.get<SavedDeviceQuery[]>('/dashboards/queries').then(r => r.data),
   createQuery: (data: Pick<SavedDeviceQuery, 'name' | 'description' | 'filters'>) => apiClient.post<SavedDeviceQuery>('/dashboards/queries', data).then(r => r.data),
   removeQuery: (id: number) => apiClient.delete(`/dashboards/queries/${id}`),

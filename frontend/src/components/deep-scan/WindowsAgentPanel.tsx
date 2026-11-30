@@ -32,7 +32,12 @@ export default function WindowsAgentPanel({ platform = 'windows' }: Props) {
   const buildCommand = () => {
     if (!validServerUrl || (platform === 'linux' && !created)) return ''
     const url = serverUrl.replace(/\/$/, '')
-    if (platform === 'linux') return `curl --proto '=https' --proto-redir '=https' -fsS '${url}/api/agents/linux/install.sh' | sudo bash -s -- --server-url '${url}' --enrollment-token '${created?.token ?? ''}' --interval-minutes ${interval}`
+    if (platform === 'linux') {
+      const scheduleArgs = scheduleMode === 'weekly'
+        ? `--schedule-mode weekly --schedule-days '${scheduleDays.join(',')}' --schedule-time '${scheduleTime}'`
+        : `--schedule-mode interval --interval-minutes ${interval}`
+      return `curl --proto '=https' --proto-redir '=https' -fsS '${url}/api/agents/linux/install.sh' | sudo bash -s -- --server-url '${url}' --enrollment-token '${created?.token ?? ''}' ${scheduleArgs}`
+    }
     const scheduleArgs = scheduleMode === 'weekly' ? `-ScheduleMode weekly -ScheduleDays '${scheduleDays.join(',')}' -ScheduleTime '${scheduleTime}'` : `-ScheduleMode interval -IntervalMinutes ${interval}`
     const args = created ? `-EnrollmentToken '${created.token}' ${scheduleArgs}` : scheduleArgs
     const install = `& ([ScriptBlock]::Create((iwr -UseBasicParsing -MaximumRedirection 0 '${url}/api/agents/windows/install.ps1').Content)) -ServerUrl '${url}' ${args}`
@@ -98,7 +103,7 @@ try {
   return <div className="space-y-5">
     <div className="rounded-xl border border-primary/25 bg-primary-dim/30 p-4">
       <h3 className="font-semibold text-text-base">Outbound {platform === 'windows' ? 'Windows' : 'Linux'} Agent</h3>
-      <p className="mt-1 text-sm text-text-muted">Installs a {platform === 'windows' ? 'Windows service' : 'systemd service'} that sends inventory over HTTPS to LanLens. No inbound {platform === 'windows' ? 'WinRM' : 'SSH'} connection is required.</p>
+      <p className="mt-1 text-sm text-text-muted">Installs a {platform === 'windows' ? 'Windows service' : 'systemd service'} that sends inventory over HTTPS to LanLens. No inbound {platform === 'windows' ? 'WinRM' : 'SSH'} connection is required. The first inventory run starts immediately; the selected schedule applies afterwards.</p>
     </div>
     <div className="grid gap-4 md:grid-cols-2">
       <Input label="Installation token name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -113,7 +118,7 @@ try {
     </div>}
     <Button onClick={create} loading={loading}>{german ? 'Neuen Installationsbefehl erstellen' : 'Create new installation command'}</Button>
     {created && <div className="rounded-xl border border-success/40 bg-surface2 p-4 space-y-3">
-      <p className="text-sm text-text-base">{platform === 'windows' ? (german ? 'Als Administrator in PowerShell ausführen. Derselbe Befehl aktualisiert eine aktive Installation automatisch. Ist die bisherige Registrierung gesperrt oder ungültig, registriert dieser neue Befehl den Agent erneut und behält seine Einstellungen. Das neue Token wird nur jetzt angezeigt. Ein Widerruf deaktiviert auch den zugehörigen Agent.' : 'Run in elevated PowerShell. Running the same command again automatically updates an active installation. If its previous registration is revoked or invalid, this new command registers the agent again while preserving its settings. The new token is only shown now. Revoking it also disables the enrolled agent.') : 'Run this once with root or sudo. The token is single-use and shown only now. Revoking it also disables the enrolled agent.'}</p>
+      <p className="text-sm text-text-base">{platform === 'windows' ? (german ? 'Als Administrator in PowerShell ausführen. Derselbe Befehl aktualisiert eine aktive Installation automatisch. Ist die bisherige Registrierung gesperrt oder ungültig, registriert dieser neue Befehl den Agent erneut und behält seine Einstellungen. Das neue Token wird nur jetzt angezeigt. Ein Widerruf deaktiviert auch den zugehörigen Agent.' : 'Run in elevated PowerShell. Running the same command again automatically updates an active installation. If its previous registration is revoked or invalid, this new command registers the agent again while preserving its settings. The new token is only shown now. Revoking it also disables the enrolled agent.') : (german ? 'Einmal mit root oder sudo ausführen. Der erste Inventarscan startet sofort, danach gilt der gewählte Zeitplan. Status: sudo lanlens-agent status. Das Token ist einmalig und wird nur jetzt angezeigt. Ein Widerruf deaktiviert auch den zugehörigen Agent.' : 'Run once with root or sudo. The first inventory scan starts immediately, then the selected schedule applies. Status: sudo lanlens-agent status. The token is single-use and shown only now. Revoking it also disables the enrolled agent.')}</p>
       <textarea readOnly value={command} className="input-field min-h-32 font-mono text-xs" />
       <Button variant="outline" size="sm" onClick={copy} disabled={!command}>Copy installation command</Button>
     </div>}

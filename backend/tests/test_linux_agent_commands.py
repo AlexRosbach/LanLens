@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,3 +24,16 @@ def test_agent_software_inventory_preserves_package_fields():
     ) as run:
         assert agent.software() == [{"name": "package", "version": "1.2", "architecture": "amd64"}]
         assert run.call_args.args[0][:2] == ["dpkg-query", "-W"]
+
+
+def test_agent_calculates_next_weekday_schedule_and_falls_back_safely():
+    monday_before = datetime(2026, 12, 7, 8, 30)
+    assert agent.seconds_until_next_weekly_run([0, 2], "09:00", monday_before) == 30 * 60
+    monday_after = datetime(2026, 12, 7, 10, 0)
+    assert agent.seconds_until_next_weekly_run([0, 2], "09:00", monday_after) == (2 * 24 - 1) * 60 * 60
+    assert agent.normalise_schedule({"schedule_mode": "weekly", "schedule_days": [], "schedule_time": "09:00"})[0] == "interval"
+
+
+def test_agent_uses_weekly_schedule_after_initial_report():
+    config = {"schedule_mode": "weekly", "schedule_days": [0], "schedule_time": "09:00", "interval_minutes": 60}
+    assert agent.seconds_until_next_run(config, datetime(2026, 12, 7, 8, 0)) == 60 * 60

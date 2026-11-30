@@ -1016,11 +1016,11 @@ class SavedDeviceQueryResponse(SavedDeviceQueryCreate):
 
 
 class CustomDashboardCreate(SavedDeviceQueryCreate):
-    pass
+    columns: List[str] = Field(default_factory=list, max_length=20)
 
 
 class CustomDashboardUpdate(SavedDeviceQueryUpdate):
-    pass
+    columns: List[str] | None = Field(default=None, max_length=20)
 
 
 class CustomDashboardResponse(CustomDashboardCreate):
@@ -1046,6 +1046,7 @@ class DashboardDeviceResponse(BaseModel):
     is_registered: bool
     is_archived: bool
     last_seen: datetime | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
 
 
 class DashboardPreviewResponse(BaseModel):
@@ -1054,6 +1055,7 @@ class DashboardPreviewResponse(BaseModel):
     offline: int
     registered: int
     devices: List[DashboardDeviceResponse]
+    columns: List[str] = Field(default_factory=list)
 
 
 class SmtpSettings(BaseModel):

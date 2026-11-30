@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 — Build 20261127.0004
+## 1.7.0 — Build 20261130.0013
 
 ### Inventory, CMDB and virtualization
 
@@ -8,6 +8,9 @@
   filters across documented inventory fields, preview the result, and save both
   reusable queries and dashboards. The module is disabled by default under
   Settings → Features.
+- Custom dashboards can now choose visible list columns, filter i-doit SYSIDs
+  and installed applications, return up to 5,000 results, and be read by n8n
+  and other clients through the existing read-only Bearer API token.
 
 - Show compact Windows agent Operating System findings in collapsed Deep Scan
   cards rather than presenting a false empty state.
@@ -41,6 +44,10 @@
 - Extended outbound Windows and Linux agents to report the same structured
   inventory categories as WinRM/SSH Deep Scan, including installed software and
   supported local audit data.
+- Linux agents now support the same interval or weekday/time reporting plans as
+  Windows agents, run one inventory report immediately after installation, and
+  apply later schedule changes received from LanLens. `lanlens-agent status`,
+  `restart`, and `logs` provide local service visibility.
 - Added explicit certificate pinning or explicitly approved certificate trust for
   the Windows installer and report channel, with hardened enrollment, rate and
   payload limits.

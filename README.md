@@ -37,6 +37,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Optionally reconcile vCenter/vSphere inventory with existing devices, inspect guest hardware and map selected virtual infrastructure data without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
 - Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
+- Query saved dashboards externally with the existing read-only API token for automation platforms such as n8n; see [custom dashboard API](docs/custom-dashboards.md).
 
 ### Integrate without exposing inventory
 

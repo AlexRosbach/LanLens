@@ -677,6 +677,7 @@ class CustomDashboard(Base):
     name = Column(String(128), nullable=False, unique=True)
     description = Column(Text, nullable=True)
     filters_json = Column(Text, nullable=False, default="[]")
+    columns_json = Column(Text, nullable=False, default="[]")
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

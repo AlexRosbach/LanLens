@@ -9,6 +9,7 @@ import tempfile
 import shlex
 import shutil
 import urllib.request
+from datetime import datetime, timedelta
 
 CONFIG = "/etc/lanlens-agent/agent.json"
 MAX_OUTPUT = 128000
@@ -109,12 +110,8 @@ def os_pretty_name():
     return "Linux"
 
 
-def report(config):
-    mac, ips = primary_network()
-    if not mac:
-        return
-    config["sequence"] = int(config.get("sequence", 0)) + 1
-    # Persist before sending so a lost acknowledgement cannot replay on restart.
+def save_config(config):
+    """Atomically persist locally applied server settings."""
     fd, path = tempfile.mkstemp(dir=os.path.dirname(CONFIG))
     try:
         with os.fdopen(fd, "w") as target:
@@ -125,6 +122,48 @@ def report(config):
     finally:
         if os.path.exists(path):
             os.unlink(path)
+
+
+def normalise_schedule(config):
+    mode = config.get("schedule_mode", "interval")
+    if mode != "weekly":
+        return "interval", [], "09:00"
+    days = sorted({day for day in config.get("schedule_days", []) if isinstance(day, int) and 0 <= day <= 6})
+    schedule_time = config.get("schedule_time", "09:00")
+    try:
+        datetime.strptime(schedule_time, "%H:%M")
+    except (TypeError, ValueError):
+        schedule_time = "09:00"
+    return ("weekly", days, schedule_time) if days else ("interval", [], "09:00")
+
+
+def seconds_until_next_weekly_run(days, schedule_time, now=None):
+    """Return seconds until the next configured local weekday/time."""
+    now = now or datetime.now()
+    hour, minute = (int(part) for part in schedule_time.split(":", 1))
+    for offset in range(8):
+        candidate_day = now.date() + timedelta(days=offset)
+        candidate = datetime.combine(candidate_day, datetime.min.time()).replace(hour=hour, minute=minute)
+        if candidate.weekday() in days and candidate > now:
+            return max(1, int((candidate - now).total_seconds()))
+    # Defensive fallback: a valid schedule should always match within a week.
+    return 24 * 60 * 60
+
+
+def seconds_until_next_run(config, now=None):
+    mode, days, schedule_time = normalise_schedule(config)
+    if mode == "weekly":
+        return seconds_until_next_weekly_run(days, schedule_time, now)
+    return max(5, min(int(config.get("interval_minutes", 60)), 1440)) * 60
+
+
+def report(config):
+    mac, ips = primary_network()
+    if not mac:
+        return
+    config["sequence"] = int(config.get("sequence", 0)) + 1
+    # Persist before sending so a lost acknowledgement cannot replay on restart.
+    save_config(config)
     os_info = os_pretty_name()
     payload = {"sequence": config["sequence"], "hostname": socket.gethostname(), "primary_mac": mac,
                "os_info": os_info, "kernel_version": run(["uname", "-r"]), "ip_addresses": ips,
@@ -136,19 +175,22 @@ def report(config):
             if not 200 <= response.status < 300:
                 return
             acknowledgement = json.load(response)
+            changed = False
             requested = acknowledgement.get("report_interval_minutes")
             if isinstance(requested, int) and 5 <= requested <= 1440 and requested != config.get("interval_minutes"):
                 config["interval_minutes"] = requested
-                fd, path = tempfile.mkstemp(dir=os.path.dirname(CONFIG))
-                try:
-                    with os.fdopen(fd, "w") as target:
-                        json.dump(config, target)
-                        target.flush()
-                        os.fsync(target.fileno())
-                    os.replace(path, CONFIG)
-                finally:
-                    if os.path.exists(path):
-                        os.unlink(path)
+                changed = True
+            requested_mode = acknowledgement.get("schedule_mode")
+            requested_days = acknowledgement.get("schedule_days")
+            requested_time = acknowledgement.get("schedule_time")
+            if requested_mode in ("interval", "weekly"):
+                candidate = {"schedule_mode": requested_mode, "schedule_days": requested_days, "schedule_time": requested_time}
+                mode, days, schedule_time = normalise_schedule(candidate)
+                if (mode, days, schedule_time) != normalise_schedule(config):
+                    config.update({"schedule_mode": mode, "schedule_days": days, "schedule_time": schedule_time})
+                    changed = True
+            if changed:
+                save_config(config)
     except OSError:
         return
 
@@ -158,7 +200,10 @@ def main():
         config = json.load(source)
     while True:
         report(config)
-        time.sleep(max(5, min(int(config.get("interval_minutes", 60)), 1440)) * 60)
+        # The first report happens immediately after installation/startup. Every
+        # subsequent report follows either the server-controlled interval or the
+        # selected local weekday/time schedule.
+        time.sleep(seconds_until_next_run(config))
 
 
 if __name__ == "__main__":

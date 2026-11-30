@@ -1089,6 +1089,7 @@ def migrate():
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 "name VARCHAR(128) NOT NULL UNIQUE, description TEXT, "
                 "filters_json TEXT NOT NULL DEFAULT '[]', "
+                "columns_json TEXT NOT NULL DEFAULT '[]', "
                 "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
                 ")"
@@ -1098,6 +1099,11 @@ def migrate():
             print("Migration: created custom_dashboards")
         elif not IS_SQLITE:
             print("Migration: custom_dashboards — skipped (non-SQLite, handled by create_all)")
+
+        if _table_exists(conn, "custom_dashboards") and not _column_exists(conn, "custom_dashboards", "columns_json"):
+            conn.execute(text("ALTER TABLE custom_dashboards ADD COLUMN columns_json TEXT NOT NULL DEFAULT '[]'"))
+            conn.commit()
+            print("Migration: added custom_dashboards.columns_json")
 
         conn.commit()
 
