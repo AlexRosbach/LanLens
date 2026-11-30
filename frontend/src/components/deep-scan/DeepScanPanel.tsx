@@ -315,13 +315,13 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
       </div>}
       {sources.length > 0 && <div className="rounded-lg border border-border p-3 space-y-2">
         <h3 className="text-xs font-semibold text-text-base">{german ? 'Datenquellen' : 'Data sources'}</h3>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={()=>setSourceFilter('all')} aria-pressed={sourceFilter === 'all'} className={sourceFilter === 'all' ? 'ring-1 ring-primary rounded-full' : ''}><Badge variant="muted">{german ? 'Alle' : 'All'}</Badge></button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={()=>setSourceFilter('all')} aria-pressed={sourceFilter === 'all'} className={`inline-flex shrink-0 rounded-full ${sourceFilter === 'all' ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface' : ''}`}><Badge variant="muted">{german ? 'Alle' : 'All'}</Badge></button>
           {sources.map(source => {
             const count = sourceCount(source)
             const active = activeSources.has(source)
             const state = count > 0 ? (active ? (german ? 'Daten vorhanden' : 'Data received') : (german ? 'Historische Daten' : 'Historical data')) : (german ? 'Aktiv, noch keine Daten' : 'Active, no data yet')
-            return <button type="button" key={source} aria-pressed={sourceFilter === source} title={state} onClick={()=>setSourceFilter(sourceFilter === source ? 'all' : source)} className={sourceFilter === source ? 'ring-1 ring-primary rounded-full' : ''}>
+            return <button type="button" key={source} aria-pressed={sourceFilter === source} title={state} onClick={()=>setSourceFilter(sourceFilter === source ? 'all' : source)} className={`inline-flex shrink-0 rounded-full ${sourceFilter === source ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface' : ''}`}>
               <Badge variant={count > 0 ? 'success' : 'muted'} dot>{SOURCE_LABELS[source] || source} · {count > 0 ? count : '0'}{!active ? (german ? ' · Historie' : ' · History') : ''}</Badge>
             </button>
           })}
