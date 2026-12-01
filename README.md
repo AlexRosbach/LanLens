@@ -218,7 +218,8 @@ For HTTPS, external databases, Scan Nodes, deep scan permissions, CMDB/i-doit, S
 
 ### REST API and n8n
 
-Enable **Settings → Features → REST API**, save, then open **Settings → API & integrations**.
+Enable **Settings → System → Features & advanced → REST API**, save, then open
+**Settings → Inventory tools → API & integrations**.
 Create a named token, choose its expiry, and copy it when it is shown once.
 `inventory:read` reads supported inventory endpoints; add `scans:trigger` for
 integrations that should start existing scan workflows. Send

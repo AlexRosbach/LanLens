@@ -37,6 +37,8 @@ interface SnmpDiagnosticsSelection {
   isError: boolean
 }
 
+type SettingsSection = 'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
+
 interface IdoitMapping {
   name?: string
   version?: number
@@ -452,7 +454,7 @@ export default function Settings() {
   const [passiveCaptureReport, setPassiveCaptureReport] = useState<PassiveDiscoveryCaptureReport | null>(null)
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
-  const [activeSection, setActiveSection] = useState<'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'>('system')
+  const [activeSection, setActiveSection] = useState<SettingsSection>('system')
   const setAdvancedViewEnabled = useUiSettingsStore((state) => state.setAdvancedViewEnabled)
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
@@ -1650,7 +1652,7 @@ export default function Settings() {
     }
   }
 
-  const settingSections = [
+  const settingSections: { key: SettingsSection; label: string }[] = [
     { key: 'system' as const, label: t('system') },
     { key: 'network' as const, label: t('network_discovery') },
     { key: 'notifications' as const, label: t('notifications') },
@@ -1666,6 +1668,21 @@ export default function Settings() {
     ...(current.advanced_view_enabled && current.show_cmdb_integrations ? [{ key: 'cmdb' as const, label: t('cmdb_tab') }] : []),
     ...(current.advanced_view_enabled && current.show_debug_tools ? [{ key: 'debug' as const, label: t('debug_tab') }] : []),
   ]
+
+  // Keep the first navigation level deliberately small. The contextual second
+  // level surfaces related settings without making every technical section
+  // compete for attention in one crowded strip.
+  const settingsNavGroups: { key: string; label: string; sections: SettingsSection[] }[] = [
+    { key: 'general', label: t('system'), sections: ['system', 'features'] },
+    { key: 'network', label: t('network_discovery'), sections: ['network'] },
+    { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'lifecycle', 'notifications'] },
+    { key: 'data', label: t('inventory_tools_title'), sections: ['inventory', 'api', 'backup', 'database', 'cmdb', 'debug'] },
+  ]
+  const visibleNavGroups = settingsNavGroups.map((group) => ({
+    ...group,
+    sections: group.sections.filter((section) => settingSections.some((candidate) => candidate.key === section)),
+  })).filter((group) => group.sections.length > 0)
+  const activeNavGroup = visibleNavGroups.find((group) => group.sections.includes(activeSection)) ?? visibleNavGroups[0]
 
   const featureGroups = [
     {
@@ -1868,17 +1885,38 @@ export default function Settings() {
 
   return (
     <div className="space-y-6">
-      <div className="flex gap-2 overflow-x-auto rounded-xl border border-border bg-surface p-1">
-        {settingSections.map((section) => (
+      <nav aria-label="Settings areas" className="rounded-xl border border-border bg-surface p-2">
+        <div className="flex gap-1 overflow-x-auto">
+        {visibleNavGroups.map((group) => (
           <button
-            key={section.key}
-            onClick={() => setActiveSection(section.key)}
-            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${activeSection === section.key ? 'bg-primary-dim text-primary' : 'text-text-muted hover:text-text-base hover:bg-surface2'}`}
+            key={group.key}
+            onClick={() => setActiveSection(group.sections[0])}
+            aria-label={`Settings area: ${group.label}`}
+            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${activeNavGroup?.key === group.key ? 'bg-primary-dim text-primary' : 'text-text-muted hover:text-text-base hover:bg-surface2'}`}
           >
-            {section.label}
+            {group.label}
           </button>
         ))}
-      </div>
+        </div>
+        {activeNavGroup && activeNavGroup.sections.length > 1 && (
+          <div className="mt-2 flex gap-1 overflow-x-auto border-t border-border pt-2" aria-label={`${activeNavGroup.label} settings`}>
+            {activeNavGroup.sections.map((sectionKey) => {
+              const section = settingSections.find((candidate) => candidate.key === sectionKey)
+              if (!section) return null
+              return (
+                <button
+                  key={section.key}
+                  onClick={() => setActiveSection(section.key)}
+                  aria-label={`Settings section: ${section.label}`}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${activeSection === section.key ? 'bg-surface2 text-text-base shadow-sm' : 'text-text-subtle hover:bg-surface2 hover:text-text-muted'}`}
+                >
+                  {section.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </nav>
 
       {/* ── SYSTEM ────────────────────────────────────────────────────────── */}
       {activeSection === 'system' && (

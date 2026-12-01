@@ -88,6 +88,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Validate dashboard filters by field type, preserve exact/literal text matching,
   handle empty values consistently and normalize editor date input to UTC.
 - Keep routine settings focused, with advanced modules enabled under Features.
+- Group Settings into four primary areas with contextual sub-navigation, so
+  operational, lifecycle, integration and diagnostic controls stay reachable
+  without competing in one crowded strip.
 
 ### Upgrade notes
 

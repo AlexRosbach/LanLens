@@ -1,6 +1,6 @@
 # Custom dashboards
 
-Enable **Settings → Features → Custom dashboards** to create saved,
+Enable **Settings → System → Features & advanced → Custom dashboards** to create saved,
 filter-driven device dashboards. Filters are evaluated server-side against the
 documented device inventory fields. A dashboard can choose its own list columns
 and return between 1 and 5,000 matching devices.

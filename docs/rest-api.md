@@ -8,7 +8,7 @@ examples, and [n8n examples](n8n-examples.md) for importable workflows.
 
 ## Enable access and issue a token
 
-1. Sign in, open **Settings → Features**, enable **REST API** and save.
+1. Sign in, open **Settings → System → Features & advanced**, enable **REST API** and save.
 2. Open **Settings → API & integrations**. Name the token, for example
    `n8n inventory`, and choose its expiry.
 3. Keep the default inventory-reading permission. Select scan permission only

@@ -4,7 +4,7 @@ LanLens discovers virtualization inventory directly from a configured VMware end
 
 ## Setup and supported endpoints
 
-1. Enable Advanced View and **Settings → Features → VMware**.
+1. Enable Advanced View and **Settings → System → Features & advanced → VMware**.
 2. Open **Deep Scan → VMware** and save the HTTPS origin, username and password.
 3. Test the connection, select inventory fields and mappings, then start discovery.
 

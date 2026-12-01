@@ -1,6 +1,6 @@
 # Applications inventory and i-doit catalog
 
-Enable Advanced View and Applications in **Settings → Features → Inventory and
+Enable Advanced View and Applications in **Settings → System → Features & advanced → Inventory and
 CMDB**, then save. Open Applications from the sidebar. The inventory reads the
 latest successful `installed_software` observation per active, non-ignored device,
 including agents and Deep Scan. A subsequent unrelated or failed scan does not
