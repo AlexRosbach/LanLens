@@ -29,6 +29,21 @@ class User(Base):
     device_views = relationship("DeviceView", back_populates="user", cascade="all, delete-orphan")
 
 
+class RestApiToken(Base):
+    __tablename__ = "rest_api_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(128), nullable=False)
+    token_prefix = Column(String(32), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    scopes_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+
 class Device(Base):
     __tablename__ = "devices"
 
@@ -504,6 +519,32 @@ class IdoitDeviceSync(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     device = relationship("Device", back_populates="idoit_sync")
+
+
+class IdoitApplicationCatalog(Base):
+    """Last observed, target-scoped catalog match for an installed product title."""
+    __tablename__ = "idoit_application_catalog"
+
+    name_key = Column(String(64), primary_key=True)
+    name = Column(String(255), nullable=False)
+    source_fingerprint = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, default="unknown")
+    object_id = Column(String(64), nullable=True)
+    checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class IdoitApplicationAssignment(Base):
+    """An individual application/version outcome, never the device-wide result."""
+    __tablename__ = "idoit_application_assignments"
+
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    application_key = Column(String(64), primary_key=True)
+    version_key = Column(String(64), primary_key=True)
+    source_fingerprint = Column(String(64), nullable=False)
+    device_object_id = Column(String(64), nullable=False)
+    application_object_id = Column(String(64), nullable=True)
+    status = Column(String(16), nullable=False, default="unknown")
+    checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class IdoitSyncLog(Base):

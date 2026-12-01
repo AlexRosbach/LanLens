@@ -834,6 +834,7 @@ class ServerUrlSettings(BaseModel):
 
 
 class UiSettings(BaseModel):
+    rest_api_enabled: Optional[bool] = None
     show_vsphere: Optional[bool] = None
     show_applications_nav: Optional[bool] = None
     advanced_view_enabled: bool = False
@@ -874,6 +875,7 @@ class PortRangeScanRequest(BaseModel):
 
 
 class AllSettings(BaseModel):
+    rest_api_enabled: bool = False
     show_vsphere: bool = False
     show_applications_nav: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"

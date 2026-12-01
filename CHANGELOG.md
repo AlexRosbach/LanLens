@@ -1,127 +1,107 @@
 # Changelog
 
-## 1.7.0 — Build 20261130.0017
+User-facing changes are grouped by release. Changes in 1.7.0 are compared with
+[the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-### Agent management and centrally requested updates
+## 1.7.0 — Unreleased
 
-- Implement the approved Windows tray with Status, Settings and Logs, manual
-  synchronization, weekday/time or interval schedules, local/central ownership,
-  and a protected administrator flow for changing the HTTPS target server.
-- Add the Linux settings wizard, nonsecret status/JSON output, dedicated manual
-  sync with optional completion wait, and filtered/following local logs. Control
-  commands operate on the existing daemon and do not start overlapping scans.
-- Validate and save a replacement registration before retiring the old server
-  connection; keep credentials out of user settings, command lines and logs.
-- Show actual reported schedule ownership in LanLens for both platforms, and
-  prevent ineffective central edits while an endpoint is managed locally.
-- Add per-device update requests, installed/available version and progress,
-  fixed SHA-256-verified packages, preserved enrollment/settings and rollback.
-  A separate minute control poll delivers requests even with weekly inventory.
-- Document the one-time local upgrade needed by older agents, subsequent central
-  updates, native Windows controls, Linux commands and failure recovery.
+### New: Applications inventory and i-doit catalog visibility
 
-## 1.7.0 — Build 20261130.0016
+- Browse installed applications across the inventory, group them by application
+  or device, and drill down to individual versions and installations.
+- Combine application, publisher, version, architecture, device, device-class
+  and collection-source filters.
+- See whether an application exists in the configured i-doit catalog, filter by
+  catalog status, and refresh the catalog comparison without creating objects
+  or synchronizing device assignments. Catalog membership and successful device
+  synchronization are shown separately.
+- Use application catalog status in saved Custom Dashboard filters and columns,
+  and retrieve the same information through the REST API.
 
-### Reliability and completed inventory workflows
+### New: Linux Agent and central agent updates
 
-- Correct agent report acknowledgements at the HTTP boundary, preserve stable
-  Linux identities, apply Windows schedule changes independently of the
-  interval, and repair tray permissions, update/rollback and uninstall handling.
-- Replace inherited and explicit unsafe Windows installation grants, reject
-  linked owned paths, keep launcher access usable for standard users, and
-  calculate both agents' weekly delays across daylight-saving transitions.
-- Preserve existing software inventory when collection fails or exceeds
-  package/output limits, instead of treating a partial snapshot as removals.
-- Reject Linux enrollment/report redirects, redact credentials from status and
-  diagnostics, bound collector execution/output, rotate local logs, and complete
-  Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory integration.
-- Make VMware weekday schedules durable across scheduler ticks and restarts,
-  use the configured server timezone with explicit DST handling, support fresh
-  configurations, and retire obsolete automatically managed VM host links.
-- Add standalone ESXi SOAP inventory, older-vCenter SOAP disk identity/custom
-  attribute fallback, and vCenter tag/category discovery and guarded mapping.
-- Keep VMware CPU assignments stable across vCPU resizing, coalesce compatible
-  software aliases, and parse container images/versions before i-doit matching.
-- Report failed, partial and skipped i-doit jobs accurately. Device status now
-  uses clear labels and collapsible details; intentional skips are neutral,
-  warnings are amber, and actual synchronization/configuration errors remain red.
-- Validate dashboard rules before storage, enforce field-specific operators,
-  implement exact application/list semantics and literal text matching, and
-  normalize local date input to UTC.
-- Add HTTP, reconciliation, migration, Windows lifecycle/runtime and browser
-  regression coverage. The complete Playwright suite is now a required workflow
-  step before Docker validation/publication.
+- Install a Linux outbound inventory agent for software, operating system,
+  hardware and supported container/virtualization inventory over HTTPS.
+- Manage Linux agent settings, server connection, synchronization and logs from
+  the CLI; choose intervals or weekdays and a time.
+- Request Windows and Linux agent updates per device from LanLens. View the
+  installed/available version and update progress. Updates preserve registration
+  and settings, verify package contents and support rollback after a failed
+  installation.
 
-The Windows settings/log window and Linux interactive settings/sync commands
-were reviewed as a mockup in this build and implemented in build 20261130.0017.
+### Improved: Windows Agent management
 
-## 1.7.0 — Build 20261130.0014
+- Manage the existing Windows Agent from native tray **Status**, **Settings**
+  and **Logs** views, with connection testing and manual synchronization.
+- Change the target server, choose local or central schedule management and use
+  interval or weekday/time schedules. Server changes preserve the working
+  registration until the replacement connection has been saved successfully.
+- See the agent's reported schedule and owner in LanLens. Locally managed
+  schedules are clearly identified.
+- Rerun the installer to update or repair an existing installation, and remove
+  the agent through Windows Settings.
 
-### Changed
-- Custom Dashboards now use the full workspace width: saved views are a compact horizontal strip and wide result tables can be scrolled horizontally.
-- Settings now start in a focused homelab mode. Advanced navigation for automation, lifecycle, inventory, database, integrations and diagnostics appears only after enabling Advanced View.
+### New: VMware discovery
 
-## 1.7.0 — Build 20261130.0013
+- Discover vCenter and standalone ESXi hosts, virtual machines, virtual disks,
+  custom attributes and vCenter tag categories without guest credentials.
+- Match VMware observations to existing devices conservatively; conflicting
+  identities remain separate from confirmed device associations.
+- Prefer valid VMware CPU, memory and disk data while retaining guest inventory
+  as fallback and exposing the original collection sources.
+- Map selected custom attributes and tag categories into documentation fields.
+  Optionally import or write an i-doit SYSID through a selected custom attribute.
+- Schedule VMware discovery by interval or weekdays/time.
 
-### Inventory, CMDB and virtualization
+### New: saved Custom Dashboards
 
-- Added an opt-in **Custom dashboards** module: build safe, Jira-style device
-  filters across documented inventory fields, preview the result, and save both
-  reusable queries and dashboards. The module is disabled by default under
-  Settings → Features.
-- Custom dashboards can now choose visible list columns, filter i-doit SYSIDs
-  and installed applications, return up to 5,000 results, and be read by n8n
-  and other clients through the existing read-only Bearer API token.
+- Create reusable device filters and saved dashboards with selected columns,
+  application filters, i-doit SYSIDs and up to 5,000 results.
+- Find devices by application catalog membership and retrieve saved views through
+  the REST API for integrations such as n8n.
 
-- Show compact Windows agent Operating System findings in collapsed Deep Scan
-  cards rather than presenting a false empty state.
-- Restrict SNMP port statistics to devices configured as enabled SNMP switch
-  targets, and hide an empty VM host-assignment section when no hypervisor is
-  available to link.
-- Keep device-list queries bounded while exposing the enabled SNMP-switch state.
+### Improved: REST API and integrations
 
-- Populate the i-doit Operating System assignment's Application Variant and
-  Version fields for Windows Server editions. Existing edition-specific OS
-  objects are reused safely when a catalog has no canonical product object;
-  caption-only observations use the documented Server release year.
-- Corrected i-doit Operating System matching for named Windows Server editions
-  when WMI adds a technical NT build suffix, without weakening edition matching.
-- Added a dedicated **Applications** inventory view with grouping, filtering and
-  drill-down to versioned installations; the device Deep Scan keeps its focused
-  Applications tab.
-- Added conservative vCenter/vSphere inventory discovery, device reconciliation,
-  disk identities, optional custom-attribute mapping, scheduled collection and
-  opt-in i-doit SYSID annotation read/write support.
-- Strengthened i-doit reconciliation, HTTPS/TLS controls and diagnostics; missing
-  Application matches are summarized on the device while detailed resolutions
-  remain in the sync log.
+- Generate named integration tokens in **Settings → API & integrations**, choose
+  an expiry and permissions, view last use, and revoke individual tokens.
+- Enable or disable external token access under **Settings → Features**.
+- Read inventory through scoped API tokens; grant scan-trigger permission
+  separately when an automation needs to start an existing scan workflow.
+- Discover supported integration calls, parameters and JSON response schemas.
+- Add REST API and n8n guides, complete call references, expected JSON responses,
+  error handling, pagination and importable workflow examples to the Wiki.
 
-### Agents and security
+### Fixes and usability
 
-- Ensured Windows outbound agents explicitly negotiate TLS 1.2 when reporting
-  from the LocalSystem service account; explicit untrusted-certificate mode
-  continues to bypass certificate validation as documented and now logs the
-  underlying TLS failure detail when transport negotiation fails.
-- Extended outbound Windows and Linux agents to report the same structured
-  inventory categories as WinRM/SSH Deep Scan, including installed software and
-  supported local audit data.
-- Linux agents now support the same interval or weekday/time reporting plans as
-  Windows agents, run one inventory report immediately after installation, and
-  apply later schedule changes received from LanLens. `lanlens-agent status`,
-  `restart`, and `logs` provide local service visibility.
-- Added explicit certificate pinning or explicitly approved certificate trust for
-  the Windows installer and report channel, with hardened enrollment, rate and
-  payload limits.
-- Hardened MCP privacy filtering and clarified that user-entered inventory text
-  can remain sensitive even when dedicated credential fields are excluded.
+- Export the full accepted software inventory to i-doit instead of silently
+  stopping after the first 500 application/version assignments.
+- Preserve the last software observation when collection fails or exceeds the
+  accepted inventory limits.
+- Distinguish skipped, partial and failed i-doit synchronization. Intentional
+  skips have neutral styling, warnings are amber and actual errors remain red.
+- Keep VMware CPU assignments stable across virtual CPU changes, merge compatible
+  software aliases and match container images without creating catalog objects.
+- Apply agent schedule changes reliably, handle daylight-saving transitions,
+  preserve enrollment identity and harden installation permissions and recovery.
+- Keep VMware schedules across restarts, retire obsolete automatically managed
+  host links and retain support for older endpoints through SOAP compatibility.
+- Validate dashboard filters by field type, preserve exact/literal text matching,
+  handle empty values consistently and normalize editor date input to UTC.
+- Keep routine settings focused, with advanced modules enabled under Features.
 
-### Operations and quality
+### Upgrade notes
 
-- Added diagnostic notifications and bounded, credential-free vSphere logs.
-- Added CI/CD validation for backend, frontend, MCP, agents, source security and
-  scanned multi-architecture Docker publication with provenance artifacts.
-- Added regression coverage for application inventory, vSphere reconciliation,
-  i-doit assignments and legacy database upgrades.
+- Keep the persistent data volume and back it up before replacing the container.
+  Database migrations run automatically on startup.
+- Windows agents installed from an older release need one local installer run
+  before they can receive subsequent updates from LanLens. Active registration
+  and inventory are retained. The Linux Agent is new in this release.
+- Enable Applications, Custom Dashboards, VMware and the REST API as needed in
+  Features. Existing environment-based API token configuration remains supported;
+  the REST API feature switch also controls that token's access.
+- Switching preferred hardware to VMware does not guess which old guest memory
+  or disk entries can be deleted from i-doit. Review existing category rows when
+  changing sources.
 
 ## 1.6.1 — Build 20261123.0004
 
@@ -130,11 +110,7 @@ were reviewed as a mockup in this build and implemented in build 20261130.0017.
 - Improved i-doit operating-system reconciliation against existing OS objects and corrected exported drive capacities to GB.
 - Synchronize discovered software as versioned assignments to existing i-doit Application objects.
 
-All notable changes to this project should be documented in this file.
-
-## Unreleased
-
-### 1.6.1
+### Additional changes
 
 - Improved i-doit OS-object matching for harmless vendor, Linux/LTS, edition
   and point-release title differences while refusing ambiguous matches. Drive
@@ -195,7 +171,7 @@ All notable changes to this project should be documented in this file.
   1.6.1 workflows. The MCP companion adds only MIT- and Apache-2.0-licensed
   runtime dependencies, documented in the third-party notices.
 
-### 1.6.0
+## 1.6.0
 
 ### New Features
 - Added multi-select and bulk deletion to the device dashboard so accidental

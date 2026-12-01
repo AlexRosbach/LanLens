@@ -74,6 +74,13 @@ def _has_unique_device_views_constraint(conn) -> bool:
 
 
 def migrate():
+    # init_db normally creates new tables; direct upgrade invocations also work.
+    from backend.models import RestApiToken
+    RestApiToken.__table__.create(bind=engine, checkfirst=True)
+    # New evidence tables use dialect-aware, idempotent DDL on every supported DB.
+    from backend.models import IdoitApplicationAssignment, IdoitApplicationCatalog
+    IdoitApplicationCatalog.__table__.create(bind=engine, checkfirst=True)
+    IdoitApplicationAssignment.__table__.create(bind=engine, checkfirst=True)
     with engine.connect() as conn:
         if _table_exists(conn, "vsphere_connections"):
             if not _column_exists(conn, "vsphere_connections", "verify_tls"):

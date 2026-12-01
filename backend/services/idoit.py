@@ -42,7 +42,7 @@ from .diagnostic_notifications import queue_diagnostic, application_failure_mess
 
 logger = logging.getLogger(__name__)
 idoit_sync_lock = asyncio.Lock()
-CATEGORY_SYNC_REVISION = 4
+CATEGORY_SYNC_REVISION = 5
 VMWARE_CPU_TITLE = "Virtual CPU [LanLens VMware]"
 VMWARE_CPU_SOURCE = "Source: LanLens VMware CPU inventory"
 
@@ -1201,7 +1201,7 @@ def _operating_system_assignment(raw: Any, kernel_version: Optional[str] = None)
 
 
 def _software_assignments(findings: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
-    """Extract a bounded, de-duplicated software inventory for i-doit links.
+    """Extract the complete accepted, de-duplicated inventory for i-doit links.
 
     The product title is resolved against an Application object, while the
     detected version stays on the host's Application assignment.  This mirrors
@@ -1222,9 +1222,9 @@ def _software_assignments(findings: dict[str, dict[str, Any]]) -> list[dict[str,
             assignment["assigned_version"] = version
         if publisher:
             assignment["description"] = f"Publisher: {publisher}"
+        # parse_software already enforces the shared collector limit. A second,
+        # smaller limit would silently omit accepted applications from i-doit.
         result.append(assignment)
-        if len(result) >= 500:
-            break
     return result
 
 
@@ -3786,6 +3786,9 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         unmatched_application_titles: list[str] = []
         application_failures: list[dict] = []
         application_names: dict[tuple, list[str]] = {}
+        application_resolutions: dict[str, dict[str, Any]] = {}
+        assignment_entries: list[dict[str, Any]] = []
+        assignment_results: list[dict[str, Any]] = []
         for application in applications:
             if not isinstance(application, dict) or not application.get("title"):
                 continue
@@ -3795,6 +3798,8 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             if cache_key not in application_cache:
                 application_cache[cache_key] = await client.resolve_application(title, create_missing=allow_create)
             resolution = application_cache[cache_key]
+            if not application.get("container"):
+                application_resolutions[title] = resolution
             application_details.append(resolution)
             application_id = resolution.get("object_id")
             if application_id:
@@ -3881,6 +3886,9 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     clean_global=category == "C__CATG__GLOBAL" and global_category.get("description") is None, **category_kwargs)
             else:
                 category_results = [await client.save_category_best_effort(object_id, category, entry) for entry in valid_entries]
+            if category == "C__CATG__APPLICATION":
+                assignment_entries = valid_entries
+                assignment_results = category_results
             for index, result in enumerate(category_results):
                 if category == "C__CATG__APPLICATION" and index < len(valid_entries) and result.get("status") in {"failed", "ambiguous", "partial", "verification_failed"}:
                     entry = valid_entries[index]
@@ -3906,6 +3914,11 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             details["category_save_counts"][category] = {key: counts[key] for key in ("created", "updated", "unchanged", "ambiguous", "failed")}
             if category in {"C__CATG__APPLICATION", "C__CATG__DRIVE"}:
                 details["drive_save_counts" if category == "C__CATG__DRIVE" else "application_save_counts"] = dict(counts)
+
+        # A device-wide success cannot establish that each application synced.
+        from .idoit_application_status import record_sync_evidence
+        record_sync_evidence(db, device, config, application_resolutions, assignment_entries, assignment_results)
+        db.commit()
 
         sysid = await client.object_sysid(object_id)
         if sysid:

@@ -36,6 +36,7 @@ from ..services.scheduler import update_interval, update_ping_monitor_schedule, 
 from ..services.scanner import _detect_host_network, _network_host_bounds
 from ..services.scan_targets import parse_additional_scan_targets
 from ..services.settings_helpers import get_scan_interval_minutes
+from ..services.api_tokens import rest_api_enabled
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -90,7 +91,7 @@ SETTING_KEYS = [
     "advanced_view_enabled", "show_cmdb_integrations", "show_services_nav", "show_applications_nav", "show_dhcp_monitor_nav", "show_network_topology_nav",
     "show_plugin_api", "show_passive_discovery", "show_mdns_discovery", "show_ssdp_discovery",
     "show_tls_checks", "show_ping_history", "show_os_inference", "show_build_info", "show_debug_tools", "debug_log_level",
-    "show_custom_dashboards",
+    "show_custom_dashboards", "rest_api_enabled",
 ]
 
 
@@ -281,6 +282,7 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
         show_cmdb_integrations=_get(db, "show_cmdb_integrations", "false") == "true",
         show_services_nav=_get(db, "show_services_nav", "false") == "true",
         show_applications_nav=_get(db, "show_applications_nav", "false") == "true",
+        rest_api_enabled=rest_api_enabled(db),
         show_vsphere=bool((vsphere := db.get(VsphereConnection, 1)) and vsphere.enabled),
         show_dhcp_monitor_nav=_get(db, "show_dhcp_monitor_nav", "false") == "true",
         show_network_topology_nav=_get(db, "show_network_topology_nav", "false") == "true",
@@ -588,6 +590,8 @@ async def update_ui_settings(
     _set(db, "show_services_nav", "true" if data.show_services_nav else "false")
     if data.show_applications_nav is not None:
         _set(db, "show_applications_nav", "true" if data.show_applications_nav else "false")
+    if data.rest_api_enabled is not None:
+        _set(db, "rest_api_enabled", "true" if data.rest_api_enabled else "false")
     _set(db, "show_dhcp_monitor_nav", "true" if data.show_dhcp_monitor_nav else "false")
     _set(db, "show_network_topology_nav", "true" if data.show_network_topology_nav else "false")
     _set(db, "show_plugin_api", "true" if data.show_plugin_api else "false")

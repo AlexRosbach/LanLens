@@ -16,6 +16,9 @@ Supported special fields include:
 - **i-doit SYSID** — the SYSID stored on the linked LanLens device.
 - **Installed application** — software from the latest successful Deep Scan or
   inventory-agent software observation.
+- **Application i-doit catalog** — counts and filters for `present`, `missing`,
+  `ambiguous` and `unknown` catalog membership, separate from the device's
+  overall synchronization indicator.
 
 ## Filter behavior and limits
 
@@ -27,6 +30,15 @@ installed-application name comparisons are case-insensitive. Exact and list
 comparisons on other text fields preserve case. `%` and `_` are ordinary text
 rather than wildcard operators. Negative rules also include devices where that
 field or application observation is absent.
+
+The catalog field supports `is`, `is_not` and `in`. A positive application-name
+filter and a catalog-status filter must match the **same installation**: a device
+with Firefox present and Chrome missing does not match Firefox + missing.
+`is_not: missing` excludes a device if any matching application is missing.
+Devices without a software observation do not match a catalog rule. The optional
+catalog column counts unique application/version/architecture installations in
+each state, including all current software on the device. Its API value is an
+object such as `{"present": 12, "missing": 3, "ambiguous": 0, "unknown": 1}`.
 
 Numeric fields accept integer comparisons and comma-separated integer lists.
 Date fields accept date/time comparisons, with the editor displaying local time
@@ -42,14 +54,12 @@ invalid rules return HTTP 422 and are not persisted.
 
 ## Read-only API (n8n)
 
-LanLens' persistent API token can read a saved dashboard. Configure a token of
-at least 32 characters with `LANLENS_API_TOKEN` and keep
-`LANLENS_API_TOKEN_READ_ONLY=true` (the default). Then use an HTTP Request node
-in n8n:
+Enable the REST API under Features and create a token with `inventory:read` in
+Settings → API & integrations. Then use an HTTP Request node in n8n:
 
 ```text
 GET https://lanlens.example/api/dashboards/<dashboard-id>/preview?limit=5000
-Authorization: Bearer <LANLENS_API_TOKEN>
+Authorization: Bearer <token>
 ```
 
 The response contains aggregate counts, the saved dashboard's selected column
@@ -58,3 +68,8 @@ columns. The same token can list dashboards with `GET /api/dashboards`.
 
 The API never accepts SQL or arbitrary query expressions: saved filters use a
 validated field/operator/value structure only.
+
+`limit` is a result ceiling, not page size: this endpoint has no offset. Compare
+`devices.length` with the returned `total`; if total exceeds 5,000, use narrower
+saved filters and retrieve each partition. See the [API guide](rest-api.md),
+[call reference](rest-api-reference.md) and [n8n examples](n8n-examples.md).

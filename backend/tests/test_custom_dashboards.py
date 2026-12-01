@@ -2,6 +2,7 @@ import os
 import json
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-custom-dashboards-123456")
 
@@ -94,6 +95,62 @@ class CustomDashboardHttpTests(unittest.TestCase):
         for value in ("1, 2", [1, 2], ["1", "2"]):
             with self.subTest(value=value):
                 self.assertEqual(self.ids(self.preview("id", "in", value)), {1, 2})
+
+    def test_application_name_and_catalog_status_match_the_same_installation(self):
+        observations = {
+            1: [{"name": "Example Runtime", "catalog_status": "present"},
+                {"name": "Other Application", "catalog_status": "missing"}],
+            2: [{"name": "Example Runtime Agent", "catalog_status": "missing"}],
+        }
+        with patch("backend.routers.dashboards.application_catalog_rows", return_value=observations):
+            rules = [
+                {"field": "application", "operator": "is", "value": "Example Runtime"},
+                {"field": "application_idoit_catalog", "operator": "is", "value": "missing"},
+            ]
+            self.assertEqual(self.ids(self.client.post("/api/dashboards/preview", json=rules)), set())
+            rules[0]["operator"] = "contains"
+            self.assertEqual(self.ids(self.client.post("/api/dashboards/preview", json=rules)), {2})
+
+    def test_catalog_negative_filter_excludes_mixed_devices_and_empty_inventory(self):
+        observations = {
+            1: [{"name": "Example Runtime", "catalog_status": "present"},
+                {"name": "Other Application", "catalog_status": "missing"}],
+            2: [{"name": "Example Runtime Agent", "catalog_status": "present"}],
+        }
+        with patch("backend.routers.dashboards.application_catalog_rows", return_value=observations):
+            self.assertEqual(self.ids(self.preview("application_idoit_catalog", "is_not", "missing")), {2})
+            self.assertEqual(self.ids(self.preview("application_idoit_catalog", "is", "unknown")), set())
+
+    def test_catalog_column_preserves_unknown_and_counts_unique_installations(self):
+        observation = {"name": "Example Runtime", "publisher": "Example", "version": "1.0",
+                       "architecture": "amd64", "catalog_status": "present"}
+        observations = {1: [observation, dict(observation),
+                            {**observation, "version": "2.0", "catalog_status": "unknown"}]}
+        with patch("backend.routers.dashboards.application_catalog_rows", return_value=observations):
+            response = self.client.post("/api/dashboards/preview?columns=application_idoit_catalog", json=[])
+            self.assertEqual(response.status_code, 200, response.text)
+            devices = {row["id"]: row for row in response.json()["devices"]}
+            self.assertEqual(devices[1]["values"]["application_idoit_catalog"],
+                             {"present": 1, "missing": 0, "ambiguous": 0, "unknown": 1})
+            self.assertEqual(devices[3]["values"]["application_idoit_catalog"],
+                             {"present": 0, "missing": 0, "ambiguous": 0, "unknown": 0})
+
+    def test_catalog_filter_validates_enums_and_is_available_to_saved_dashboards(self):
+        self.assertEqual(self.preview("application_idoit_catalog", "contains", "present").status_code, 422)
+        self.assertEqual(self.preview("application_idoit_catalog", "is", "synced").status_code, 422)
+        self.assertEqual(self.preview("application_idoit_catalog", "in", ["missing", "invalid"]).status_code, 422)
+        response = self.client.post("/api/dashboards", json={
+            "name": "Applications missing from i-doit",
+            "filters": [{"field": "application_idoit_catalog", "operator": "in", "value": ["missing", "ambiguous"]}],
+            "columns": ["application_idoit_catalog"],
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        saved = self.client.get(f"/api/dashboards/{response.json()['id']}")
+        self.assertEqual(saved.json()["filters"], response.json()["filters"])
+        fields = self.client.get("/api/dashboards/fields").json()["fields"]
+        catalog = next(row for row in fields if row["key"] == "application_idoit_catalog")
+        self.assertEqual(catalog["type"], "enum")
+        self.assertEqual(catalog["values"], ["present", "missing", "ambiguous", "unknown"])
 
     def test_invalid_operators_and_values_are_rejected_before_save(self):
         rules = [

@@ -1,15 +1,17 @@
+import asyncio
 import csv
 import io
 import json
 from datetime import datetime, timedelta
 from typing import Any, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
-from ..database import get_db
+from ..database import get_db, SessionLocal
 from ..models import Device, DeviceChangeEvent, DeviceHostRelationship, DeviceIgnoreRule, PassiveDiscoveryObservation, Segment, Service, Setting, User
 from ..schemas import (
     DeviceIgnoreRuleCreate,
@@ -186,6 +188,8 @@ def get_applications(
     architecture: str = Query("", max_length=200),
     device_class: str = Query("", max_length=200),
     source: str = Query("", max_length=200),
+    catalog_status: str = Query("", pattern="^(|present|missing|ambiguous|unknown)$"),
+    sync_status: str = Query("", pattern="^(|synced|partial|not_synced|error|unknown)$"),
     group_by: str = Query("application", pattern="^(application|device)$"),
     selected_device_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
@@ -197,7 +201,67 @@ def get_applications(
                                    application_id=application_id, device=device, application=application,
                                    publisher=publisher, version=version, architecture=architecture,
                                    device_class=device_class, source=source, group_by=group_by,
-                                   selected_device_id=selected_device_id)
+                                   selected_device_id=selected_device_id,
+                                   catalog_status=catalog_status, sync_status=sync_status)
+
+
+_catalog_refresh_jobs: dict[str, dict[str, Any]] = {}
+_catalog_refresh_tasks: set = set()
+
+
+def _require_application_catalog(db):
+    if not is_advanced_feature_enabled(db, "show_applications_nav"):
+        raise HTTPException(status_code=403, detail="Software inventory is disabled")
+    if not is_advanced_feature_enabled(db, "show_cmdb_integrations"):
+        raise HTTPException(status_code=403, detail="CMDB integrations are disabled")
+    from ..services.idoit import get_config
+    from ..services.idoit_application_status import configured
+    if not configured(get_config(db)):
+        raise HTTPException(status_code=400, detail="Configure and enable i-doit first")
+
+
+async def _run_catalog_refresh(job_id):
+    from ..services.idoit_application_status import refresh_application_catalog
+    job = _catalog_refresh_jobs[job_id]
+    try:
+        with SessionLocal() as db:
+            _require_application_catalog(db)
+            job["status"] = "running"
+            result = await refresh_application_catalog(db)
+            job.update(result)
+    except asyncio.CancelledError:
+        job["status"] = "failed"
+        raise
+    except Exception:
+        # A failed job never exposes credentials, URLs or upstream response text.
+        job["status"] = "failed"
+
+
+@router.post("/applications/refresh-catalog", status_code=202)
+async def refresh_application_catalog(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    _require_application_catalog(db)
+    for job in _catalog_refresh_jobs.values():
+        if job["status"] in {"queued", "running"}:
+            return {"job_id": job["job_id"], "status": job["status"]}
+    while len(_catalog_refresh_jobs) >= 8:
+        _catalog_refresh_jobs.pop(next(iter(_catalog_refresh_jobs)))
+    job_id = uuid4().hex
+    _catalog_refresh_jobs[job_id] = {"job_id": job_id, "status": "queued", "checked": 0,
+                                    "counts": {key: 0 for key in ("present", "missing", "ambiguous", "unknown")},
+                                    "checked_at": None}
+    task = asyncio.create_task(_run_catalog_refresh(job_id))
+    _catalog_refresh_tasks.add(task)
+    task.add_done_callback(_catalog_refresh_tasks.discard)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@router.get("/applications/catalog-refresh/{job_id}")
+def catalog_refresh_status(job_id: str, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    _require_application_catalog(db)
+    job = _catalog_refresh_jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Catalog refresh not found or backend restarted")
+    return dict(job)
 
 
 @router.get("/topology", response_model=TopologyResponse)

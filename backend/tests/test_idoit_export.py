@@ -424,6 +424,32 @@ class IdoitExportCsvTest(unittest.TestCase):
         finally:
             db.close()
 
+    def test_payload_exports_all_accepted_applications_beyond_500(self):
+        db = self.Session()
+        try:
+            device = Device(mac_address="02:00:00:00:50:01", hostname="package-host")
+            db.add(device)
+            db.flush()
+            run = DeepScanRun(device_id=device.id, profile="linux_agent", status="done")
+            db.add(run)
+            db.flush()
+            packages = [{"name": f"example-package-{index:04d}", "version": "1.0"}
+                        for index in range(2000)]
+            db.add(DeepScanFinding(
+                device_id=device.id, run_id=run.id, finding_type="software",
+                key="installed_software", value_json=json.dumps(packages),
+            ))
+            db.commit()
+
+            applications = device_payload(device, get_config(db), db)["applications"]
+            self.assertEqual(len(applications), 2000)
+            self.assertEqual(applications[500]["title"], "example-package-0500")
+            self.assertEqual(applications[-1], {
+                "title": "example-package-1999", "assigned_version": "1.0",
+            })
+        finally:
+            db.close()
+
     def test_payload_accepts_single_software_object_and_linux_package_rows(self):
         from backend.services.idoit import _software_assignments
         def extract(value):

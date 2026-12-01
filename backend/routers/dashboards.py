@@ -29,7 +29,7 @@ from ..schemas import (
     SavedDeviceQueryUpdate,
 )
 from ..services.dns_names import device_display_name
-from ..services.software_inventory import parse_software
+from ..services.software_inventory import application_catalog_rows, parse_software
 from ..services.settings_helpers import is_advanced_feature_enabled
 
 router = APIRouter(prefix="/api/dashboards", tags=["dashboards"])
@@ -53,13 +53,16 @@ _BOOLEAN_FIELDS = {
 }
 _NUMBER_FIELDS = {"id": Device.id, "segment_id": Device.segment_id}
 _DATE_FIELDS = {"first_seen": Device.first_seen, "last_seen": Device.last_seen, "archived_at": Device.archived_at}
-_SPECIAL_FIELDS = {"idoit_sysid", "application"}
+_SPECIAL_FIELDS = {"idoit_sysid", "application", "application_idoit_catalog"}
+_CATALOG_STATES = ("present", "missing", "ambiguous", "unknown")
 _DISPLAYABLE_FIELDS = set(_STRING_FIELDS) | set(_BOOLEAN_FIELDS) | set(_NUMBER_FIELDS) | set(_DATE_FIELDS) | _SPECIAL_FIELDS
 _TEXT_OPERATORS = {"is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "is_empty", "is_not_empty", "in"}
 _ORDERED_OPERATORS = {"is", "is_not", "gt", "gte", "lt", "lte", "is_empty", "is_not_empty"}
 
 
 def _operators_for(field: str) -> set[str]:
+    if field == "application_idoit_catalog":
+        return {"is", "is_not", "in"}
     if field in _BOOLEAN_FIELDS:
         return {"is", "is_not"}
     if field in _NUMBER_FIELDS:
@@ -149,6 +152,10 @@ def _as_bool(value: Any) -> bool:
 
 
 def _parsed_value(field: str, value: Any) -> Any:
+    if field == "application_idoit_catalog":
+        if not isinstance(value, str) or value not in _CATALOG_STATES:
+            raise HTTPException(422, detail="Application catalog status must be present, missing, ambiguous or unknown")
+        return value
     if field in _BOOLEAN_FIELDS:
         return _as_bool(value)
     if field in _NUMBER_FIELDS:
@@ -215,6 +222,8 @@ def _application_values(db: Session) -> dict[int, list[str]]:
 
 def _condition(db: Session, rule: DeviceFilterRule):
     _validate_rule(rule)
+    if rule.field == "application_idoit_catalog":
+        return _application_catalog_condition([rule], application_catalog_rows(db))
     if rule.field == "idoit_sysid":
         populated = db.query(IdoitDeviceSync.device_id).filter(
             IdoitDeviceSync.idoit_sysid.is_not(None), IdoitDeviceSync.idoit_sysid != ""
@@ -247,7 +256,49 @@ def _condition(db: Session, rule: DeviceFilterRule):
     return _column_condition(rule.field, column, rule)
 
 
-def _device_column_values(db: Session, devices: list[Device], columns: list[str]) -> dict[int, dict[str, Any]]:
+def _application_name_matches(name: str, rule: DeviceFilterRule) -> bool:
+    candidate = name.casefold()
+    if rule.operator == "is_empty":
+        return not candidate
+    if rule.operator == "is_not_empty":
+        return bool(candidate)
+    terms = _list_values(rule.value) if rule.operator == "in" else [rule.value]
+    terms = [_parsed_value("application", term).casefold() for term in terms]
+    if rule.operator in {"is", "is_not", "in"}:
+        matched = candidate in terms
+    elif rule.operator == "starts_with":
+        matched = any(candidate.startswith(term) for term in terms)
+    elif rule.operator == "ends_with":
+        matched = any(candidate.endswith(term) for term in terms)
+    else:
+        matched = any(term in candidate for term in terms)
+    return not matched if rule.operator in {"is_not", "not_contains"} else matched
+
+
+def _application_catalog_condition(filters: list[DeviceFilterRule], rows: dict[int, list[dict]]):
+    """Keep a named application and its catalog state on the same observation.
+
+    Negative catalog rules exclude devices with a matching application in the
+    excluded state. Devices without software observations do not masquerade as
+    applications with an unknown/missing catalog result.
+    """
+    names = [rule for rule in filters if rule.field == "application"]
+    states = [rule for rule in filters if rule.field == "application_idoit_catalog"]
+    positive = [rule for rule in states if rule.operator != "is_not"]
+    excluded = {rule.value for rule in states if rule.operator == "is_not"}
+    matching = []
+    for device_id, applications in rows.items():
+        candidates = [row for row in applications
+                      if all(_application_name_matches(row["name"], rule) for rule in names)]
+        if not candidates or any(row["catalog_status"] in excluded for row in candidates):
+            continue
+        if any(all(row["catalog_status"] in (_list_values(rule.value) if rule.operator == "in" else [rule.value])
+                   for rule in positive) for row in candidates):
+            matching.append(device_id)
+    return Device.id.in_(matching)
+
+
+def _device_column_values(db: Session, devices: list[Device], columns: list[str], catalog_rows=None) -> dict[int, dict[str, Any]]:
     device_ids = [device.id for device in devices]
     sysids = {}
     applications = {}
@@ -256,12 +307,23 @@ def _device_column_values(db: Session, devices: list[Device], columns: list[str]
                   .filter(IdoitDeviceSync.device_id.in_(device_ids)).all()}
     if "application" in columns:
         applications = _application_values(db)
+    if "application_idoit_catalog" in columns and catalog_rows is None:
+        catalog_rows = application_catalog_rows(db, device_ids=device_ids) if device_ids else {}
     result: dict[int, dict[str, Any]] = {}
     for device in devices:
         values: dict[str, Any] = {}
         for column in columns:
             if column == "idoit_sysid": values[column] = sysids.get(device.id)
             elif column == "application": values[column] = ", ".join(applications.get(device.id, [])[:20]) or None
+            elif column == "application_idoit_catalog":
+                counts = {state: 0 for state in _CATALOG_STATES}
+                identities = set()
+                for row in (catalog_rows or {}).get(device.id, []):
+                    identity = tuple(str(row.get(key) or "").casefold() for key in ("name", "publisher", "version", "architecture"))
+                    if identity not in identities:
+                        counts[row["catalog_status"]] += 1
+                        identities.add(identity)
+                values[column] = counts
             elif column == "vendor": values[column] = device.effective_vendor
             else: values[column] = getattr(device, column, None)
         result[device.id] = values
@@ -272,14 +334,20 @@ def _preview(db: Session, filters: list[DeviceFilterRule], columns: list[str] | 
     _validate_filters(filters)
     _columns_json(columns or [])
     query = db.query(Device)
+    catalog_rows = None
+    if any(item.field == "application_idoit_catalog" for item in filters):
+        catalog_rows = application_catalog_rows(db)
+        query = query.filter(_application_catalog_condition(filters, catalog_rows))
     for item in filters:
+        if item.field == "application_idoit_catalog":
+            continue
         query = query.filter(_condition(db, item))
     total = query.count()
     online = query.filter(Device.is_online.is_(True)).count()
     registered = query.filter(Device.is_registered.is_(True)).count()
     devices = query.order_by(Device.last_seen.desc()).limit(limit).all()
     selected_columns = [column for column in (columns or []) if column in _DISPLAYABLE_FIELDS][:20]
-    column_values = _device_column_values(db, devices, selected_columns)
+    column_values = _device_column_values(db, devices, selected_columns, catalog_rows)
     return DashboardPreviewResponse(
         total=total, online=online, offline=total - online, registered=registered,
         devices=[DashboardDeviceResponse(
@@ -302,7 +370,10 @@ def list_filter_fields(db: Session = Depends(get_db), _: User = Depends(get_curr
     ] + [{"key": key, "type": "boolean", "operators": sorted(_operators_for(key))} for key in _BOOLEAN_FIELDS] + [
         {"key": key, "type": "number", "operators": sorted(_operators_for(key))} for key in _NUMBER_FIELDS
     ] + [{"key": key, "type": "date", "operators": sorted(_operators_for(key))} for key in _DATE_FIELDS] + [
-        {"key": key, "type": "text", "operators": sorted(_operators_for(key))} for key in sorted(_SPECIAL_FIELDS)
+        {"key": key, "type": "enum" if key == "application_idoit_catalog" else "text",
+         "operators": sorted(_operators_for(key)),
+         **({"values": list(_CATALOG_STATES)} if key == "application_idoit_catalog" else {})}
+        for key in sorted(_SPECIAL_FIELDS)
     ]}
 
 

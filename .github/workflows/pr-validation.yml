@@ -47,6 +47,8 @@ jobs:
             mcp/package-lock.json
       - run: npm ci && npm run build
         working-directory: frontend
+      - name: Validate importable n8n workflows
+        run: node scripts/validate-n8n-examples.mjs
       - name: Install Chromium and its runtime dependencies
         run: npx playwright install --with-deps chromium
         working-directory: frontend

@@ -16,6 +16,7 @@ import { adminApi } from '../api/admin'
 import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBackupCard } from './InventoryTools'
 import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
+import ApiTokensCard from '../components/settings/ApiTokensCard'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
@@ -451,7 +452,7 @@ export default function Settings() {
   const [passiveCaptureReport, setPassiveCaptureReport] = useState<PassiveDiscoveryCaptureReport | null>(null)
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
-  const [activeSection, setActiveSection] = useState<'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug'>('system')
+  const [activeSection, setActiveSection] = useState<'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'>('system')
   const setAdvancedViewEnabled = useUiSettingsStore((state) => state.setAdvancedViewEnabled)
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
@@ -1604,6 +1605,7 @@ export default function Settings() {
         current.debug_log_level,
         current.show_applications_nav,
         current.show_vsphere,
+        current.rest_api_enabled,
       )
       setAdvancedViewEnabled(current.advanced_view_enabled)
       setShowCmdbIntegrations(current.advanced_view_enabled && current.show_cmdb_integrations)
@@ -1654,6 +1656,7 @@ export default function Settings() {
     { key: 'notifications' as const, label: t('notifications') },
     { key: 'backup' as const, label: t('backup_restore') },
     { key: 'features' as const, label: 'Features & advanced' },
+    ...(current.advanced_view_enabled || current.rest_api_enabled ? [{ key: 'api' as const, label: t('api_settings') }] : []),
     ...(current.advanced_view_enabled ? [
       { key: 'automation' as const, label: t('automation_settings_tab') },
       { key: 'lifecycle' as const, label: t('lifecycle_settings_tab') },
@@ -1777,6 +1780,13 @@ export default function Settings() {
           label: t('vsphere_enable'),
           description: t('vsphere_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_vsphere: checked }),
+        },
+        {
+          key: 'rest-api',
+          checked: current.rest_api_enabled,
+          label: t('api_feature'),
+          description: t('api_feature_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, rest_api_enabled: checked }),
         },
         {
           key: 'plugin-api',
@@ -2061,6 +2071,8 @@ export default function Settings() {
         </div>
       </div>
       )}
+
+      {activeSection === 'api' && <ApiTokensCard onManageFeatures={() => setActiveSection('features')} />}
 
       {/* ── DEBUG ─────────────────────────────────────────────────────────── */}
       {activeSection === 'debug' && (

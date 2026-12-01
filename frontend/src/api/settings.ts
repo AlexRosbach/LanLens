@@ -96,6 +96,7 @@ export interface AllSettings {
   show_dhcp_monitor_nav: boolean
   show_network_topology_nav: boolean
   show_plugin_api: boolean
+  rest_api_enabled: boolean
   show_passive_discovery: boolean
   show_mdns_discovery: boolean
   show_ssdp_discovery: boolean
@@ -132,6 +133,7 @@ function normalizeSettings(data: AllSettings): AllSettings {
     ...data,
     dhcp_ranges: data.dhcp_ranges?.length ? data.dhcp_ranges : legacyRange,
     show_os_inference: data.show_os_inference ?? false,
+    rest_api_enabled: data.rest_api_enabled ?? false,
   }
 }
 
@@ -277,6 +279,7 @@ export const settingsApi = {
     debug_log_level: 'info' | 'warning' | 'error' | 'debug' | 'trace',
     show_applications_nav?: boolean,
     show_vsphere?: boolean,
+    rest_api_enabled?: boolean,
   ) =>
     apiClient.put('/settings/ui', {
       advanced_view_enabled,
@@ -284,6 +287,7 @@ export const settingsApi = {
       show_services_nav,
       show_applications_nav,
       show_vsphere,
+      rest_api_enabled,
       show_dhcp_monitor_nav,
       show_network_topology_nav,
       show_plugin_api,
