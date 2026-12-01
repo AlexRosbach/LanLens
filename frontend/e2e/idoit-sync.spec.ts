@@ -112,7 +112,8 @@ for (const [name, job, message] of [
   test(`bulk i-doit sync reports ${name} honestly`, async ({ page }) => {
     await setup(page, job)
     await page.goto('/settings')
-    await page.getByRole('button', { name: 'CMDB', exact: true }).click()
+    await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
+    await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
     await page.getByRole('button', { name: 'Sync all now', exact: true }).click()
     await expect(page.getByRole('status')).toContainText(message)
     await expect(page.getByRole('button', { name: 'Sync all now', exact: true })).toBeEnabled()

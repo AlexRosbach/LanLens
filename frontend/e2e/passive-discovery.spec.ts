@@ -464,7 +464,8 @@ test('enabling i-doit feature does not load i-doit config before settings are sa
   })
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Features' }).click()
+  await page.getByRole('button', { name: 'Settings area: System' }).click()
+  await page.getByRole('button', { name: 'Settings section: Features & advanced' }).click()
   await page.getByRole('switch', { name: /Enable advanced view/ }).click()
   await page.getByRole('switch', { name: /Show CMDB and i-doit features/ }).click()
   await page.screenshot({ path: `${screenshotDir}/idoit-feature-toggle-before-save.png`, fullPage: true })
@@ -516,7 +517,8 @@ test('settings expose device retention archive and delete controls', async ({ pa
   })
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Lifecycle' }).click()
+  await page.getByRole('button', { name: 'Settings area: Automation' }).click()
+  await page.getByRole('button', { name: 'Settings section: Lifecycle' }).click()
   await expect(page.getByRole('heading', { name: 'Device retention' })).toBeVisible()
   await page.getByText('Archive after inactive days').locator('..').getByRole('spinbutton').fill('14')
   await page.getByText('Delete archived after days').locator('..').getByRole('spinbutton').fill('60')
