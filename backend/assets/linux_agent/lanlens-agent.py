@@ -50,7 +50,7 @@ UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
 AGENT_VERSION = "1.7.0"
-AGENT_BUILD = "20261130.0017"
+AGENT_BUILD = "20261201.0004"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 MAX_CONTROL_BYTES = 16384
@@ -121,7 +121,23 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "Redirect refused", headers, fp)
 
 
-def request_json(url, *, credential=None, payload=None):
+def tls_context(trust_untrusted_certificate=False):
+    """Return the narrowly scoped TLS policy selected for this agent origin."""
+    if type(trust_untrusted_certificate) is not bool:
+        raise ValueError("Invalid certificate trust setting")
+    # This is deliberately request-local: HTTPS, a presented certificate and
+    # the configured origin are still mandatory, while redirects stay disabled.
+    return ssl._create_unverified_context() if trust_untrusted_certificate else ssl.create_default_context()
+
+
+def certificate_trust(config):
+    value = config.get("trust_untrusted_certificate", False)
+    if type(value) is not bool:
+        raise ValueError("Invalid certificate trust setting")
+    return value
+
+
+def request_json(url, *, credential=None, payload=None, trust_untrusted_certificate=False):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or "?" in url or "#" in url:
         raise ValueError("An HTTPS endpoint without credentials, query or fragment is required")
@@ -131,7 +147,8 @@ def request_json(url, *, credential=None, payload=None):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(url, data=body, headers=headers,
                                      method="POST" if payload is not None else "GET")
-    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(
+        context=tls_context(trust_untrusted_certificate)))
     with opener.open(request, timeout=30) as response:
         data = response.read(16385)
         if len(data) > 16384:
@@ -240,7 +257,8 @@ def ensure_identity(config):
     if config.get("primary_mac"):
         raise ValueError("Invalid saved primary MAC")
     identity = request_json(config["server_url"].rstrip("/") + "/api/agents/identity",
-                            credential=config["agent_id"] + "." + config["agent_secret"])
+                            credential=config["agent_id"] + "." + config["agent_secret"],
+                            trust_untrusted_certificate=certificate_trust(config))
     mac = normalise_mac(identity.get("primary_mac"))
     if (identity.get("status") != "active" or identity.get("agent_id") != config["agent_id"]
             or identity.get("platform") != "linux" or not mac):
@@ -506,6 +524,8 @@ def load_config():
         raise ValueError("Agent enrollment is missing")
     config.setdefault("schedule_owner", "server")
     config.setdefault("revision", 0)
+    config.setdefault("trust_untrusted_certificate", False)
+    certificate_trust(config)
     return config
 
 
@@ -605,7 +625,8 @@ def utc_text(timestamp):
 
 
 def confirmed_identity(config, expected_mac=None):
-    identity = request_json(server_origin(config["server_url"]) + "/api/agents/identity", credential=credential(config))
+    identity = request_json(server_origin(config["server_url"]) + "/api/agents/identity",
+                            credential=credential(config), trust_untrusted_certificate=certificate_trust(config))
     mac = normalise_mac(identity.get("primary_mac"))
     if (identity.get("status") != "active" or identity.get("agent_id") != config["agent_id"]
             or identity.get("platform") != "linux" or not mac or expected_mac and mac != expected_mac):
@@ -616,13 +637,16 @@ def confirmed_identity(config, expected_mac=None):
     return mac, sequence
 
 
-def prepare_installation(server, token, schedule, update_existing=False):
+def prepare_installation(server, token, schedule, update_existing=False, trust_untrusted_certificate=False):
     """Installer entry point; active upgrades retain enrollment and local policy."""
     server = server_origin(server)
     requested = checked_schedule(schedule)
+    if type(trust_untrusted_certificate) is not bool:
+        raise ValueError("Invalid certificate trust setting")
     with config_lock():
         previous = load_config() if os.path.exists(CONFIG) else None
         if previous:
+            trust_untrusted_certificate = trust_untrusted_certificate or certificate_trust(previous)
             if previous["server_url"] != server:
                 raise ValueError("Use the running agent settings wizard to change servers")
             try:
@@ -642,15 +666,16 @@ def prepare_installation(server, token, schedule, update_existing=False):
             raise ValueError("An update requires an existing active enrollment")
         if not isinstance(token, str) or not 20 <= len(token) <= 512:
             raise ValueError("A fresh enrollment token is required")
-        marker = request_json(server + "/api/agents/connection")
+        marker = request_json(server + "/api/agents/connection", trust_untrusted_certificate=trust_untrusted_certificate)
         if marker.get("service") != "LanLens" or type(marker.get("agent_api")) is not int or marker["agent_api"] != 1:
             raise ValueError("Server did not confirm the LanLens agent API")
         mac, ips = primary_network(previous.get("primary_mac") if previous else None)
         if not mac:
             raise ValueError("No valid network identity found")
         candidate = copy.deepcopy(previous) if previous else {"server_url": server, "platform": "linux", "schedule_owner": "server", **requested}
+        candidate["trust_untrusted_certificate"] = trust_untrusted_certificate
         schedule = checked_schedule(candidate)
-        enrolled = request_json(server + "/api/agents/enroll", payload={"token": token, "hostname": socket.gethostname(),
+        enrolled = request_json(server + "/api/agents/enroll", trust_untrusted_certificate=trust_untrusted_certificate, payload={"token": token, "hostname": socket.gethostname(),
             "primary_mac": mac, "ip_addresses": ips, "os_info": os_pretty_name(), "kernel_version": run(["uname", "-r"]),
             "platform": "linux", "report_interval_minutes": schedule["interval_minutes"], "schedule_mode": schedule["schedule_mode"],
             "schedule_days": schedule["schedule_days"], "schedule_time": schedule["schedule_time"]})
@@ -665,7 +690,8 @@ def prepare_installation(server, token, schedule, update_existing=False):
             save_config(candidate)
         except Exception:
             try:
-                request_json(server + "/api/agents/unenroll", credential=credential(candidate), payload={})
+                request_json(server + "/api/agents/unenroll", credential=credential(candidate), payload={},
+                             trust_untrusted_certificate=certificate_trust(candidate))
             except Exception:
                 LOGGER.warning("Unused enrollment could not be revoked; inspect the server registration")
             raise
@@ -696,7 +722,8 @@ def report(config, source_hash=None):
         config["last_sent_at"] = time.time()
         save_config(config)
         acknowledgement = request_json(config["server_url"].rstrip("/") + "/api/agents/report",
-            credential=config["agent_id"] + "." + config["agent_secret"], payload=payload)
+            credential=config["agent_id"] + "." + config["agent_secret"], payload=payload,
+            trust_untrusted_certificate=certificate_trust(config))
         if acknowledgement.get("status") != "accepted":
             raise ValueError("Invalid inventory acknowledgement")
         LOGGER.info("Inventory report accepted; sequence=%s", config["sequence"])
@@ -818,7 +845,8 @@ def retry_update_status(config):
         if state.get(key) is not None:
             payload[key] = state[key]
     try:
-        response = request_json(config["server_url"] + "/api/agents/update-status", credential=credential(config), payload=payload)
+        response = request_json(config["server_url"] + "/api/agents/update-status", credential=credential(config), payload=payload,
+                                trust_untrusted_certificate=certificate_trust(config))
         if response.get("status") != "recorded":
             raise ValueError("Invalid update status acknowledgement")
         with update_state_lock():
@@ -906,11 +934,13 @@ def verify_release_directory(directory, expected_release=None):
     return manifest
 
 
-def download_release(server, directory, expected_release=None):
+def download_release(server, directory, expected_release=None, trust_untrusted_certificate=False):
     server = server_origin(server)
-    manifest = checked_manifest(request_json(server + "/api/agents/linux/manifest"), expected_release)
+    manifest = checked_manifest(request_json(server + "/api/agents/linux/manifest",
+                                              trust_untrusted_certificate=trust_untrusted_certificate), expected_release)
     for item in manifest["files"]:
-        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(
+            context=tls_context(trust_untrusted_certificate)))
         request = urllib.request.Request(server + item["path"], method="GET")
         descriptor = os.open(os.path.join(directory, item["name"]), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "wb") as target, opener.open(request, timeout=30) as response:
@@ -1037,7 +1067,8 @@ def apply_update():
         try:
             os.chmod(directory, 0o700)
             try:
-                manifest = download_release(config["server_url"], directory, descriptor["release_id"])
+                manifest = download_release(config["server_url"], directory, descriptor["release_id"],
+                                            certificate_trust(config))
                 # Revalidate immediately before execution, including root
                 # ownership, symlinks, fixed names, hashes, sizes and platform.
                 verify_release_directory(directory, descriptor["release_id"])
@@ -1441,7 +1472,8 @@ class AgentRuntime:
             with self.operation_lock, config_lock():
                 with self.condition:
                     working = copy.deepcopy(self.config)
-                response = request_json(working["server_url"] + "/api/agents/settings", credential=credential(working))
+                response = request_json(working["server_url"] + "/api/agents/settings", credential=credential(working),
+                                        trust_untrusted_certificate=certificate_trust(working))
                 if apply_server_schedule(working, response, strict=True):
                     working["next_report_at"] = next_scheduled_at(working)
                 release_id = release_info(self.script_sha256).get("agent_release_id")
@@ -1464,7 +1496,7 @@ class AgentRuntime:
             LOGGER.warning("Could not refresh central settings: %s", safe_error(error))
 
     def configure(self, settings, revision, token):
-        if not isinstance(settings, dict) or set(settings) - {"server_url", "schedule_owner", "interval_minutes", "schedule_mode", "schedule_days", "schedule_time"}:
+        if not isinstance(settings, dict) or set(settings) - {"server_url", "schedule_owner", "interval_minutes", "schedule_mode", "schedule_days", "schedule_time", "trust_untrusted_certificate"}:
             raise ControlError("Unsupported settings")
         target = server_origin(settings.get("server_url"))
         owner = settings.get("schedule_owner")
@@ -1482,23 +1514,27 @@ class AgentRuntime:
             self.publish()
             candidate = copy.deepcopy(previous)
             changed_server = target != previous["server_url"]
+            trust_untrusted_certificate = settings.get("trust_untrusted_certificate", certificate_trust(previous))
+            if type(trust_untrusted_certificate) is not bool:
+                raise ControlError("Invalid certificate trust setting")
             enrolled = None
             new_credentials = None
             committed = False
             try:
                 candidate.update(requested)
-                candidate.update({"server_url": target, "schedule_owner": owner, "revision": revision + 1})
+                candidate.update({"server_url": target, "schedule_owner": owner, "revision": revision + 1,
+                                  "trust_untrusted_certificate": trust_untrusted_certificate})
                 if changed_server:
                     if not isinstance(token, str) or not 20 <= len(token) <= 512 or any(ord(char) < 33 or ord(char) > 126 for char in token):
                         raise ControlError("A fresh enrollment token of 20–512 characters is required for the new server")
-                    marker = request_json(target + "/api/agents/connection")
+                    marker = request_json(target + "/api/agents/connection", trust_untrusted_certificate=trust_untrusted_certificate)
                     if marker.get("service") != "LanLens" or type(marker.get("agent_api")) is not int or marker["agent_api"] != 1:
                         raise ControlError("The target did not confirm the LanLens agent API")
                     mac = normalise_mac(previous.get("primary_mac"))
                     if not mac:
                         mac, _ = confirmed_identity(previous)
                     _, ips = primary_network(mac)
-                    enrolled = request_json(target + "/api/agents/enroll", payload={
+                    enrolled = request_json(target + "/api/agents/enroll", trust_untrusted_certificate=trust_untrusted_certificate, payload={
                         "token": token, "hostname": socket.gethostname(), "primary_mac": mac, "ip_addresses": ips,
                         "platform": "linux", "os_info": os_pretty_name(), "kernel_version": run(["uname", "-r"]),
                         "report_interval_minutes": requested["interval_minutes"], "schedule_mode": requested["schedule_mode"],
@@ -1512,7 +1548,8 @@ class AgentRuntime:
                     for key in ("last_attempt_at", "last_success_at", "last_sent_at", "last_result", "last_error", "server_schedule", "pending_update"):
                         candidate.pop(key, None)
                 if owner == "server" or changed_server:
-                    central = request_json(target + "/api/agents/settings", credential=credential(candidate))
+                    central = request_json(target + "/api/agents/settings", credential=credential(candidate),
+                                           trust_untrusted_certificate=certificate_trust(candidate))
                     apply_server_schedule(candidate, central, strict=True)
                     remember_update(candidate, central)
                 candidate["next_report_at"] = time.time() if changed_server else next_scheduled_at(candidate)
@@ -1537,7 +1574,8 @@ class AgentRuntime:
                 result = {"saved": True, "warning": None}
                 if changed_server:
                     try:
-                        request_json(previous["server_url"] + "/api/agents/unenroll", credential=credential(previous), payload={})
+                        request_json(previous["server_url"] + "/api/agents/unenroll", credential=credential(previous), payload={},
+                                     trust_untrusted_certificate=certificate_trust(previous))
                     except Exception:
                         result["warning"] = "New server is active; old registration could not be revoked. Revoke it on the previous server."
                         LOGGER.warning(result["warning"])
@@ -1545,7 +1583,8 @@ class AgentRuntime:
             except Exception:
                 if changed_server and new_credentials and not committed:
                     try:
-                        request_json(target + "/api/agents/unenroll", credential=credential(new_credentials), payload={})
+                        request_json(target + "/api/agents/unenroll", credential=credential(new_credentials), payload={},
+                                     trust_untrusted_certificate=certificate_trust(candidate))
                     except Exception:
                         LOGGER.warning("New registration cleanup failed; revoke the unused registration on the target server")
                 raise
@@ -1668,6 +1707,10 @@ def settings_wizard():
                     raise ValueError("Invalid enrollment token")
                 return value
             token = ask_valid("Fresh enrollment token for the new server (hidden)", "", token_value, secret=True)
+            answers = {"yes": True, "y": True, "ja": True, "j": True, "no": False, "n": False, "nein": False}
+            draft["trust_untrusted_certificate"] = ask_valid(
+                "Explicitly trust an untrusted certificate for this new server (yes/no)", "no",
+                lambda value: answers[value.casefold()])
         owners = {"local": "local", "lokal": "local", "server": "server", "central": "server", "zentral": "server"}
         draft["schedule_owner"] = ask_valid("Manage schedule locally or on server (local/server)", original["schedule_owner"], lambda value: owners[value.casefold()])
         if draft["schedule_owner"] == "local":

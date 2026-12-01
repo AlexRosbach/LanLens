@@ -1,6 +1,25 @@
 # Linux outbound inventory agent
 
-Use the Linux Agent tab in Deep Scan settings to create an installation command for a trusted LanLens HTTPS endpoint. The installer requires root, systemd, Python 3 and curl. HTTPS certificate verification uses the operating system CA trust store. Enrollment, identity checks and reports refuse redirects, including redirects to another HTTPS host. Mount or install the appropriate private CA before installation when needed.
+Use the Linux Agent tab in Deep Scan settings to create an installation command for a trusted LanLens HTTPS endpoint. The installer requires root, systemd, Python 3 and curl. HTTPS certificate verification uses the operating system CA trust store by default. Enrollment, identity checks and reports refuse redirects, including redirects to another HTTPS host. Mount or install the appropriate private CA before installation when needed.
+
+## HTTPS certificates
+
+For a self-signed or otherwise untrusted server certificate, enable **Explicitly
+trust an untrusted certificate** before generating the Linux installation
+command. This adds an explicit installer option and persists it in the private
+root-owned agent configuration. It applies to the bootstrap download,
+enrollment, reporting, settings polling and centrally requested updates. HTTPS,
+a presented certificate, the configured origin, checksum validation and redirect
+refusal remain required; the system trust store is not modified.
+
+**Security warning:** this exception disables certificate-chain, hostname and
+validity-date verification for that server. A network attacker could impersonate
+the server, modify the downloaded installer or intercept enrollment/reporting
+credentials. Prefer a certificate issued by a trusted private or public CA, and
+enable the exception only for a trusted endpoint and network. Reuse the same
+option when repairing an existing agent. When changing to another server with
+`sudo lanlens-agent settings`, the wizard asks for a fresh, explicit choice and
+defaults to normal verification.
 
 Each endpoint uses one single-use installation token. Token expiration limits enrollment; revocation disables the associated installed agent. The secret reporting credential is stored only in `/etc/lanlens-agent/agent.json`, under a private root-owned directory. Status and error output never print it.
 
@@ -52,9 +71,10 @@ registration before atomically replacing its saved configuration. Until that
 succeeds, the previous server and credentials remain active. Only after saving
 does it attempt to revoke the old registration. If cleanup at the old server
 fails, the result tells you to revoke that old token manually. Inventory already
-stored on either server is retained. The Linux client always requires a trusted
-certificate; install the new server's CA in the operating system trust store
-before switching.
+stored on either server is retained. The Linux client uses normal certificate
+verification for a new server unless the settings wizard explicitly enables the
+untrusted-certificate exception; install the new server's CA in the operating
+system trust store whenever possible.
 
 Manual and scheduled inventory share one worker. A request during a scan joins
 that work instead of creating an overlapping scan; a request immediately after

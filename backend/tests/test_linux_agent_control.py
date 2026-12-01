@@ -229,6 +229,8 @@ def test_real_terminal_hides_enrollment_token_and_cancel_never_enrolls(control_a
         os.write(master, b"https://new.example.test\n")
         until("(hidden)")
         os.write(master, b"hidden-enrollment-token-987654\n")
+        until("Explicitly trust")
+        os.write(master, b"no\n")
         until("Manage schedule")
         os.write(master, b"cancel\n")
         until("Changes discarded")
@@ -239,6 +241,18 @@ def test_real_terminal_hides_enrollment_token_and_cancel_never_enrolls(control_a
         os.close(master)
         if process.poll() is None:
             process.kill(); process.wait()
+
+
+def test_explicit_untrusted_certificate_policy_is_persisted_and_used_per_request(control_agent):
+    agent, start, calls, _, _ = control_agent
+    runtime = start()
+    configure(agent, server_url="https://new.example.test", trust_untrusted_certificate=True)
+    saved = agent.load_config()
+    assert saved["trust_untrusted_certificate"] is True
+    target_calls = [call for call in calls if call["url"].startswith("https://new.example.test")]
+    assert target_calls and all(call.get("trust_untrusted_certificate") is True for call in target_calls)
+    runtime.refresh_settings()
+    assert calls[-1]["url"].endswith("/settings") and calls[-1]["trust_untrusted_certificate"] is True
 
 
 @pytest.mark.parametrize("failure", ["connection", "enroll", "identity", "save"])
@@ -461,7 +475,7 @@ def test_interrupt_after_submitting_settings_does_not_claim_rollback(control_age
         raise KeyboardInterrupt()  # daemon committed, but the client lost its response
     monkeypatch.setattr(agent, "control_request", control)
     monkeypatch.setattr(agent.getpass, "getpass", lambda _prompt: "fresh-enrollment-token-12345")
-    replies = iter(["https://new.example.test", "local", "interval", "15", "y"])
+    replies = iter(["https://new.example.test", "no", "local", "interval", "15", "y"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(replies))
     assert agent.settings_wizard() == 2
     output = capsys.readouterr().out

@@ -167,13 +167,27 @@ export default function Applications() {
     {groupBy === 'application' && !!data?.products.length && <div className="rounded-xl border border-border bg-surface overflow-x-auto">
       <table className="w-full text-sm text-left"><thead className="text-text-muted"><tr>
         {[t('nav_applications'), t('applications_publisher'), t('applications_versions'), t('applications_installations'), t('application_catalog'), t('application_sync')].map(h => <th className="p-3" key={h}>{h}</th>)}
-      </tr></thead><tbody className="divide-y divide-border">{data.products.map(p => <tr key={p.id}>
+      </tr></thead><tbody className="divide-y divide-border">{data.products.flatMap(p => [<tr key={p.id}>
         <td className="p-3"><button className="text-primary font-medium text-left hover:underline" aria-expanded={selected?.id === p.id} onClick={() => {setSelected(selected?.id === p.id ? null : p); setSelectedDevice(null); setDetail(null); setDetailPage(0)}}>{selected?.id === p.id ? '▾ ' : '▸ '}{p.name}</button></td>
         <td className="p-3 text-text-muted">{p.publisher || '—'}</td>
         <td className="p-3 text-text-muted">{p.versions.slice(0, 5).join(', ') || '—'}{p.versions.length > 5 && ' …'}</td>
         <td className="p-3 text-text-base">{p.installation_count} / {p.device_count} {t('col_device')}</td>
         <td className="p-3">{catalogCell(p)}</td><td className="p-3"><ApplicationSyncStatus state={p.sync_status} counts={p.sync_counts} /></td>
-      </tr>)}</tbody></table></div>}
+      </tr>, selected?.id === p.id && <tr key={p.id + '-details'} className="bg-surface2/50"><td colSpan={6} className="p-4">
+        <div className="space-y-3" aria-label={`${p.name} installations`}>
+          {detailError && <p role="alert" className="text-danger">{t('applications_load_failed')}</p>}
+          {detailLoading && <p className="text-text-muted">{t('applications_loading')}</p>}
+          {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
+            {[t('col_device'), 'IP', t('applications_versions'), t('applications_architecture'), t('applications_observed'), t('application_catalog'), t('application_sync')].map(h => <th key={h} className="p-2">{h}</th>)}
+          </tr></thead><tbody className="divide-y divide-border">{detail.installations.map((i, n) => <tr key={n}>
+            <td className="p-2"><Link className="text-primary hover:underline" to={'/devices/' + i.device_id}>{i.device_name}</Link></td>
+            <td className="p-2 text-text-muted">{i.ip_address || '—'}</td><td className="p-2 text-text-base">{i.version || '—'}</td><td className="p-2 text-text-muted">{i.architecture || '—'}</td>
+            <td className="p-2 text-text-muted">{i.observed_at ? new Date(i.observed_at).toLocaleString() : '—'}</td>
+            <td className="p-2"><ApplicationCatalogStatus state={i.catalog_status} objectId={i.catalog_object_id} /></td><td className="p-2"><ApplicationSyncStatus state={i.sync_status} counts={i.sync_counts} /></td>
+          </tr>)}</tbody></table></div>
+          <div className="flex gap-3 items-center text-sm text-text-muted"><button className={control} disabled={detailPage===0} onClick={() => setDetailPage(p=>p-1)}>{t('applications_previous')}</button><span>{detailPage+1} / {Math.max(1, Math.ceil(detail.total/PAGE_SIZE))}</span><button className={control} disabled={(detailPage+1)*PAGE_SIZE>=detail.total} onClick={() => setDetailPage(p=>p+1)}>{t('applications_next')}</button></div></>}
+        </div>
+      </td></tr>].filter(Boolean))}</tbody></table></div>}
     {data && <div className="flex items-center gap-3 text-sm text-text-muted">
       <button className={control} disabled={loading || page === 0} onClick={() => {setPage(p => p-1); clearSelection()}}>{t('applications_previous')}</button>
       <span>{t('applications_page')} {page + 1} / {Math.max(1, Math.ceil(data.total / PAGE_SIZE))}</span>
@@ -188,20 +202,6 @@ export default function Applications() {
       </tr></thead><tbody className="divide-y divide-border">{detail.products.map(p => <tr key={p.id}>
         <td className="p-2 text-text-base">{p.name}</td><td className="p-2 text-text-muted">{p.publisher || '—'}</td><td className="p-2 text-text-muted">{p.versions.join(', ') || '—'}</td><td className="p-2 text-text-base">{p.installation_count}</td>
         <td className="p-2">{catalogCell(p)}</td><td className="p-2"><ApplicationSyncStatus state={p.sync_status} counts={p.sync_counts} /></td>
-      </tr>)}</tbody></table></div>
-      <div className="flex gap-3 items-center text-sm text-text-muted"><button className={control} disabled={detailPage===0} onClick={() => setDetailPage(p=>p-1)}>{t('applications_previous')}</button><span>{detailPage+1} / {Math.max(1, Math.ceil(detail.total/PAGE_SIZE))}</span><button className={control} disabled={(detailPage+1)*PAGE_SIZE>=detail.total} onClick={() => setDetailPage(p=>p+1)}>{t('applications_next')}</button></div></>}
-    </section>}
-    {selected && <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-      <div className="flex items-center justify-between"><h2 className="font-semibold text-text-base">{selected.name} — {t('applications_installations')}</h2><button aria-label="Close" className={control} onClick={() => setSelected(null)}>×</button></div>
-      {detailError && <p role="alert" className="text-danger">{t('applications_load_failed')}</p>}
-      {detailLoading && <p className="text-text-muted">{t('applications_loading')}</p>}
-      {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-        {[t('col_device'), 'IP', t('applications_versions'), t('applications_architecture'), t('applications_observed'), t('application_catalog'), t('application_sync')].map(h => <th key={h} className="p-2">{h}</th>)}
-      </tr></thead><tbody className="divide-y divide-border">{detail.installations.map((i, n) => <tr key={n}>
-        <td className="p-2"><Link className="text-primary hover:underline" to={'/devices/' + i.device_id}>{i.device_name}</Link></td>
-        <td className="p-2 text-text-muted">{i.ip_address || '—'}</td><td className="p-2 text-text-base">{i.version || '—'}</td><td className="p-2 text-text-muted">{i.architecture || '—'}</td>
-        <td className="p-2 text-text-muted">{i.observed_at ? new Date(i.observed_at).toLocaleString() : '—'}</td>
-        <td className="p-2"><ApplicationCatalogStatus state={i.catalog_status} objectId={i.catalog_object_id} /></td><td className="p-2"><ApplicationSyncStatus state={i.sync_status} counts={i.sync_counts} /></td>
       </tr>)}</tbody></table></div>
       <div className="flex gap-3 items-center text-sm text-text-muted"><button className={control} disabled={detailPage===0} onClick={() => setDetailPage(p=>p-1)}>{t('applications_previous')}</button><span>{detailPage+1} / {Math.max(1, Math.ceil(detail.total/PAGE_SIZE))}</span><button className={control} disabled={(detailPage+1)*PAGE_SIZE>=detail.total} onClick={() => setDetailPage(p=>p+1)}>{t('applications_next')}</button></div></>}
     </section>}

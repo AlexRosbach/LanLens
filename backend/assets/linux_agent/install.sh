@@ -11,6 +11,7 @@ SCHEDULE_TIME="09:00"
 UPDATE_EXISTING=false
 ASSET_DIRECTORY=""
 EXPECTED_RELEASE_ID=""
+TRUST_UNTRUSTED_CERTIFICATE=false
 INSTALL_ARGS=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,6 +24,7 @@ while [[ $# -gt 0 ]]; do
     --update-existing) UPDATE_EXISTING=true; shift ;;
     --asset-directory) ASSET_DIRECTORY="${2:-}"; shift 2 ;;
     --expected-release-id) EXPECTED_RELEASE_ID="${2:-}"; shift 2 ;;
+    --trust-untrusted-certificate) TRUST_UNTRUSTED_CERTIFICATE=true; shift ;;
     *) echo "Unknown installer option." >&2; exit 2 ;;
   esac
 done
@@ -54,9 +56,9 @@ install -d -m 0700 "$LOG_DIR"
 if [[ -z "$ASSET_DIRECTORY" ]]; then
   ASSET_DIRECTORY=$(mktemp -d "$INSTALL_DIR/.download.XXXXXX")
   trap 'rm -rf -- "$ASSET_DIRECTORY"' EXIT
-  python3 - "$SERVER_URL" "$ASSET_DIRECTORY" <<'PY'
+  python3 - "$SERVER_URL" "$ASSET_DIRECTORY" "$TRUST_UNTRUSTED_CERTIFICATE" <<'PY'
 import hashlib, json, os, re, ssl, sys, urllib.parse, urllib.request, urllib.error
-server, directory = sys.argv[1:]
+server, directory, trust_untrusted = sys.argv[1:]
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, 'Redirect refused', headers, fp)
@@ -72,7 +74,13 @@ try:
             or any(segment in ('.', '..') for segment in decoded_path.split('/'))):
         raise ValueError('Invalid server base path')
     server = server.rstrip('/')
-    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    if trust_untrusted not in ('true', 'false'):
+        raise ValueError('Invalid certificate trust setting')
+    # This explicit installation option applies only to this origin. HTTPS, a
+    # presented certificate, the checksum verification and redirect refusal
+    # remain required even when its CA chain is not trusted locally.
+    context = ssl._create_unverified_context() if trust_untrusted == 'true' else ssl.create_default_context()
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
     with opener.open(server + '/api/agents/linux/manifest', timeout=30) as response:
         raw = response.read(16385)
     if len(raw) > 16384:
@@ -193,16 +201,16 @@ if systemctl is-active --quiet lanlens-agent.service; then
   systemctl stop lanlens-agent.service
 fi
 
-python3 - "$ASSET_DIRECTORY/lanlens-agent.py" "$SERVER_URL" "$ENROLLMENT_TOKEN" "$INTERVAL_MINUTES" "$SCHEDULE_MODE" "$SCHEDULE_DAYS" "$SCHEDULE_TIME" "$UPDATE_EXISTING" <<'PY'
+python3 - "$ASSET_DIRECTORY/lanlens-agent.py" "$SERVER_URL" "$ENROLLMENT_TOKEN" "$INTERVAL_MINUTES" "$SCHEDULE_MODE" "$SCHEDULE_DAYS" "$SCHEDULE_TIME" "$UPDATE_EXISTING" "$TRUST_UNTRUSTED_CERTIFICATE" <<'PY'
 import importlib.util, sys
 sys.dont_write_bytecode = True
-source_path, server, token, interval, mode, days, clock, updating = sys.argv[1:]
+source_path, server, token, interval, mode, days, clock, updating, trust_untrusted = sys.argv[1:]
 spec = importlib.util.spec_from_file_location('lanlens_installer', source_path)
 agent = importlib.util.module_from_spec(spec); spec.loader.exec_module(agent)
 try:
     schedule = {'interval_minutes': int(interval), 'schedule_mode': mode,
                 'schedule_days': [int(day) for day in days.split(',') if day], 'schedule_time': clock if mode == 'weekly' else None}
-    result = agent.prepare_installation(server, token, schedule, updating == 'true')
+    result = agent.prepare_installation(server, token, schedule, updating == 'true', trust_untrusted == 'true')
     print('Existing identity and schedule retained.' if result == 'existing' else 'Linux enrollment confirmed.')
 except Exception as error:
     raise SystemExit('Enrollment preparation failed: ' + agent.safe_error(error))

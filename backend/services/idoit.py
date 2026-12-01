@@ -3637,7 +3637,13 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 object_id = None
                 action = "recreate_missing"
                 db.commit()
-        if skip_unchanged and state.status == "synced" and object_id and previous_hash == digest:
+        # A previous device-wide success cannot prove the individual
+        # application/catalog outcomes added in 1.7.0.  Reconcile once when
+        # that durable evidence is absent instead of leaving every product as
+        # ``Unknown`` behind an unchanged-sync shortcut.
+        from .idoit_application_status import has_current_sync_evidence
+        if (skip_unchanged and state.status == "synced" and object_id and previous_hash == digest
+                and has_current_sync_evidence(db, device, config, object_id)):
             log_sync(db, device.id, mode, "skipped", "i-doit sync skipped; payload unchanged", {"payload_hash": digest, "upstream_write_performed": False}, object_id)
             db.commit()
             return {"device_id": device.id, "status": state.status, "idoit_object_id": object_id, "payload_hash": digest, "upstream_write_performed": False, "skipped": True}

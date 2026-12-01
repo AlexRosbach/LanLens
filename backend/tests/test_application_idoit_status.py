@@ -203,6 +203,28 @@ class ApplicationIdoitStatusTests(unittest.IsolatedAsyncioTestCase):
         self.db.commit()
         self.assertEqual(list_software_inventory(self.db)["products"][0]["sync_status"], "unknown")
 
+    async def test_unchanged_sync_backfills_missing_application_evidence(self):
+        self.observation([{"name": "Example Runtime", "version": "1", "publisher": "Example"}])
+        with patch("backend.services.idoit.IdoitClient", return_value=SnapshotClient(self.config)), patch(
+            "backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)
+        ):
+            first = await sync_device_to_idoit(self.db, self.device)
+        self.assertEqual(first["status"], "synced")
+        self.db.query(IdoitApplicationAssignment).delete()
+        self.db.query(IdoitApplicationCatalog).delete()
+        self.db.commit()
+        # A legacy, otherwise unchanged device must get one real application
+        # reconciliation. Skipping here would preserve only an ambiguous old
+        # device-level success badge and leave every product Unknown.
+        with patch("backend.services.idoit.IdoitClient", return_value=SnapshotClient(self.config)), patch(
+            "backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)
+        ):
+            result = await sync_device_to_idoit(self.db, self.device, skip_unchanged=True)
+        self.assertFalse(result.get("skipped"))
+        product = list_software_inventory(self.db)["products"][0]
+        self.assertEqual(product["catalog_status"], "present")
+        self.assertEqual(product["sync_status"], "synced")
+
     async def test_filters_share_one_installation_before_counts_and_pagination(self):
         self.observation([{"name": "Example Runtime", "version": "1"}, {"name": "Missing", "version": "2"}])
         with patch("backend.services.idoit.IdoitClient", return_value=CatalogClient()):

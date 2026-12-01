@@ -187,6 +187,38 @@ def record_sync_evidence(db, device, config, resolutions, category_entries, cate
             row.checked_at = checked_at
 
 
+def has_current_sync_evidence(db, device, config, device_object_id):
+    """Whether an unchanged device can safely skip its next i-doit sync.
+
+    Device-level success predates the per-application evidence tables.  A
+    skipped sync must therefore perform one reconciliation when that evidence
+    is absent, otherwise the Applications view would keep showing ``Unknown``
+    forever despite a healthy historical device sync.
+    """
+    from .software_inventory import current_software_rows, parse_software
+
+    if not device_object_id:
+        return False
+    fingerprint = source_fingerprint(config)
+    catalog = {row.name_key: row for row in db.query(IdoitApplicationCatalog).filter_by(
+        source_fingerprint=fingerprint).all()}
+    assignments = {(row.application_key, row.version_key): row for row in db.query(
+        IdoitApplicationAssignment).filter_by(device_id=device.id, source_fingerprint=fingerprint).all()}
+    seen = set()
+    for finding, *_ in current_software_rows(db, [device.id]):
+        for name, publisher, version, _architecture in parse_software(finding.value_json):
+            key = (application_key(name, publisher), version_key(version))
+            if key in seen:
+                continue
+            seen.add(key)
+            if title_key(name) not in catalog:
+                return False
+            assignment = assignments.get(key)
+            if assignment is None or assignment.device_object_id != str(device_object_id):
+                return False
+    return True
+
+
 async def refresh_application_catalog(db):
     """Read upstream only; never create a product or write a device assignment."""
     from .idoit import IdoitClient, get_config, idoit_sync_lock

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added the explicit, per-origin self-signed-certificate option to the Linux
+  agent installation, reporting, settings polling and managed update path.
+- Made unchanged i-doit device syncs establish missing per-application evidence
+  once, so historical successful syncs no longer leave application catalog and
+  assignment states permanently unknown.
+- Expanded application rows inline to show the installed device, version,
+  architecture and i-doit outcome directly after selecting an application.
+
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
