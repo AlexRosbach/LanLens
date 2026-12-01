@@ -20,7 +20,7 @@ for (const platform of ['Windows', 'Linux']) {
       if (path === '/api/notifications/unread-count') json = { count: 0 }
       if (path === '/api/agents/enrollment-tokens' && route.request().method() === 'POST') {
         tokensCreated++
-        json = { id: 1, name: 'fixture', token: 'fixture-enrollment-token-not-a-secret', expires_at: null, revoked_at: null, created_at: '2026-11-30T00:00:00Z', last_used_at: null }
+        json = { id: 1, name: 'fixture', token: 'fixture-enrollment-token-not-a-secret', expires_at: null, reusable: false, usage_count: 0, revoked_at: null, created_at: '2026-11-30T00:00:00Z', last_used_at: null }
       }
       return route.fulfill({ json })
     })
@@ -45,3 +45,32 @@ for (const platform of ['Windows', 'Linux']) {
     expect(tokensCreated).toBe(1)
   })
 }
+
+test('a reusable installation token is available for a long-lived Windows and Linux rollout', async ({ page }) => {
+  let payload: Record<string, unknown> | undefined
+  await page.addInitScript(() => localStorage.setItem('lanlens.language', 'en'))
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (!path.startsWith('/api/')) return route.fallback()
+    if (path === '/api/auth/me') return route.fulfill({ json: { username: 'admin', force_password_change: false } })
+    if (path === '/api/settings') return route.fulfill({ json: { advanced_view_enabled: true, show_vsphere: false, show_build_info: false } })
+    if (path === '/api/settings/update/check') return route.fulfill({ json: { update_available: false } })
+    if (path === '/api/devices') return route.fulfill({ json: { items: [], total: 0 } })
+    if (path === '/api/notifications/unread-count') return route.fulfill({ json: { count: 0 } })
+    if (path === '/api/agents/enrollment-tokens' && route.request().method() === 'POST') {
+      payload = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { id: 1, name: 'fleet rollout', token: 'fixture-reusable-token-not-a-secret', expires_at: '2027-12-01T00:00:00Z', reusable: true, usage_count: 0, revoked_at: null, created_at: '2026-12-01T00:00:00Z', last_used_at: null } })
+    }
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/deep-scan-settings')
+  await page.getByRole('button', { name: 'Linux Agent', exact: true }).click()
+  await page.getByLabel('Public LanLens HTTPS URL').fill('https://lanlens.example.test')
+  await page.getByLabel('Token validity').selectOption('525600')
+  await page.getByLabel('Reusable for multiple servers').check()
+  await expect(page.getByText('The token can be used on multiple Windows and Linux servers until it expires.')).toBeVisible()
+  await page.getByRole('button', { name: 'Create new installation command' }).click()
+  await expect.poll(() => payload).toEqual(expect.objectContaining({ expires_in_minutes: 525600, reusable: true }))
+  await expect(page.getByText('This token can be used for multiple Windows and Linux servers until it expires.')).toBeVisible()
+})

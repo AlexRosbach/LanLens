@@ -1039,6 +1039,13 @@ def migrate():
         else:
             print("Migration: agent_enrollment_tokens already exists — skipped")
 
+        if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "reusable"):
+            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN reusable BOOLEAN NOT NULL DEFAULT 0"))
+            print("Migration: added agent_enrollment_tokens.reusable")
+        if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "usage_count"):
+            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0"))
+            print("Migration: added agent_enrollment_tokens.usage_count")
+
         if IS_SQLITE and not _table_exists(conn, "windows_agents"):
             conn.execute(text(
                 "CREATE TABLE windows_agents ("

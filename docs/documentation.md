@@ -895,15 +895,17 @@ therefore inventory endpoints outside the local LAN as long as they can reach
 the configured URL.
 
 Installation tokens are stored as hashes, are shown only at creation time, and
-can be revoked from the same tab. Each enrolled service receives its own
-replacement-safe credential and monotonically increasing report sequence;
-LanLens rejects revoked credentials and replayed reports. Use one token per
-endpoint and HTTPS with a valid certificate, or the explicitly selected Windows
-certificate exception described in the
+can be revoked from the same tab. Choose a reusable token for a staged Windows
+and Linux fleet rollout: it can enroll multiple endpoints until its selected
+expiry (including one year or no expiry) and shows its registration count.
+Revoking a reusable token stops only future registrations; installed agents stay
+active and can be disabled individually. Single-use tokens keep the safer
+one-endpoint default and revoke their associated agent. Each enrolled service
+receives its own replacement-safe credential and monotonically increasing report
+sequence; LanLens rejects revoked credentials and replayed reports. Use HTTPS
+with a valid certificate, or the explicitly selected Windows certificate exception described in the
 [certificate and lifecycle guide](windows-agent-certificate-trust.md). A token's
 expiry prevents new enrollment and does not disable an already enrolled agent.
-Revoking a used token disables its enrolled agent, so do not revoke it merely to
-close an installation window.
 
 Each new installation reports once immediately. Later reports follow the saved
 schedule. Centrally managed settings and update requests are polled about every

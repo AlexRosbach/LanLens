@@ -50,7 +50,7 @@ UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
 AGENT_VERSION = "1.7.0"
-AGENT_BUILD = "20261201.0005"
+AGENT_BUILD = "20261201.0006"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 MAX_CONTROL_BYTES = 16384
@@ -127,6 +127,7 @@ def tls_context(trust_untrusted_certificate=False):
         raise ValueError("Invalid certificate trust setting")
     # This is deliberately request-local: HTTPS, a presented certificate and
     # the configured origin are still mandatory, while redirects stay disabled.
+    # nosemgrep: python.lang.security.unverified-ssl-context.unverified-ssl-context -- Explicit per-installation exception for a self-signed certificate.
     return ssl._create_unverified_context() if trust_untrusted_certificate else ssl.create_default_context()
 
 

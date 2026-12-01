@@ -1238,12 +1238,15 @@ class DeepScanFindingResponse(BaseModel):
 class AgentEnrollmentTokenCreate(BaseModel):
     name: str
     expires_in_minutes: Optional[int] = None  # null is deliberately unlimited
+    reusable: bool = False
 
 
 class AgentEnrollmentTokenResponse(BaseModel):
     id: int
     name: str
     expires_at: Optional[datetime]
+    reusable: bool
+    usage_count: int
     revoked_at: Optional[datetime]
     created_at: datetime
     last_used_at: Optional[datetime]

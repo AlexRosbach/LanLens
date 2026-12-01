@@ -94,6 +94,30 @@ class LegacyDatabaseUpgradeTests(unittest.TestCase):
                        "update_error_code", "update_requested_at", "update_updated_at"):
             self.assertIsNone(row[column])
 
+    def test_existing_enrollment_tokens_receive_reuse_columns(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP TABLE agent_enrollment_tokens"))
+            connection.execute(text(
+                "CREATE TABLE agent_enrollment_tokens ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(128) NOT NULL, "
+                "token_hash VARCHAR(64) NOT NULL UNIQUE, expires_at DATETIME, revoked_at DATETIME, "
+                "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at DATETIME)"
+            ))
+            connection.execute(text(
+                "INSERT INTO agent_enrollment_tokens (id, name, token_hash) VALUES (1, 'legacy', 'hash')"
+            ))
+        original_engine, original_sqlite = migrate_db.engine, migrate_db.IS_SQLITE
+        migrate_db.engine, migrate_db.IS_SQLITE = self.engine, True
+        try:
+            migrate_db.migrate()
+            migrate_db.migrate()
+        finally:
+            migrate_db.engine, migrate_db.IS_SQLITE = original_engine, original_sqlite
+        with self.engine.connect() as connection:
+            row = connection.execute(text("SELECT reusable, usage_count FROM agent_enrollment_tokens WHERE id=1")).mappings().one()
+        self.assertFalse(row["reusable"])
+        self.assertEqual(row["usage_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

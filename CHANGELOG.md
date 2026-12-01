@@ -12,6 +12,8 @@
 - Added a dedicated **Inventory changes** category in Changes, including the
   same filter in the audit export, for agent inventory reports and detailed
   inventory findings.
+- Added reusable installation tokens for Windows and Linux fleet rollouts,
+  with one-year/no-expiry choices, usage counts and non-disruptive revocation.
 
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).

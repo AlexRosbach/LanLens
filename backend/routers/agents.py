@@ -50,6 +50,7 @@ def _normalise_mac(value: str) -> str:
 def _token_response(token: AgentEnrollmentToken) -> AgentEnrollmentTokenResponse:
     return AgentEnrollmentTokenResponse(
         id=token.id, name=token.name, expires_at=token.expires_at,
+        reusable=token.reusable, usage_count=token.usage_count,
         revoked_at=token.revoked_at, created_at=token.created_at,
         last_used_at=token.last_used_at,
     )
@@ -79,6 +80,7 @@ def create_enrollment_token(
         name=name,
         token_hash=_sha256(raw_token),
         expires_at=(datetime.utcnow() + timedelta(minutes=data.expires_in_minutes)) if data.expires_in_minutes else None,
+        reusable=data.reusable,
     )
     db.add(token)
     db.commit()
@@ -100,9 +102,14 @@ def revoke_enrollment_token(
         db.query(AgentEnrollmentToken).filter(AgentEnrollmentToken.id == token.id,
                                               AgentEnrollmentToken.revoked_at.is_(None)).update(
             {AgentEnrollmentToken.revoked_at: now}, synchronize_session=False)
-        db.query(WindowsAgent).filter(WindowsAgent.enrollment_token_id == token.id,
-                                     WindowsAgent.revoked_at.is_(None)).update(
-            {WindowsAgent.revoked_at: now}, synchronize_session=False)
+        # A reusable token may be shared across a fleet. Revoking it prevents
+        # future enrolments but must not unexpectedly disable every endpoint
+        # that was installed with it. Legacy/single-use tokens retain their
+        # original "revoke token = disable its agent" behaviour.
+        if not token.reusable:
+            db.query(WindowsAgent).filter(WindowsAgent.enrollment_token_id == token.id,
+                                         WindowsAgent.revoked_at.is_(None)).update(
+                {WindowsAgent.revoked_at: now}, synchronize_session=False)
         db.commit()
         db.refresh(token)
     return _token_response(token)
@@ -242,7 +249,7 @@ class AgentUpdateProgress(BaseModel):
 
 def _active_token(raw_token: str, db: Session) -> AgentEnrollmentToken:
     token = db.query(AgentEnrollmentToken).filter(AgentEnrollmentToken.token_hash == _sha256(raw_token)).first()
-    if not token or token.revoked_at is not None or token.last_used_at is not None or (token.expires_at and token.expires_at <= datetime.utcnow()):
+    if not token or token.revoked_at is not None or (not token.reusable and token.last_used_at is not None) or (token.expires_at and token.expires_at <= datetime.utcnow()):
         raise HTTPException(status_code=401, detail="Invalid, used, expired, or revoked enrollment token")
     return token
 
@@ -276,12 +283,19 @@ def _find_or_create_device(payload: AgentEnrollRequest | AgentReportRequest, db:
 def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> dict[str, str | int]:
     token = _active_token(payload.token, db)
     now = datetime.utcnow()
-    # Consume the token atomically; the transaction rolls back on enrollment failure.
-    consumed = db.query(AgentEnrollmentToken).filter(
-        AgentEnrollmentToken.id == token.id, AgentEnrollmentToken.last_used_at.is_(None),
+    # Record every use atomically. Single-use tokens keep their historic
+    # one-time guard; reusable tokens can safely enroll more than one device.
+    eligibility = [
+        AgentEnrollmentToken.id == token.id,
         AgentEnrollmentToken.revoked_at.is_(None),
         or_(AgentEnrollmentToken.expires_at.is_(None), AgentEnrollmentToken.expires_at > now),
-    ).update({AgentEnrollmentToken.last_used_at: now}, synchronize_session=False)
+    ]
+    if not token.reusable:
+        eligibility.append(AgentEnrollmentToken.last_used_at.is_(None))
+    consumed = db.query(AgentEnrollmentToken).filter(*eligibility).update({
+        AgentEnrollmentToken.last_used_at: now,
+        AgentEnrollmentToken.usage_count: func.coalesce(AgentEnrollmentToken.usage_count, 0) + 1,
+    }, synchronize_session=False)
     if consumed != 1:
         db.rollback()
         raise HTTPException(status_code=401, detail="Enrollment token is no longer valid")
@@ -462,8 +476,11 @@ def unenroll_agent(authorization: Optional[str] = Header(default=None), db: Sess
         db.rollback()
         raise HTTPException(status_code=409, detail="Agent identity changed")
     if agent.enrollment_token_id:
+        # Removing one fleet endpoint must not invalidate the shared installer
+        # credential for the other endpoints.
         db.query(AgentEnrollmentToken).filter(AgentEnrollmentToken.id == agent.enrollment_token_id,
-            AgentEnrollmentToken.revoked_at.is_(None)).update({AgentEnrollmentToken.revoked_at: now}, synchronize_session=False)
+            AgentEnrollmentToken.reusable.is_(False), AgentEnrollmentToken.revoked_at.is_(None)).update(
+                {AgentEnrollmentToken.revoked_at: now}, synchronize_session=False)
     db.add(DeviceChangeEvent(device_id=agent.device_id, event_type="agent_unenrolled",
         source=f"lanlens_{agent.platform or 'windows'}_agent", message="Agent registration revoked by local uninstall"))
     db.commit()

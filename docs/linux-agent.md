@@ -21,7 +21,7 @@ option when repairing an existing agent. When changing to another server with
 `sudo lanlens-agent settings`, the wizard asks for a fresh, explicit choice and
 defaults to normal verification.
 
-Each endpoint uses one single-use installation token. Token expiration limits enrollment; revocation disables the associated installed agent. The secret reporting credential is stored only in `/etc/lanlens-agent/agent.json`, under a private root-owned directory. Status and error output never print it.
+By default, each endpoint uses one single-use installation token. Token expiration limits enrollment; revocation disables the associated installed agent. For staged fleet rollouts, create a **reusable** installation token in LanLens: it can enroll multiple Windows and Linux endpoints until it expires (or indefinitely when selected). Revoking a reusable token stops new registrations but does not disable already installed agents; disable those individually from their device instead. The secret reporting credential is stored only in `/etc/lanlens-agent/agent.json`, under a private root-owned directory. Status and error output never print it.
 
 ## Identity, updates and recovery
 

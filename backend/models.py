@@ -812,13 +812,15 @@ class DeepScanFinding(Base):
 
 
 class AgentEnrollmentToken(Base):
-    """Revocable installation token for the outbound Windows inventory agent."""
+    """Revocable installation token for outbound Windows and Linux inventory agents."""
     __tablename__ = "agent_enrollment_tokens"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(128), nullable=False)
     token_hash = Column(String(64), nullable=False, unique=True)
     expires_at = Column(DateTime, nullable=True)  # null intentionally means no expiry
+    reusable = Column(Boolean, default=False, nullable=False, server_default=false())
+    usage_count = Column(Integer, default=0, nullable=False, server_default="0")
     revoked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_used_at = Column(DateTime, nullable=True)

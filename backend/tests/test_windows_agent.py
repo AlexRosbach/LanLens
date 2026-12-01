@@ -138,6 +138,56 @@ class WindowsAgentTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_reusable_token_enrolls_windows_and_linux_without_disabling_existing_agents_on_revoke(self):
+        db = self.Session()
+        try:
+            raw = "r" * 32
+            token = AgentEnrollmentToken(name="Fleet rollout", token_hash=_sha256(raw), reusable=True)
+            db.add(token)
+            db.commit()
+
+            windows = enroll_agent(AgentEnrollRequest(
+                token=raw, hostname="windows-fleet", primary_mac="00:11:22:33:44:71", platform="windows",
+            ), db)
+            linux = enroll_agent(AgentEnrollRequest(
+                token=raw, hostname="linux-fleet", primary_mac="00:11:22:33:44:72", platform="linux",
+            ), db)
+            db.refresh(token)
+            self.assertEqual(token.usage_count, 2)
+            self.assertIsNotNone(token.last_used_at)
+
+            revoke_enrollment_token(token.id, db, None)
+            self.assertIsNone(db.query(WindowsAgent).filter_by(agent_id=windows["agent_id"]).one().revoked_at)
+            self.assertIsNone(db.query(WindowsAgent).filter_by(agent_id=linux["agent_id"]).one().revoked_at)
+            with self.assertRaises(HTTPException) as rejected:
+                enroll_agent(AgentEnrollRequest(
+                    token=raw, hostname="third-fleet", primary_mac="00:11:22:33:44:73", platform="linux",
+                ), db)
+            self.assertEqual(rejected.exception.status_code, 401)
+        finally:
+            db.close()
+
+    def test_unenrolling_one_reusable_token_agent_preserves_the_token_for_the_fleet(self):
+        from backend.routers.agents import unenroll_agent
+        db = self.Session()
+        try:
+            raw = "u" * 32
+            token = AgentEnrollmentToken(name="Fleet rollout", token_hash=_sha256(raw), reusable=True)
+            db.add(token)
+            db.commit()
+            enrolled = enroll_agent(AgentEnrollRequest(
+                token=raw, hostname="first-fleet", primary_mac="00:11:22:33:44:74", platform="linux",
+            ), db)
+            self.assertEqual(unenroll_agent("Bearer " + enrolled["agent_id"] + "." + enrolled["agent_secret"], db)["status"], "revoked")
+            db.refresh(token)
+            self.assertIsNone(token.revoked_at)
+            replacement = enroll_agent(AgentEnrollRequest(
+                token=raw, hostname="second-fleet", primary_mac="00:11:22:33:44:75", platform="windows",
+            ), db)
+            self.assertNotEqual(replacement["agent_id"], enrolled["agent_id"])
+        finally:
+            db.close()
+
     def test_only_revoked_enrollment_tokens_can_be_removed(self):
         from backend.routers.agents import delete_revoked_enrollment_token
         db = self.Session()
