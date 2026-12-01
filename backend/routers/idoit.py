@@ -4,7 +4,7 @@ from uuid import uuid4
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, joinedload
 
 from ..auth.dependencies import get_current_user
@@ -51,10 +51,10 @@ def _device_display_name(device: Optional[Device], fallback_id: Optional[int]) -
 
 
 class IdoitConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     idoit_enabled: Optional[bool] = None
     idoit_base_url: Optional[str] = None
-    idoit_allow_insecure_http: Optional[bool] = None
-    idoit_skip_tls_verification: Optional[bool] = None
     idoit_jsonrpc_path: Optional[str] = None
     idoit_portal_url: Optional[str] = None
     idoit_api_key: Optional[str] = None
@@ -108,8 +108,6 @@ def _config_response(db: Session) -> dict[str, Any]:
     return {
         "idoit_enabled": cfg.enabled,
         "idoit_base_url": cfg.base_url,
-        "idoit_allow_insecure_http": cfg.allow_insecure_http,
-        "idoit_skip_tls_verification": cfg.skip_tls_verification,
         "idoit_jsonrpc_path": cfg.jsonrpc_path,
         "idoit_portal_url": cfg.portal_url,
         "idoit_api_key_configured": bool(cfg.api_key),
@@ -156,8 +154,6 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         offline_retire_days = cfg.offline_retire_days
     return IdoitConfig(
         enabled=bool(data.get("idoit_enabled", cfg.enabled)),
-        allow_insecure_http=bool(data.get("idoit_allow_insecure_http", cfg.allow_insecure_http)),
-        skip_tls_verification=bool(data.get("idoit_skip_tls_verification", cfg.skip_tls_verification)),
         base_url=(data.get("idoit_base_url", cfg.base_url) or "").strip().rstrip("/"),
         jsonrpc_path=(data.get("idoit_jsonrpc_path", cfg.jsonrpc_path) or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
         portal_url=(data.get("idoit_portal_url", cfg.portal_url) or "").strip().rstrip("/"),
@@ -207,7 +203,7 @@ async def save_config(payload: IdoitConfigPayload, db: Session = Depends(get_db)
     current = get_config(db)
     if base_url := data.get("idoit_base_url", current.base_url):
         try:
-            validate_idoit_https_url(base_url, bool(data.get("idoit_allow_insecure_http", current.allow_insecure_http)))
+            validate_idoit_https_url(base_url)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         valid, reason = await validate_webhook_url(base_url, "i-doit base URL")
@@ -238,7 +234,7 @@ async def test_connection(payload: Optional[IdoitConfigPayload] = None, db: Sess
             missing.append("API key")
         raise HTTPException(status_code=400, detail={"message": f"Missing required i-doit setting(s): {', '.join(missing)}", "stage": "configuration", "endpoint": ""})
     try:
-        validate_idoit_https_url(cfg.base_url, cfg.allow_insecure_http)
+        validate_idoit_https_url(cfg.base_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     valid, reason = await validate_webhook_url(cfg.base_url, "i-doit base URL")
@@ -364,7 +360,7 @@ async def test_device_sysid_lookup(
     if not requested_sysid:
         raise HTTPException(status_code=400, detail={"message": "No i-doit SYSID is stored for this device", "stage": "configuration", "endpoint": ""})
     try:
-        validate_idoit_https_url(cfg.base_url, cfg.allow_insecure_http)
+        validate_idoit_https_url(cfg.base_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     valid, reason = await validate_webhook_url(cfg.base_url, "i-doit base URL")

@@ -303,7 +303,14 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
     agent = db.query(WindowsAgent).filter(WindowsAgent.device_id == device.id).first()
     if agent is not None and agent.revoked_at is None:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Revoke the existing agent's enrollment token before re-enrolling")
+        raise HTTPException(status_code=409, detail="Revoke the existing agent in Device > Deep Scan before re-enrolling")
+    if agent is not None and token.reusable and (
+        agent.enrollment_token_id == token.id or token.created_at <= agent.revoked_at
+    ):
+        # A rollout credential retained by a lost/compromised endpoint must not
+        # immediately undo a central revocation of that same registration.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Create a new installation token to replace a revoked agent registration")
     agent_id = secrets.token_urlsafe(18)
     agent_secret = secrets.token_urlsafe(32)
     if agent is None:
@@ -317,7 +324,10 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
         )
         db.add(agent)
     else:
-        replaced = db.query(WindowsAgent).filter(WindowsAgent.id == agent.id, WindowsAgent.revoked_at.is_not(None)).update({
+        replaced = db.query(WindowsAgent).filter(
+            WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
+            WindowsAgent.revoked_at == agent.revoked_at,
+        ).update({
             WindowsAgent.agent_id: agent_id, WindowsAgent.enrollment_token_id: token.id,
             WindowsAgent.secret_hash: _sha256(f"{agent_id}.{agent_secret}"), WindowsAgent.platform: payload.platform,
             WindowsAgent.last_sequence: 0, WindowsAgent.last_seen_at: None, WindowsAgent.revoked_at: None,

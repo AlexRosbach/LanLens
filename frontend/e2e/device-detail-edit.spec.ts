@@ -291,6 +291,13 @@ test('device detail can test an i-doit sysid lookup and show debug details', asy
 })
 
 test('device detail renders Docker JSON lines as a readable container table', async ({ page }, testInfo) => {
+  const imageReferences = [
+    { container: 'tagged-image', image: 'registry.example.test:5000/team/app:1.2', application: 'registry.example.test:5000/team/app', version: '1.2' },
+    { container: 'digest-image', image: `registry.example.test:5000/team/app@sha256:${'a'.repeat(64)}`, application: 'registry.example.test:5000/team/app', version: `sha256:${'a'.repeat(64)}` },
+    { container: 'tagged-digest-image', image: `registry.example.test:5000/team/app:1.2@sha256:${'b'.repeat(64)}`, application: 'registry.example.test:5000/team/app', version: `sha256:${'b'.repeat(64)}` },
+    { container: 'untagged-image', image: 'registry.example.test:5000/team/app', application: 'registry.example.test:5000/team/app', version: '—' },
+  ]
+  const singleContainer = { names: 'single-container', image: `registry.example.test:5000/team/worker:2.0@sha256:${'c'.repeat(64)}`, state: 'running' }
   await page.setViewportSize({ width: 1440, height: 980 })
   await page.route('**/api/auth/me', async (route) => {
     await route.fulfill({ json: { username: 'admin', force_password_change: false } })
@@ -348,7 +355,18 @@ test('device detail renders Docker JSON lines as a readable container table', as
             JSON.stringify({ Names: 'lanlens', Image: 'alexrosbach/lanlens:dev', State: 'running', Status: 'Up 3 hours', Ports: '7765/tcp', Networks: 'host' }),
             JSON.stringify({ Names: 'postgres', Image: 'postgres:16-alpine', State: 'running', Status: 'Up 2 days (healthy)', Ports: '5432/tcp', Networks: 'backend' }),
             JSON.stringify({ Names: 'homepage', Image: 'ghcr.io/gethomepage/homepage:latest', State: 'running', Status: 'Up 5 days', Ports: '3000/tcp', Networks: 'frontend' }),
+            ...imageReferences.map(({ container, image }) => JSON.stringify({ Names: container, Image: image, State: 'running' })),
           ].join('\n'),
+          source: 'synthetic test fixture',
+          observed_at: now,
+        },
+        {
+          id: 22,
+          device_id: 1,
+          run_id: 9,
+          finding_type: 'container',
+          key: 'podman_containers',
+          value: JSON.stringify(singleContainer),
           source: 'synthetic test fixture',
           observed_at: now,
         },
@@ -374,15 +392,24 @@ test('device detail renders Docker JSON lines as a readable container table', as
   await expect(page.getByText('Physischer Arbeitsspeicher', { exact: true })).not.toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('deep-scan-hardware-english.png'), fullPage: false })
   await page.getByRole('button', { name: 'Containers' }).click()
+  await expect(page.getByText('1 Podman container: single-container', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /Expand/ }).click()
 
-  await expect(page.locator('th', { hasText: 'Application' })).toBeVisible()
-  await expect(page.locator('th', { hasText: 'Version' })).toBeVisible()
+  await expect(page.locator('th', { hasText: 'Application' }).first()).toBeVisible()
+  await expect(page.locator('th', { hasText: 'Version' }).first()).toBeVisible()
   await expect(page.getByRole('cell', { name: 'lanlens', exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'alexrosbach/lanlens', exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'dev', exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'postgres', exact: true }).first()).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Up 2 days (healthy)', exact: true })).toBeVisible()
+  for (const reference of imageReferences) {
+    const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: reference.container, exact: true }) })
+    await expect(row.getByRole('cell').nth(0)).toHaveText(reference.application)
+    await expect(row.getByRole('cell').nth(1)).toHaveText(reference.version)
+  }
+  const singleRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: singleContainer.names, exact: true }) })
+  await expect(singleRow.getByRole('cell').nth(0)).toHaveText('registry.example.test:5000/team/worker')
+  await expect(singleRow.getByRole('cell').nth(1)).toHaveText(`sha256:${'c'.repeat(64)}`)
   await expect(page.locator('pre')).toHaveCount(0)
 
   await page.screenshot({ path: testInfo.outputPath('lanlens-readable-container-table.png'), fullPage: false })

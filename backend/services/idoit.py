@@ -127,8 +127,6 @@ DEFAULT_MAPPING = {
 SETTING_DEFAULTS = {
     "idoit_enabled": "false",
     "idoit_base_url": "",
-    "idoit_allow_insecure_http": "false",
-    "idoit_skip_tls_verification": "false",
     "idoit_portal_url": "",
     "idoit_jsonrpc_path": "/src/jsonrpc.php",
     "idoit_api_key": "",
@@ -196,8 +194,6 @@ class IdoitConfig:
     mapping: dict[str, Any]
     mapping_error: Optional[str] = None
     mapping_raw: str = ""
-    allow_insecure_http: bool = False
-    skip_tls_verification: bool = False
 
 
 def _normalized_sync_scope(value: Any) -> str:
@@ -222,18 +218,17 @@ def build_jsonrpc_endpoint(base_url: str, jsonrpc_path: str = "/src/jsonrpc.php"
     return base + path
 
 
-def validate_idoit_https_url(url: str, allow_insecure_http: bool = False) -> None:
-    """Prefer verified TLS; plaintext HTTP requires explicit operator opt-in."""
+def validate_idoit_https_url(url: str) -> None:
+    """Reject plaintext transport before constructing authenticated requests."""
     try:
         parsed = urlsplit(url)
-        allowed_schemes = {"https", "http"} if allow_insecure_http else {"https"}
-        if parsed.scheme.lower() not in allowed_schemes or not parsed.hostname:
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
             raise ValueError("i-doit JSON-RPC requires an https:// URL")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("i-doit URL must not include credentials, query parameters or fragments")
         _ = parsed.port
     except ValueError:
-        raise ValueError("Use a valid i-doit HTTPS URL without embedded credentials, query or fragment. HTTP requires explicit insecure HTTP permission.") from None
+        raise ValueError("Use a valid i-doit HTTPS URL without embedded credentials, query or fragment. HTTP connections are not supported; configure HTTPS before synchronizing.") from None
 
 
 def _get_setting(db: Session, key: str) -> str:
@@ -282,8 +277,6 @@ def get_config(db: Session) -> IdoitConfig:
         offline_retire_days = 7
     return IdoitConfig(
         enabled=_get_setting(db, "idoit_enabled") == "true",
-        allow_insecure_http=_get_setting(db, "idoit_allow_insecure_http") == "true",
-        skip_tls_verification=_get_setting(db, "idoit_skip_tls_verification") == "true",
         base_url=(_get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
         jsonrpc_path=(_get_setting(db, "idoit_jsonrpc_path") or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
         portal_url=(_get_setting(db, "idoit_portal_url") or _get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
@@ -2401,7 +2394,7 @@ class IdoitClient:
 
     async def call(self, method: str, params: Optional[dict[str, Any]] = None) -> Any:
         try:
-            validate_idoit_https_url(self.endpoint, self.config.allow_insecure_http)
+            validate_idoit_https_url(self.endpoint)
         except ValueError as exc:
             raise IdoitConnectionError(str(exc), stage="url_validation") from exc
         headers = {"Content-Type": "application/json"}
@@ -2427,8 +2420,15 @@ class IdoitClient:
                 headers=headers,
                 timeout_seconds=self.config.timeout_seconds,
                 label="i-doit JSON-RPC URL",
-                verify_tls=not self.config.skip_tls_verification,
+                verify_tls=True,
             )
+        except ssl.SSLCertVerificationError as exc:
+            # CertificateError also subclasses ValueError; classify it before
+            # URL errors so operators receive the correct trust-store guidance.
+            raise IdoitConnectionError(
+                "i-doit TLS certificate verification failed. Check hostname, certificate chain and trusted CA.",
+                stage="tls_verification", endpoint=self.endpoint,
+            ) from exc
         except ValueError as exc:
             raise IdoitConnectionError(str(exc), stage="url_validation", endpoint=self.endpoint) from exc
         except TimeoutError as exc:

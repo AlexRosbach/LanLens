@@ -84,6 +84,7 @@ export interface AgentUpdateState {
 
 export interface AgentStatus {
   device_id: number
+  agent_id: string
   platform: string | null
   revoked: boolean
   last_seen_at: string | null
@@ -104,6 +105,7 @@ export interface AgentStatus {
 }
 
 export const deepScanApi = {
+  revokeAgent: (deviceId: number, agentId: string) => apiClient.post<Pick<AgentStatus, 'device_id' | 'agent_id' | 'revoked'>>(`/devices/${deviceId}/deep-scan/agent-revoke`, { agent_id: agentId }),
   requestAgentUpdate: (deviceId: number) => apiClient.post<AgentUpdateState>(`/devices/${deviceId}/deep-scan/agent-update`),
   getAgentStatus: (deviceId: number) => apiClient.get<AgentStatus | null>(`/devices/${deviceId}/deep-scan/agent-status`),
   updateAgentReportInterval: (deviceId: number, data: { report_interval_minutes: number, schedule_mode: 'interval' | 'weekly', schedule_days: number[], schedule_time: string | null }) =>

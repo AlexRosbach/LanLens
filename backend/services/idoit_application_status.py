@@ -34,9 +34,10 @@ def version_key(version):
 def source_fingerprint(config):
     # Credentials affect catalog visibility. The hash is internal, never returned
     # through inventory APIs; changing tenant or credentials invalidates evidence.
+    # Keep evidence from verified HTTPS compatible, while invalidating evidence
+    # gathered with either of the retired transport bypasses enabled.
     return _digest([config.base_url.rstrip("/"), config.jsonrpc_path,
-                    config.api_key, config.basic_username, config.basic_password,
-                    config.allow_insecure_http, config.skip_tls_verification])
+                    config.api_key, config.basic_username, config.basic_password, False, False])
 
 
 def configured(config):

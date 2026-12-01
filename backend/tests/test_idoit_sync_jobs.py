@@ -72,6 +72,53 @@ class IdoitSyncJobHttpTests(unittest.IsolatedAsyncioTestCase):
                     return job
             self.fail("Background job did not finish")
 
+    async def test_config_and_connection_api_reject_retired_transport_bypasses(self):
+        for path, method in (("/api/idoit/config", self.http.put),
+                             ("/api/idoit/test-connection", self.http.post)):
+            for flag in ("idoit_allow_insecure_http", "idoit_skip_tls_verification"):
+                with self.subTest(path=path, flag=flag):
+                    response = await method(path, json={flag: True, "idoit_base_url": "https://example.test"})
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertIn(flag, response.text)
+
+    async def test_http_config_and_connection_test_never_reach_the_transport(self):
+        from backend.services.idoit import update_config
+        with self.Session() as db:
+            db.add_all([
+                Setting(key="idoit_allow_insecure_http", value="true"),
+                Setting(key="idoit_skip_tls_verification", value="true"),
+            ])
+            update_config(db, {"idoit_base_url": "http://example.test", "idoit_api_key": "synthetic-key"})
+        with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as transport:
+            save = await self.http.put("/api/idoit/config", json={"idoit_base_url": "http://example.test"})
+            self.assertEqual(save.status_code, 400, save.text)
+            self.assertIn("HTTPS", save.json()["detail"])
+            test = await self.http.post("/api/idoit/test-connection")
+            self.assertEqual(test.status_code, 400, test.text)
+            self.assertIn("HTTPS", test.json()["detail"])
+            transport.assert_not_awaited()
+        config = await self.http.get("/api/idoit/config")
+        self.assertEqual(config.status_code, 200, config.text)
+        self.assertNotIn("idoit_allow_insecure_http", config.json())
+        self.assertNotIn("idoit_skip_tls_verification", config.json())
+
+    async def test_https_config_accepts_connection_without_exposing_credentials(self):
+        from backend.services.notification import PinnedHttpResponse
+        with patch.object(idoit, "validate_webhook_url", new=AsyncMock(return_value=(True, ""))):
+            saved = await self.http.put("/api/idoit/config", json={
+                "idoit_base_url": "https://example.test", "idoit_api_key": "synthetic-key",
+                "idoit_basic_username": "example-user", "idoit_basic_password": "synthetic-password",
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertNotIn("synthetic-key", saved.text)
+            self.assertNotIn("synthetic-password", saved.text)
+            with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as transport:
+                transport.return_value = PinnedHttpResponse(200, '{"result": {"version": "test"}}')
+                response = await self.http.post("/api/idoit/test-connection")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(transport.await_count)
+                self.assertTrue(all(call.kwargs["verify_tls"] for call in transport.await_args_list))
+
     async def test_complete_bulk_failure_is_failed_with_counts_and_error(self):
         result = {"total": 2, "success": 0, "failure": 2, "skipped": 0,
                   "results": [{"status": "error", "error": {"message": "Synthetic connection failure", "stage": "network"}}] * 2}

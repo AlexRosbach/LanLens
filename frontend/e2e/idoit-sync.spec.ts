@@ -47,6 +47,34 @@ async function setup(page: Page, job: Record<string, unknown>, deviceOverrides: 
   })
 }
 
+test('i-doit settings require verified HTTPS and omit retired bypasses from requests', async ({ page }) => {
+  await setup(page, {})
+  const requests: Record<string, unknown>[] = []
+  await page.route('**/api/idoit/config', route => {
+    if (route.request().method() === 'PUT') requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: config })
+  })
+  await page.route('**/api/idoit/test-connection', route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
+  await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
+  await expect(page.getByText('HTTPS with a valid certificate is required. Trust the issuing CA in the LanLens container.')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /Allow insecure HTTP|Skip TLS certificate verification/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Test connection', exact: true }).click()
+  await expect.poll(() => requests.length).toBe(1)
+  const integration = page.getByRole('heading', { name: 'i-doit Integration', exact: true }).locator('..')
+  await integration.getByRole('button', { name: 'Save Changes', exact: true }).click()
+  await expect.poll(() => requests.length).toBe(2)
+  for (const payload of requests) {
+    expect(payload.idoit_base_url).toBe('https://idoit.example.test')
+    expect(payload).not.toHaveProperty('idoit_allow_insecure_http')
+    expect(payload).not.toHaveProperty('idoit_skip_tls_verification')
+  }
+})
+
 for (const [name, job, message] of [
   ['mapping error', { status: 'failed', error: { message: 'Invalid target field' }, result: { status: 'mapping_error' } }, 'Invalid target field'],
   ['legacy completed mapping error', { status: 'completed', result: { status: 'mapping_error', errors: ['Invalid target field'] } }, 'Invalid target field'],

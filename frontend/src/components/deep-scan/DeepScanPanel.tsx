@@ -25,6 +25,13 @@ import type { VsphereDeviceObservation } from '../../api/devices'
 const SOURCE_LABELS: Record<string, string> = { windows_agent: 'Windows Agent', linux_agent: 'Linux Agent', winrm: 'WinRM', ssh: 'SSH', vsphere: 'VMware / vSphere', unknown: 'Unknown' }
 const sourceOf = (f: DeepScanFinding) => f.collection_source || (f.source === 'lanlens_windows_agent' ? 'windows_agent' : f.source === 'lanlens_linux_agent' ? 'linux_agent' : f.source === 'winrm/ps' ? 'winrm' : 'unknown')
 
+function preserveRevocation(previous: AgentStatus | null, incoming: AgentStatus | null): AgentStatus | null {
+  // Revocation is permanent for an identity; recovery always gets a new ID.
+  // A poll started before the action must not restore its stale active state.
+  return previous?.agent_id && incoming && previous.agent_id === incoming.agent_id && previous.revoked
+    ? { ...incoming, revoked: true } : incoming
+}
+
 type Tab = 'hardware' | 'os' | 'applications' | 'service' | 'container' | 'audit' | 'hypervisor' | 'host_guest' | 'vsphere'
 
 const TABS: { key: Tab; labelKey: string }[] = [
@@ -68,6 +75,7 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
   const [agentScheduleDays, setAgentScheduleDays] = useState<number[]>([])
   const [agentScheduleTime, setAgentScheduleTime] = useState('09:00')
   const [savingAgentInterval, setSavingAgentInterval] = useState(false)
+  const [revokingAgent, setRevokingAgent] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [loadError, setLoadError] = useState(false)
   const [latestRun, setLatestRun] = useState<DeepScanRun | null>(null)
@@ -90,7 +98,7 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
         deepScanApi.getAgentStatus(deviceId),
       ])
       setLoadError(false)
-      setAgentStatus(agentResp.data)
+      setAgentStatus(current => preserveRevocation(current, agentResp.data))
       if (agentResp.data) {
         setAgentInterval(agentResp.data.report_interval_minutes ?? 60)
         setAgentScheduleMode(agentResp.data.schedule_mode ?? 'interval')
@@ -125,7 +133,7 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
         if (!active) return
         setLatestRun(runs.data[0] ?? null)
         setFindings(data.data)
-        setAgentStatus(agent.data)
+        setAgentStatus(current => preserveRevocation(current, agent.data))
         setLoadError(false)
       } catch { if (active) setLoadError(true) }
     }
@@ -199,6 +207,24 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
       toast.error(error.response?.data?.detail || (german ? 'Agent-Zeitplan konnte nicht gespeichert werden' : 'Could not save agent schedule'))
     } finally {
       setSavingAgentInterval(false)
+    }
+  }
+
+  const revokeAgent = async () => {
+    if (!agentStatus?.agent_id || agentStatus.revoked || revokingAgent) return
+    if (!window.confirm(german
+      ? 'Diesen Agenten sperren? Weitere Berichte und Updateabfragen werden abgewiesen. Das Inventar und andere Agents bleiben erhalten. Zur erneuten Registrierung ist ein neuer Installationstoken erforderlich.'
+      : 'Disable this agent? Further reports and update checks will be rejected. Inventory and other agents are retained. Re-enrollment requires a new installation token.')) return
+    const agentId = agentStatus.agent_id
+    setRevokingAgent(true)
+    try {
+      const { data } = await deepScanApi.revokeAgent(deviceId, agentId)
+      setAgentStatus(current => current?.agent_id === data.agent_id ? { ...current, revoked: data.revoked } : current)
+      toast.success(german ? 'Agent gesperrt; Inventar bleibt erhalten' : 'Agent disabled; inventory retained')
+    } catch (error: any) {
+      toast.error(error.response?.data?.detail || (german ? 'Agent konnte nicht gesperrt werden' : 'Could not disable agent'))
+    } finally {
+      setRevokingAgent(false)
     }
   }
 
@@ -302,7 +328,10 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
 
       {loadError && <p className="text-xs text-danger">{german ? 'Inventar konnte nicht vollständig geladen werden.' : 'Inventory could not be loaded completely.'}</p>}
       {agentStatus && <div className="rounded-lg border border-border p-3 space-y-1 text-xs">
-        <div className="font-semibold text-text-base">{SOURCE_LABELS[agentStatus.platform === 'linux' ? 'linux_agent' : 'windows_agent']} · {agentStatus.revoked ? (german ? 'Widerrufen' : 'Revoked') : (agentStatus.last_seen_at ? (german ? 'Report empfangen' : 'Report received') : (german ? 'Registriert, noch kein Report' : 'Enrolled, no report yet'))}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-text-base">{SOURCE_LABELS[agentStatus.platform === 'linux' ? 'linux_agent' : 'windows_agent']} · {agentStatus.revoked ? (german ? 'Widerrufen' : 'Revoked') : (agentStatus.last_seen_at ? (german ? 'Report empfangen' : 'Report received') : (german ? 'Registriert, noch kein Report' : 'Enrolled, no report yet'))}</div>
+          {!agentStatus.revoked && agentStatus.agent_id && <Button size="sm" variant="outline" loading={revokingAgent} onClick={revokeAgent}><span className="text-danger">{german ? 'Agent sperren' : 'Disable agent'}</span></Button>}
+        </div>
         {agentStatus.revoked && <p role="alert" className="text-danger">{german ? 'Die Registrierung wurde widerrufen. Der Server lehnt weitere Reports ab. Erstelle unter ' : 'The registration was revoked. The server rejects further reports. Create a new installation command in '}<Link className="underline" to="/deep-scan-settings">{german ? 'Deep-Scan-Einstellungen' : 'Deep Scan settings'}</Link>{german ? ' einen neuen Installationsbefehl. ' : '. '}{agentRecoveryRunHint}{german ? ' Das bisherige Inventar bleibt erhalten.' : ' Existing inventory is retained.'}</p>}
         <div className="text-text-muted">Device ID: {agentStatus.device_id} · POST /api/agents/report</div>
         <div className="text-text-muted">{german ? 'Letzter empfangener Report' : 'Last accepted report'}: {agentStatus.last_seen_at ? formatRelativeTime(agentStatus.last_seen_at, lang) : '—'} · Sequence: {agentStatus.last_sequence}{agentStatus.last_run_id ? ' · Scan #' + agentStatus.last_run_id : ''}</div>

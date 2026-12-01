@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Added **Device → Deep Scan → Disable agent** for signed-in administrators,
+  retaining inventory and other fleet agents. Reusable tokens created before
+  revocation cannot restore the same device; deliberate recovery uses a fresh
+  installation token.
+- Require verified HTTPS for all i-doit API requests. Removed insecure HTTP and
+  certificate-verification bypasses, including legacy configuration values;
+  private CA deployments remain supported through the documented trust bundle.
+- Correct container application names for image references containing both a
+  tag and digest, preserve registry ports, and render single-container JSON
+  observations consistently with arrays and JSON Lines.
 - Added the explicit, per-origin self-signed-certificate option to the Linux
   agent installation, reporting, settings polling and managed update path.
 - Made unchanged i-doit device syncs establish missing per-application evidence

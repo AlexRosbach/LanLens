@@ -34,7 +34,7 @@ async function openDevice(page: Page, observations: unknown[] = [vmware], findin
     if (path === '/api/devices/1/deep-scan/config') json = { device_id: 1, enabled: true, credential_id: 4, scan_profile: 'hardware_only', auto_scan_enabled: false, interval_minutes: 60, last_scan_at: null }
     if (path === '/api/credentials') json = [{ id: 4, name: 'Demo WinRM', credential_type: 'windows_winrm' }]
     if (path === '/api/devices/1/deep-scan/findings') json = findings
-    if (path === '/api/devices/1/deep-scan/agent-status') json = { device_id: 1, platform: agentPlatform, revoked: agentRevoked, last_seen_at: now, last_sequence: 2, last_run_id: 1, summary: null, report_interval_minutes: 60, schedule_mode: 'interval', schedule_days: [], schedule_time: null, ...agentSchedule }
+    if (path === '/api/devices/1/deep-scan/agent-status') json = { device_id: 1, agent_id: 'fixture-registration', platform: agentPlatform, revoked: agentRevoked, last_seen_at: now, last_sequence: 2, last_run_id: 1, summary: null, report_interval_minutes: 60, schedule_mode: 'interval', schedule_days: [], schedule_time: null, ...agentSchedule }
     return route.fulfill({ json })
   })
   await page.goto('/devices/1')
@@ -190,6 +190,89 @@ test('revoked agent shows recovery action while retaining inventory', async ({ p
   await panel.getByRole('button', { name: 'Windows Agent · 4 · History', exact: true }).click()
   await expect(panel).toContainText('Guest CPU model')
   await expect(panel).toContainText('4.00 GB')
+})
+
+for (const platform of ['windows', 'linux'] as const) {
+  test(`${platform} agent can be centrally disabled without removing inventory`, async ({ page }) => {
+    const agent: Record<string, unknown> = { agent_id: 'fixture-current-registration' }
+    const findings = guestFindings.map(finding => ({ ...finding, source: `lanlens_${platform}_agent`, collection_source: `${platform}_agent` }))
+    const panel = await openDevice(page, [], findings, false, platform, agent)
+    let revocations = 0
+    await page.route('**/api/devices/1/deep-scan/agent-revoke', async route => {
+      expect(route.request().method()).toBe('POST')
+      expect(route.request().postDataJSON()).toEqual({ agent_id: 'fixture-current-registration' })
+      revocations++
+      agent.revoked = true
+      return route.fulfill({ json: { device_id: 1, agent_id: 'fixture-current-registration', revoked: true } })
+    })
+    const button = panel.getByRole('button', { name: 'Disable agent', exact: true })
+    page.once('dialog', async dialog => {
+      expect(dialog.message()).toContain('Inventory and other agents are retained')
+      await dialog.dismiss()
+    })
+    await button.click()
+    expect(revocations).toBe(0)
+    await expect(button).toBeVisible()
+    page.once('dialog', dialog => dialog.accept())
+    await button.click()
+    await expect.poll(() => revocations).toBe(1)
+    await expect(page.getByText('Agent disabled; inventory retained', { exact: true })).toBeVisible()
+    await expect(panel.getByRole('alert')).toContainText('Existing inventory is retained')
+    await expect(button).toHaveCount(0)
+    await expect(panel.getByRole('group', { name: 'Central agent schedule' })).toHaveCount(0)
+    await expect(panel).toContainText('Guest CPU model')
+    await expect(panel.getByRole('button', { name: `${platform === 'linux' ? 'Linux' : 'Windows'} Agent · 4 · History`, exact: true })).toBeVisible()
+  })
+}
+
+test('a failed agent revocation leaves the registration active and can be retried', async ({ page }) => {
+  const panel = await openDevice(page)
+  await page.route('**/api/devices/1/deep-scan/agent-revoke', route => route.fulfill({
+    status: 409, json: { detail: 'The agent registration changed; refresh the device before revoking it' },
+  }))
+  page.once('dialog', dialog => dialog.accept())
+  const button = panel.getByRole('button', { name: 'Disable agent', exact: true })
+  await button.click()
+  await expect(page.getByText('The agent registration changed; refresh the device before revoking it', { exact: true })).toBeVisible()
+  await expect(button).toBeEnabled()
+  await expect(panel.getByRole('group', { name: 'Central agent schedule' })).toBeVisible()
+  await expect(page.getByText('Agent disabled; inventory retained', { exact: true })).toHaveCount(0)
+})
+
+test('a late active status poll cannot undo a confirmed revocation', async ({ page }) => {
+  const panel = await openDevice(page)
+  let releasePoll: (() => void) | undefined
+  let announcePoll: (() => void) | undefined
+  const pollStarted = new Promise<void>(resolve => { announcePoll = resolve })
+  const oldStatus = { device_id: 1, agent_id: 'fixture-registration', platform: 'windows', revoked: false,
+    last_seen_at: now, last_sequence: 2, report_interval_minutes: 60, schedule_mode: 'interval', schedule_days: [], schedule_time: null }
+  await page.route('**/api/devices/1/deep-scan/agent-status', async route => {
+    announcePoll?.()
+    await new Promise<void>(resolve => { releasePoll = resolve })
+    return route.fulfill({ json: oldStatus })
+  })
+  await page.route('**/api/devices/1/deep-scan/agent-revoke', route => route.fulfill({
+    json: { device_id: 1, agent_id: 'fixture-registration', revoked: true },
+  }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await pollStarted
+  page.once('dialog', dialog => dialog.accept())
+  await panel.getByRole('button', { name: 'Disable agent', exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText('The registration was revoked')
+  const completedPoll = page.waitForResponse('**/api/devices/1/deep-scan/agent-status')
+  releasePoll?.()
+  await completedPoll
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await expect(panel.getByRole('button', { name: 'Disable agent', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('alert')).toContainText('The registration was revoked')
+  // A genuinely new registration can become active after deliberate recovery.
+  await page.unroute('**/api/devices/1/deep-scan/agent-status')
+  await page.route('**/api/devices/1/deep-scan/agent-status', route => route.fulfill({
+    json: { ...oldStatus, agent_id: 'replacement-registration' },
+  }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(panel.getByRole('button', { name: 'Disable agent', exact: true })).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
 })
 
 test('revoked Linux agent directs a fresh command to root or sudo', async ({ page }) => {

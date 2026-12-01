@@ -75,13 +75,13 @@ public static class LanLensUninstallTls {
         $request.Headers['Authorization'] = "Bearer $($cfg.agent_id).$($cfg.agent_secret)"
         $response = $request.GetResponse()
         try { $revoked = ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) } finally { $response.Dispose() }
-    } catch { Write-Warning 'Could not revoke the agent on LanLens. Revoke its installation token manually.' }
+    } catch { Write-Warning 'Could not revoke the agent on LanLens. Use Device > Deep Scan > Disable agent on the server.' }
 }
 if (-not $revoked) {
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show('The local agent will be removed. Revoke its installation token in LanLens before enrolling again.', 'LanLens Agent') | Out-Null
-    } catch { Write-Warning 'Revoke the old installation token in LanLens.' }
+        [System.Windows.Forms.MessageBox]::Show('The local agent will be removed. Disable its registration in LanLens under Device > Deep Scan before enrolling again with a new installation token.', 'LanLens Agent') | Out-Null
+    } catch { Write-Warning 'Disable the old agent registration in LanLens under Device > Deep Scan.' }
 }
 # Keep the uninstall script and app registration until all other owned files
 # have gone, so a locked executable does not leave a broken retry command.

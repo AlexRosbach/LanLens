@@ -83,7 +83,7 @@ function Invoke-LanLensInstallerRequest {
         $status = [int]$http.StatusCode
         $message = "LanLens request failed: HTTP $status"
         if ($status -eq 409 -and $target.AbsolutePath.EndsWith('/api/agents/enroll')) {
-          $message = 'Enrollment conflict (HTTP 409): another active agent exists for this device. Revoke that installation token in LanLens before enrolling again.'
+          $message = 'Enrollment conflict (HTTP 409): disable the existing agent in Device > Deep Scan, then create a new installation command. A previously used reusable token cannot restore that revoked registration.'
         } elseif ($status -eq 401 -and $target.AbsolutePath.EndsWith('/api/agents/enroll')) {
           $message = 'The installation token is invalid, used, expired or revoked. Create a new installation command in LanLens and run it again.'
         }
@@ -362,10 +362,10 @@ $service = Get-Service -Name LanLensAgent -ErrorAction SilentlyContinue
 # supplied for first installation must never be consumed again for an update.
 if (Test-Path $configFile) {
   try { $existing = Get-Content -Raw $configFile | ConvertFrom-Json } catch {
-    throw 'Existing agent configuration could not be read. Restore the original agent.json, or uninstall and revoke its installation token in LanLens before installing again.'
+    throw 'Existing agent configuration could not be read. Restore the original agent.json, or disable the previous agent in LanLens under Device > Deep Scan and install again with a new installation token.'
   }
   if ([string]::IsNullOrWhiteSpace([string]$existing.server_url) -or [string]::IsNullOrWhiteSpace([string]$existing.agent_id) -or [string]::IsNullOrWhiteSpace([string]$existing.agent_secret)) {
-    throw 'Existing agent configuration has no usable enrollment. Restore the original agent.json, or uninstall and revoke its installation token in LanLens before installing again.'
+    throw 'Existing agent configuration has no usable enrollment. Restore the original agent.json, or disable the previous agent in LanLens under Device > Deep Scan and install again with a new installation token.'
   }
   if (([Uri]$existing.server_url).GetLeftPart([UriPartial]::Path).TrimEnd('/') -ne $ServerUrl) { throw 'Installation URL must match the existing agent server URL. Use the agent settings to change servers.' }
   $installerCertificatePin = [string]$existing.certificate_sha256
@@ -392,7 +392,7 @@ if (Test-Path $configFile) {
   $UpdateExisting = $true
   if (-not $recoverEnrollment) { Write-Host 'Existing installation detected; updating without re-enrollment.' }
 } elseif ($UpdateExisting -or $service) {
-  throw 'Existing agent configuration is missing. Restore the original agent.json, or uninstall and revoke its installation token in LanLens before installing again.'
+  throw 'Existing agent configuration is missing. Restore the original agent.json, or disable the previous agent in LanLens under Device > Deep Scan and install again with a new installation token.'
 } elseif (-not $EnrollmentToken) { throw 'EnrollmentToken is required for a new installation.' }
 function Register-LanLensUninstaller {
   # Explicit registry view makes registration consistent even from 32-bit PowerShell.
@@ -564,7 +564,7 @@ if ($UpdateExisting) {
       try { Save-LanLensAgentConfiguration $existing } catch {
         $failure = $_.Exception.GetBaseException()
         $detail = if ($failure -is [IO.IOException]) { $failure.Message } else { $failure.GetType().Name }
-        throw ('LanLens accepted the new registration, but its configuration could not be saved. Check disk space and permissions. Preserve agent.json.installing if present; otherwise revoke the new token and create another installation command. Configuration write error: ' + $detail)
+        throw ('LanLens accepted the new registration, but its configuration could not be saved. Check disk space and permissions. Preserve agent.json.installing if present; otherwise disable the new registration under Device > Deep Scan and create another installation command. Configuration write error: ' + $detail)
       }
     }
     if (Test-Path $exeFile) {

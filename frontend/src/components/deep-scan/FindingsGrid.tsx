@@ -95,16 +95,22 @@ function splitContainerImage(raw: unknown): { application: string; version: stri
   const image = String(raw || '').trim()
   if (!image) return { application: '—', version: '—' }
   const [repository, digest] = image.split('@', 2)
-  if (digest) return { application: repository || image, version: digest }
   const imageTail = repository.slice(repository.lastIndexOf('/') + 1)
   const separator = imageTail.lastIndexOf(':')
-  if (separator > 0) return { application: repository.slice(0, repository.length - imageTail.length + separator), version: imageTail.slice(separator + 1) }
-  return { application: repository, version: '—' }
+  // Remove an optional tag even when a digest supplies the version. Only a
+  // colon in the final path segment is a tag; registry ports stay in the name.
+  const application = separator > 0
+    ? repository.slice(0, repository.length - imageTail.length + separator)
+    : repository
+  const tag = separator > 0 ? imageTail.slice(separator + 1) : ''
+  return { application: application || image, version: digest || tag || '—' }
 }
 
-function buildContainerTable(text: string): { headers: string[]; rows: string[][] } | null {
-  const items = parseJsonLines(text)
-  if (!items) return null
+function buildContainerTable(value: unknown): { headers: string[]; rows: string[][] } | null {
+  const items = typeof value === 'string'
+    ? parseJsonLines(value)
+    : asArray(value).filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item))
+  if (!items?.length) return null
   const columns = [
     { header: 'Application', keys: ['Image', 'image'] },
     { header: 'Version', keys: ['Image', 'image'] },
@@ -240,8 +246,13 @@ function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>[
     }
     case 'docker_containers':
     case 'podman_containers': {
-      const lines = raw.split('\n').filter((l) => l.trim())
       const type = key === 'docker_containers' ? 'Docker' : 'Podman'
+      const table = buildContainerTable(normalizedValue)
+      if (table) {
+        const names = table.rows.map((row) => row[2]).filter((name) => name !== '—')
+        return `${table.rows.length} ${type} container${table.rows.length !== 1 ? 's' : ''}${names.length ? `: ${names.join(', ')}` : ''}`
+      }
+      const lines = raw.split('\n').filter((l) => l.trim())
       if (lines.length > 0) {
         const names: string[] = []
         for (const line of lines) {
@@ -520,7 +531,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   const rawText = parseValue(normalizedValue)
 
   if (finding.key === 'docker_containers' || finding.key === 'podman_containers') {
-    const table = buildContainerTable(rawText)
+    const table = buildContainerTable(normalizedValue)
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">

@@ -10,11 +10,13 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth.dependencies import get_current_user
+from ..auth.dependencies import get_current_user, get_session_user
 from ..database import get_db
 from ..models import (
     Credential,
+    AgentEnrollmentToken,
     Device,
+    DeviceChangeEvent,
     DeviceDeepScanConfig,
     DeviceHostRelationship,
     DeepScanFinding,
@@ -322,7 +324,7 @@ def get_agent_status(device_id: int, db: Session = Depends(get_db), _: User = De
     run = (db.query(DeepScanRun)
            .filter(DeepScanRun.device_id == device_id, DeepScanRun.triggered_by == "agent", DeepScanRun.status == "done")
            .order_by(DeepScanRun.id.desc()).first())
-    return {"device_id": device_id, "platform": agent.platform, "revoked": agent.revoked_at is not None,
+    return {"device_id": device_id, "agent_id": agent.agent_id, "platform": agent.platform, "revoked": agent.revoked_at is not None,
             "last_seen_at": agent.last_seen_at, "last_sequence": agent.last_sequence,
             "report_interval_minutes": agent.desired_report_interval_minutes,
             "schedule_mode": agent.desired_schedule_mode or "interval",
@@ -337,6 +339,56 @@ def get_agent_status(device_id: int, db: Session = Depends(get_db), _: User = De
             "update": agent_update_view(agent),
             "last_run_id": run.id if run and agent.last_seen_at else None,
             "summary": _run_to_response(run).summary if run and agent.last_seen_at else None}
+
+
+class AgentRevocationRequest(BaseModel):
+    # Bind the action to the registration the operator inspected. A delayed
+    # browser request must never disable a replacement registration.
+    agent_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/agent-revoke")
+def revoke_device_agent(
+    device_id: int,
+    data: AgentRevocationRequest,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_session_user),
+):
+    """Disable one registration while preserving inventory and fleet tokens."""
+    _get_device_or_404(device_id, db)
+    agent = db.query(WindowsAgent).filter(WindowsAgent.device_id == device_id).first()
+    if not agent:
+        raise HTTPException(status_code=404, detail="No outbound agent is enrolled for this device")
+    if agent.agent_id != data.agent_id:
+        raise HTTPException(status_code=409, detail="The agent registration changed; refresh the device before revoking it")
+    result = {"device_id": device_id, "agent_id": data.agent_id, "revoked": True}
+    if agent.revoked_at is not None:
+        return result
+    now = datetime.utcnow()
+    if agent.enrollment_token_id is not None:
+        # Keep the token-before-agent lock order used by enrollment. Shared
+        # rollout tokens remain valid for the other fleet endpoints.
+        db.query(AgentEnrollmentToken).filter(
+            AgentEnrollmentToken.id == agent.enrollment_token_id,
+            AgentEnrollmentToken.reusable.is_(False),
+            AgentEnrollmentToken.revoked_at.is_(None),
+        ).update({AgentEnrollmentToken.revoked_at: now}, synchronize_session=False)
+    changed = db.query(WindowsAgent).filter(
+        WindowsAgent.id == agent.id, WindowsAgent.agent_id == data.agent_id,
+        WindowsAgent.revoked_at.is_(None),
+    ).update({WindowsAgent.revoked_at: now}, synchronize_session=False)
+    if changed != 1:
+        db.rollback()
+        current = db.query(WindowsAgent).filter(WindowsAgent.device_id == device_id).first()
+        if current and current.agent_id == data.agent_id and current.revoked_at is not None:
+            return result
+        raise HTTPException(status_code=409, detail="The agent registration changed; refresh the device before revoking it")
+    db.add(DeviceChangeEvent(
+        device_id=device_id, event_type="agent_revoked", source="manual",
+        message="Agent registration revoked centrally; stored inventory retained",
+    ))
+    db.commit()
+    return result
 
 
 class AgentReportIntervalUpdate(BaseModel):

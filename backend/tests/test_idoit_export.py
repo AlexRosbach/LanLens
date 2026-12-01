@@ -1575,59 +1575,95 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["reason"], "save_rejected")
 
-    async def test_idoit_rejects_http_before_sending_credentials(self):
-        from dataclasses import replace
+    async def test_idoit_rejects_http_before_sending_credentials_even_with_legacy_bypasses(self):
         from backend.services.idoit import validate_idoit_https_url
         validate_idoit_https_url("https://example.test/idoit/src/jsonrpc.php")
-        validate_idoit_https_url("http://example.test/idoit/src/jsonrpc.php", allow_insecure_http=True)
-        with self.assertRaises(ValueError):
-            validate_idoit_https_url("http://user:password@example.test", allow_insecure_http=True)
-        for url in ("http://example.test", "https://user:password@example.test", "https://example.test/?key=x"):
-            with self.assertRaises(ValueError):
+        for url in ("http://example.test", "http://user:password@example.test",
+                    "https://user:password@example.test", "https://example.test/?key=x",
+                    "https://example.test/#fragment"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
                 validate_idoit_https_url(url)
-        cfg = replace(get_config(self.Session()), base_url="http://example.test", api_key="test")
-        client = IdoitClient(cfg)
-        with self.assertRaises(IdoitConnectionError) as error:
-            await client.call("idoit.login")
-        self.assertEqual(error.exception.stage, "url_validation")
-        db = self.Session()
-        try:
-            cfg = update_config(db, {"idoit_allow_insecure_http": True, "idoit_base_url": "http://example.test"})
-            self.assertTrue(cfg.allow_insecure_http)
-            self.assertTrue(get_config(db).allow_insecure_http)
-        finally:
-            db.close()
+        with self.Session() as db:
+            db.add_all([
+                Setting(key="idoit_allow_insecure_http", value="true"),
+                Setting(key="idoit_skip_tls_verification", value="true"),
+            ])
+            cfg = update_config(db, {"idoit_base_url": "http://example.test",
+                                     "idoit_api_key": "synthetic-api-key",
+                                     "idoit_basic_username": "example-user",
+                                     "idoit_basic_password": "synthetic-basic-secret"})
+            with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as request:
+                with self.assertRaises(IdoitConnectionError) as error:
+                    await IdoitClient(cfg).call("idoit.login")
+                self.assertEqual(error.exception.stage, "url_validation")
+                request.assert_not_awaited()
+                self.assertNotIn(cfg.api_key, str(error.exception))
+                self.assertNotIn(cfg.basic_password, str(error.exception))
 
-    async def test_idoit_tls_verification_is_explicit_and_scoped(self):
+    async def test_idoit_tls_verification_is_mandatory_even_with_legacy_bypasses(self):
         import ssl
-        from dataclasses import replace
-        from unittest.mock import AsyncMock
-        from backend.services.notification import PinnedHttpResponse, _pinned_tls_context
+        from backend.services.notification import PinnedHttpResponse
 
-        db = self.Session()
-        try:
-            cfg = replace(get_config(db), base_url="https://example.test", api_key="test")
-            self.assertFalse(cfg.skip_tls_verification)
+        with self.Session() as db:
+            db.add_all([
+                Setting(key="idoit_allow_insecure_http", value="true"),
+                Setting(key="idoit_skip_tls_verification", value="true"),
+            ])
+            cfg = update_config(db, {"idoit_base_url": "https://example.test", "idoit_api_key": "synthetic-api-key"})
             with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as request:
                 request.return_value = PinnedHttpResponse(200, '{"result": {"ok": true}}')
-                await IdoitClient(cfg).call("idoit.login")
+                self.assertEqual(await IdoitClient(cfg).call("idoit.login"), {"ok": True})
                 self.assertTrue(request.call_args.kwargs["verify_tls"])
-                await IdoitClient(replace(cfg, skip_tls_verification=True)).call("idoit.login")
-                self.assertFalse(request.call_args.kwargs["verify_tls"])
-            update_config(db, {"idoit_skip_tls_verification": True})
-            self.assertTrue(get_config(db).skip_tls_verification)
-            update_config(db, {"idoit_skip_tls_verification": False})
-            self.assertFalse(get_config(db).skip_tls_verification)
-            default = _pinned_tls_context("https")
-            insecure = _pinned_tls_context("https", verify_tls=False)
-            self.assertTrue(default.check_hostname)
-            self.assertEqual(default.verify_mode, ssl.CERT_REQUIRED)
-            self.assertFalse(insecure.check_hostname)
-            self.assertEqual(insecure.verify_mode, ssl.CERT_NONE)
-            self.assertEqual(_pinned_tls_context("https").verify_mode, ssl.CERT_REQUIRED)
-            self.assertIsNone(_pinned_tls_context("http"))
-        finally:
-            db.close()
+                self.assertEqual(request.call_args.kwargs["payload"]["params"]["apikey"], cfg.api_key)
+                request.side_effect = ssl.SSLCertVerificationError("synthetic untrusted certificate")
+                with self.assertRaises(IdoitConnectionError) as error:
+                    await IdoitClient(cfg).call("idoit.login")
+                self.assertEqual(error.exception.stage, "tls_verification")
+                self.assertNotIn(cfg.api_key, str(error.exception))
+                self.assertTrue(request.call_args.kwargs["verify_tls"])
+
+    async def test_idoit_does_not_follow_redirects_to_http(self):
+        from dataclasses import replace
+        from backend.services.notification import PinnedHttpResponse
+        with self.Session() as db:
+            cfg = replace(get_config(db), base_url="https://example.test", api_key="synthetic-api-key")
+            with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as request:
+                request.return_value = PinnedHttpResponse(302, "Redirect to http://example.test")
+                with self.assertRaises(IdoitConnectionError) as error:
+                    await IdoitClient(cfg).call("idoit.login")
+                self.assertEqual(error.exception.stage, "http_status")
+                self.assertEqual(error.exception.status_code, 302)
+                request.assert_awaited_once()
+                self.assertTrue(request.call_args.args[0].startswith("https://"))
+
+    async def test_internal_ca_bundle_keeps_tls_and_hostname_verification(self):
+        import os
+        import ssl
+        import tempfile
+        from datetime import timedelta
+        from pathlib import Path
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+        from backend.services.notification import _pinned_tls_context
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "LanLens test CA")])
+        certificate = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+                       .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                       .not_valid_before(datetime.utcnow() - timedelta(days=1))
+                       .not_valid_after(datetime.utcnow() + timedelta(days=1))
+                       .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+                       .sign(key, hashes.SHA256()))
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "test-ca.pem"
+            bundle.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+            with patch.dict(os.environ, {"SSL_CERT_FILE": str(bundle)}):
+                context = _pinned_tls_context("https")
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertIn(certificate.public_bytes(serialization.Encoding.DER), context.get_ca_certs(binary_form=True))
 
     async def test_category_snapshot_is_idempotent_and_keeps_distinct_versions_and_modules(self):
         from backend.services.idoit import _memory_entries

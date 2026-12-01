@@ -2,7 +2,20 @@
 
 ## HTTPS (issue #141)
 
-Use the actual HTTPS endpoint (for example `https://cmdb.example.test/idoit`) and the JSON-RPC path. For legacy installations that cannot yet provide HTTPS, explicitly enable **Allow insecure HTTP** in the i-doit settings. This is disabled by default. HTTP transmits API credentials and inventory without transport encryption; use only on a trusted isolated network and migrate to HTTPS as soon as possible. No automatic HTTPS-to-HTTP downgrade is performed. LanLens uses DNS validation and a pinned IP connection with TLS hostname verification and SNI. It does not follow redirects. Certificate validation is enabled by default. For a legacy installation with an untrusted or mismatched certificate, explicitly enable **Skip TLS certificate verification (insecure)** in the i-doit settings. This applies only to i-doit, including connection tests and synchronization. HTTPS still encrypts traffic but no longer authenticates the server; interception is possible. Disable this exception as soon as the certificate is fixed. DNS validation and address pinning remain active. For an internal CA, mount a trusted **combined CA bundle** containing public roots and your internal CA into the backend container read-only and set `SSL_CERT_FILE` to its absolute path. Restart the container and run Test connection. Do not mount private CA keys. Correct the server certificate chain, hostname or trust store if verification fails.
+LanLens requires HTTPS with certificate and hostname verification for every authenticated i-doit request, including connection tests, catalog lookups and synchronization. Set the actual HTTPS endpoint (for example `https://cmdb.example.test/idoit`) and JSON-RPC path. HTTP is rejected before any API key, Basic credentials or session token is sent. There is no HTTPS-to-HTTP fallback or option to skip certificate verification. DNS validation, pinned-IP connections, TLS SNI and the prohibition on redirects remain active.
+
+### Migrate an existing connection
+
+If an older development build used HTTP or skipped certificate verification, those legacy settings no longer enable an exception. Configure HTTPS on i-doit or its reverse proxy, set the HTTPS URL in LanLens, and correct the certificate's hostname and chain. Requests fail until the connection passes these checks. Existing URL and credential settings are retained so you can update them in Settings → CMDB/i-doit.
+
+For an internal CA:
+
+1. Prepare a **combined PEM CA bundle** containing the public roots and your internal issuing CA certificates. Do not include private keys.
+2. Mount that bundle read-only into the LanLens backend container, for example at `/etc/lanlens/ca-bundle.pem`.
+3. Set `SSL_CERT_FILE=/etc/lanlens/ca-bundle.pem` for that container and restart it.
+4. Run **Test connection** with the real HTTPS URL. If validation still fails, correct the hostname, missing intermediates, certificate validity or trust bundle; do not disable verification.
+
+The combined bundle is the backend process trust store, so retain the public roots needed by its other HTTPS integrations. A TLS failure is reported as `tls_verification` without including API credentials.
 
 ## Diagnose application matching
 

@@ -20,6 +20,12 @@ token is needed for an active registration.
 Each request targets one device and one exact package digest. There is no
 automatic fleet-wide rollout. Repeated clicks while an update is active return
 the same request. The update button is unavailable for revoked registrations.
+Use **Device → Deep Scan → Disable agent** to revoke one Windows or Linux agent
+without deleting its inventory or disabling other agents that share a reusable
+installation token. The action requires a signed-in user and rejects subsequent
+agent authentication; it does not remotely uninstall the local service or cancel
+work already downloaded and running. Re-enrollment requires a new installation
+token. Revoke a potentially exposed shared token separately to block new devices.
 The existing read-only API token cannot submit update requests.
 
 ### Enabling this on an older agent

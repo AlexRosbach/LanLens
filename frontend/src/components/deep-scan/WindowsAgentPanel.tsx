@@ -95,7 +95,8 @@ try {
   }
 
   async function revoke(id: number) {
-    const disablesAgent = Boolean(tokens.find(token => token.id === id)?.last_used_at)
+    const token = tokens.find(item => item.id === id)
+    const disablesAgent = Boolean(token && !token.reusable && token.last_used_at)
     try { await agentsApi.revokeToken(id); await refresh(); toast.success(disablesAgent ? (german ? 'Agent gesperrt' : 'Agent disabled') : (german ? 'Token widerrufen' : 'Installation token revoked')) }
     catch { toast.error('Could not revoke token') }
   }

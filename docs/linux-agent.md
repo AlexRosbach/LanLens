@@ -23,6 +23,21 @@ defaults to normal verification.
 
 By default, each endpoint uses one single-use installation token. Token expiration limits enrollment; revocation disables the associated installed agent. For staged fleet rollouts, create a **reusable** installation token in LanLens: it can enroll multiple Windows and Linux endpoints until it expires (or indefinitely when selected). Revoking a reusable token stops new registrations but does not disable already installed agents; disable those individually from their device instead. The secret reporting credential is stored only in `/etc/lanlens-agent/agent.json`, under a private root-owned directory. Status and error output never print it.
 
+## Centrally disabling an agent
+
+Sign in to LanLens, open **Device → Deep Scan → Disable agent**, and confirm the
+action. The server immediately rejects that registration's subsequent reports,
+settings requests and update progress. The device, its inventory and scan history
+remain available. This works for Windows and Linux, including agents enrolled
+with a reusable token; other fleet agents and the shared installation token are
+unaffected. A running local service is not uninstalled remotely.
+
+To restore the same device, create a **new installation token/command** and run
+it on the endpoint. The original reusable token cannot reactivate that revoked
+registration. If the reusable installation token itself may have been exposed,
+also revoke it in **Deep Scan settings** to prevent enrollment of new devices.
+Already enrolled, uncompromised fleet agents keep working.
+
 ## Identity, updates and recovery
 
 New enrollment prefers the default-route interface and persists its MAC as the device identity. A later interface-order change, Docker bridge or temporarily unavailable adapter does not replace that identity. Older configurations without a saved MAC obtain it from the authenticated server identity endpoint before sending inventory. They do not guess an identity from the current interface list.
@@ -70,7 +85,8 @@ instance and use the wizard. The daemon checks the new HTTPS endpoint and
 registration before atomically replacing its saved configuration. Until that
 succeeds, the previous server and credentials remain active. Only after saving
 does it attempt to revoke the old registration. If cleanup at the old server
-fails, the result tells you to revoke that old token manually. Inventory already
+fails, disable that registration in the old server's **Device → Deep Scan** view.
+Revoking a reusable installation token alone does not disable it. Inventory already
 stored on either server is retained. The Linux client uses normal certificate
 verification for a new server unless the settings wizard explicitly enables the
 untrusted-certificate exception; install the new server's CA in the operating
