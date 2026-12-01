@@ -203,6 +203,21 @@ const changes = [
     message: null,
     created_at: '2026-06-01T18:05:00Z',
   },
+  {
+    id: 4,
+    device_id: 1,
+    device_label: 'NAS-01',
+    device_ip: '192.0.2.10',
+    device_mac: '00:11:22:33:44:55',
+    device_class: 'NAS',
+    event_type: 'inventory_finding_changed',
+    field_name: 'software/installed_software',
+    old_value: '1 application',
+    new_value: '2 applications',
+    source: 'lanlens_linux_agent',
+    message: null,
+    created_at: '2026-06-01T20:00:00Z',
+  },
 ]
 
 test('network changes page lists and filters inventory history', async ({ page }) => {
@@ -228,9 +243,11 @@ test('network changes page lists and filters inventory history', async ({ page }
     changesRequests += 1
     const url = new URL(route.request().url())
     const eventType = url.searchParams.get('event_type')
+    const changeCategory = url.searchParams.get('change_category')
     const search = url.searchParams.get('search')?.toLowerCase() ?? ''
     const filtered = changes.filter((item) => {
       if (eventType && item.event_type !== eventType) return false
+      if (changeCategory === 'inventory' && !['inventory_finding_changed', 'agent_inventory_received'].includes(item.event_type)) return false
       if (search && !`${item.device_label} ${item.device_ip} ${item.event_type} ${item.field_name} ${item.source}`.toLowerCase().includes(search)) return false
       return true
     })
@@ -243,6 +260,13 @@ test('network changes page lists and filters inventory history', async ({ page }
   await expect(page.getByText('Gateway').first()).toBeVisible()
   await expect(page.getByRole('button', { name: /NAS-01 192\.0\.2\.10 ip changed/ })).toBeVisible()
   await expect.poll(() => changesRequests).toBeGreaterThanOrEqual(1)
+
+  await page.getByLabel('Change category filter').selectOption('inventory')
+  await expect(page.getByText('inventory finding changed').first()).toBeVisible()
+  await expect(page.getByText('Gateway').first()).not.toBeVisible()
+  await expect.poll(() => changesRequests).toBeGreaterThanOrEqual(2)
+
+  await page.getByLabel('Change category filter').selectOption('')
 
   await page.screenshot({ path: `${screenshotDir}/lanlens-network-changes.png`, fullPage: false })
 
@@ -260,6 +284,7 @@ test('network changes page lists and filters inventory history', async ({ page }
   const exportUrl = new URL(auditExportUrl!, 'http://127.0.0.1:5173')
   expect(exportUrl.searchParams.get('format')).toBe('csv')
   expect(exportUrl.searchParams.get('search')).toBe('gateway')
+  expect(exportUrl.searchParams.get('change_category')).toBeNull()
   expect(exportUrl.searchParams.get('since_hours')).toBe('168')
   expect(exportUrl.searchParams.get('limit')).toBe('1000')
 })

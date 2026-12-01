@@ -58,6 +58,10 @@ SECRET_SETTING_KEY_PARTS = (
     "auth",
     "bearer",
 )
+INVENTORY_CHANGE_EVENT_TYPES = (
+    "inventory_finding_changed",
+    "agent_inventory_received",
+)
 
 
 def _device_label(device: Device) -> str:
@@ -85,6 +89,7 @@ def _change_event_response(event: DeviceChangeEvent, device: Device) -> NetworkC
 def _network_changes_query(
     db: Session,
     event_type: Optional[str] = None,
+    change_category: Optional[str] = None,
     device_id: Optional[int] = None,
     source: Optional[str] = None,
     since_hours: Optional[int] = None,
@@ -96,6 +101,8 @@ def _network_changes_query(
     )
     if event_type:
         query = query.filter(DeviceChangeEvent.event_type == event_type)
+    if change_category == "inventory":
+        query = query.filter(DeviceChangeEvent.event_type.in_(INVENTORY_CHANGE_EVENT_TYPES))
     if device_id is not None:
         query = query.filter(DeviceChangeEvent.device_id == device_id)
     if source:
@@ -396,6 +403,7 @@ def get_topology(db: Session = Depends(get_db), _: User = Depends(get_current_us
 @router.get("/changes", response_model=list[NetworkChangeEventResponse])
 def list_network_changes(
     event_type: Optional[str] = Query(None, max_length=64),
+    change_category: Optional[str] = Query(None, pattern="^(inventory)$"),
     device_id: Optional[int] = None,
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
@@ -404,7 +412,7 @@ def list_network_changes(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    query = _network_changes_query(db, event_type, device_id, source, since_hours, search)
+    query = _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
     rows = (
         query
         .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
@@ -418,6 +426,7 @@ def list_network_changes(
 def export_network_changes(
     format: str = Query("csv", pattern="^(csv|json)$"),
     event_type: Optional[str] = Query(None, max_length=64),
+    change_category: Optional[str] = Query(None, pattern="^(inventory)$"),
     device_id: Optional[int] = None,
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
@@ -427,7 +436,7 @@ def export_network_changes(
     _: User = Depends(get_current_user),
 ):
     rows = (
-        _network_changes_query(db, event_type, device_id, source, since_hours, search)
+        _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
         .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
         .limit(limit)
         .all()
@@ -441,6 +450,7 @@ def export_network_changes(
             "generated_at": datetime.utcnow().isoformat(),
             "filters": {
                 "event_type": event_type,
+                "change_category": change_category,
                 "device_id": device_id,
                 "source": source,
                 "since_hours": since_hours,

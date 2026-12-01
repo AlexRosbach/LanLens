@@ -9,6 +9,9 @@
   assignment states permanently unknown.
 - Expanded application rows inline to show the installed device, version,
   architecture and i-doit outcome directly after selecting an application.
+- Added a dedicated **Inventory changes** category in Changes, including the
+  same filter in the audit export, for agent inventory reports and detailed
+  inventory findings.
 
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).

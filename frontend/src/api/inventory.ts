@@ -164,6 +164,7 @@ export const inventoryApi = {
   topology: () => apiClient.get<TopologyResponse>('/inventory/topology').then((r) => r.data),
   changes: (params?: {
     event_type?: string
+    change_category?: 'inventory'
     device_id?: number
     source?: string
     since_hours?: number
@@ -173,6 +174,7 @@ export const inventoryApi = {
   changesAuditExportUrl: (params?: {
     format?: 'csv' | 'json'
     event_type?: string
+    change_category?: 'inventory'
     device_id?: number
     source?: string
     since_hours?: number
