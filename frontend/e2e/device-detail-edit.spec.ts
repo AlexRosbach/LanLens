@@ -376,9 +376,12 @@ test('device detail renders Docker JSON lines as a readable container table', as
   await page.getByRole('button', { name: 'Containers' }).click()
   await page.getByRole('button', { name: /Expand/ }).click()
 
-  await expect(page.locator('th', { hasText: 'Name' })).toBeVisible()
+  await expect(page.locator('th', { hasText: 'Application' })).toBeVisible()
+  await expect(page.locator('th', { hasText: 'Version' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'lanlens', exact: true })).toBeVisible()
-  await expect(page.getByRole('cell', { name: 'postgres', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'alexrosbach/lanlens', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'dev', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'postgres', exact: true }).first()).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Up 2 days (healthy)', exact: true })).toBeVisible()
   await expect(page.locator('pre')).toHaveCount(0)
 

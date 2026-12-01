@@ -91,12 +91,24 @@ function parseJsonLines(text: string): Record<string, unknown>[] | null {
   return items
 }
 
+function splitContainerImage(raw: unknown): { application: string; version: string } {
+  const image = String(raw || '').trim()
+  if (!image) return { application: '—', version: '—' }
+  const [repository, digest] = image.split('@', 2)
+  if (digest) return { application: repository || image, version: digest }
+  const imageTail = repository.slice(repository.lastIndexOf('/') + 1)
+  const separator = imageTail.lastIndexOf(':')
+  if (separator > 0) return { application: repository.slice(0, repository.length - imageTail.length + separator), version: imageTail.slice(separator + 1) }
+  return { application: repository, version: '—' }
+}
+
 function buildContainerTable(text: string): { headers: string[]; rows: string[][] } | null {
   const items = parseJsonLines(text)
   if (!items) return null
   const columns = [
-    { header: 'Name', keys: ['Names', 'Name', 'names', 'name'] },
-    { header: 'Image', keys: ['Image', 'image'] },
+    { header: 'Application', keys: ['Image', 'image'] },
+    { header: 'Version', keys: ['Image', 'image'] },
+    { header: 'Container', keys: ['Names', 'Name', 'names', 'name'] },
     { header: 'State', keys: ['State', 'state'] },
     { header: 'Status', keys: ['Status', 'status'] },
     { header: 'Ports', keys: ['Ports', 'ports'] },
@@ -106,6 +118,11 @@ function buildContainerTable(text: string): { headers: string[]; rows: string[][
     headers: columns.map((column) => column.header),
     rows: items.map((item) => columns.map((column) => {
       const key = column.keys.find((candidate) => item[candidate] !== undefined)
+      if (column.header === 'Application' || column.header === 'Version') {
+        const imageKey = ['Image', 'image'].find((candidate) => item[candidate] !== undefined)
+        const image = splitContainerImage(imageKey ? item[imageKey] : undefined)
+        return column.header === 'Application' ? image.application : image.version
+      }
       return key ? formatCellValue(key, item[key]) : '—'
     })),
   }
