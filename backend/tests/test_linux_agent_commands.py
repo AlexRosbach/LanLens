@@ -25,7 +25,7 @@ def test_agent_bounds_collector_output_and_execution():
 
 
 def test_agent_software_inventory_preserves_package_fields():
-    with patch.object(agent.shutil, "which", return_value="/usr/bin/dpkg-query"), patch.object(
+    with patch.object(agent.shutil, "which", side_effect=lambda command: "/usr/bin/dpkg-query" if command == "dpkg-query" else None), patch.object(
         agent, "run", return_value="package\t1.2\tamd64\n"
     ) as run:
         assert agent.software() == [{"name": "package", "version": "1.2", "architecture": "amd64"}]
