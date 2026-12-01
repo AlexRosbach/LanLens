@@ -50,7 +50,7 @@ UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
 AGENT_VERSION = "1.7.0"
-AGENT_BUILD = "20261201.0006"
+AGENT_BUILD = "20261201.0007"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 MAX_CONTROL_BYTES = 16384
@@ -271,7 +271,7 @@ def ensure_identity(config):
     return mac
 
 
-def software():
+def package_software():
     if shutil.which("dpkg-query"):
         command = ["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\t${Architecture}\n"]
     elif shutil.which("rpm"):
@@ -303,6 +303,52 @@ def software():
         if len(values) > 2:
             item["architecture"] = values[2]
         result.append(item)
+    return result
+
+
+def docker_software():
+    """Represent locally configured Docker container images as applications."""
+    if not shutil.which("docker"):
+        return []
+    output = run(["docker", "ps", "--all", "--format", "{{.Image}}"])
+    if not output:
+        # Docker is optional; a stopped daemon or denied socket must not affect
+        # package inventory or make an otherwise valid agent report fail.
+        return []
+    result, known = [], set()
+    for raw_image in output.splitlines():
+        image = raw_image.strip()
+        if not image or image == "<none>" or re.fullmatch(r"(?:sha256:)?[0-9a-f]{12,64}", image, re.IGNORECASE):
+            continue
+        name, separator, version = image.partition("@")
+        image_tail = name.rsplit("/", 1)[-1]
+        if not separator and ":" in image_tail:
+            name, version = name.rsplit(":", 1)
+        if not name:
+            continue
+        key = (name.casefold(), version.casefold())
+        if key in known:
+            continue
+        known.add(key)
+        item = {"name": name, "publisher": "Docker image", "architecture": "container"}
+        if version:
+            item["version"] = version
+        result.append(item)
+        if len(result) >= 512:
+            LOGGER.warning("Docker inventory exceeds 512 distinct images; remaining images are omitted")
+            break
+    return result
+
+
+def software():
+    packages = package_software()
+    containers = docker_software()
+    if packages is None:
+        return containers or None
+    result = packages + containers
+    if len(result) > 2000:
+        LOGGER.warning("Software inventory exceeds 2000 entries; the previous software observation is retained")
+        return None
     return result
 
 

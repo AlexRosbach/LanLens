@@ -939,7 +939,9 @@ installations without a saved MAC recover their identity through the
 authenticated server identity endpoint before submitting inventory.
 
 The agent collects local OS, hardware, software, services and available
-Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory. Optional
+Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory. Docker images
+used by local containers are also exposed as Applications, using their image
+name and tag/digest as the application and version. Optional
 collectors run only when their tools are installed; command duration and output
 are bounded. Hypervisor guest identity observations use the same host-linking
 logic as SSH Deep Scan. Missing tools or failed observations do not delete stored

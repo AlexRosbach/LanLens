@@ -497,3 +497,31 @@ def test_release_handover_is_bound_to_running_code_and_reported_once(control_age
     runtime.config["next_report_at"] = time.time() + 3600
     runtime.refresh_settings()
     assert runtime.config["next_report_at"] > time.time() + 3590
+
+
+def test_docker_container_images_are_included_as_applications(monkeypatch):
+    agent = load_agent()
+    monkeypatch.setattr(agent.shutil, "which", lambda command: "/usr/bin/" + command if command in {"dpkg-query", "docker"} else None)
+
+    def collected(command, **_kwargs):
+        if command[0] == "dpkg-query":
+            return "curl\t8.5.0\tamd64\n"
+        assert command == ["docker", "ps", "--all", "--format", "{{.Image}}"]
+        return "nginx:1.27\nregistry.example.test:5000/team/api:2.4\nredis@sha256:abc123\nnginx:1.27\n<none>\n"
+
+    monkeypatch.setattr(agent, "run", collected)
+    assert agent.software() == [
+        {"name": "curl", "version": "8.5.0", "architecture": "amd64"},
+        {"name": "nginx", "publisher": "Docker image", "architecture": "container", "version": "1.27"},
+        {"name": "registry.example.test:5000/team/api", "publisher": "Docker image", "architecture": "container", "version": "2.4"},
+        {"name": "redis", "publisher": "Docker image", "architecture": "container", "version": "sha256:abc123"},
+    ]
+
+
+def test_docker_only_host_reports_container_applications_without_package_manager(monkeypatch):
+    agent = load_agent()
+    monkeypatch.setattr(agent.shutil, "which", lambda command: "/usr/bin/docker" if command == "docker" else None)
+    monkeypatch.setattr(agent, "run", lambda command, **_kwargs: "grafana/grafana:11.2.0\n" if command[0] == "docker" else "")
+    assert agent.software() == [
+        {"name": "grafana/grafana", "publisher": "Docker image", "architecture": "container", "version": "11.2.0"},
+    ]

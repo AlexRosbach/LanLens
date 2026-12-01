@@ -102,6 +102,13 @@ for the complete workflow and status meanings.
 
 The agent reports hardware, OS/kernel, installed packages and running services. Where installed and permitted, it also collects Docker/Podman containers, Docker engine metadata, Kubernetes pod identity/status/images, libvirt guests and networks, and Proxmox QEMU/LXC inventory. Missing optional tools do not fail the whole inventory.
 
+When Docker is available, every distinct local container image (including
+stopped containers) is additionally reported as an application. LanLens uses
+the image repository/name as the application name and its tag or digest as the
+version; it marks the publisher as **Docker image**. This makes the image
+visible in **Applications** alongside ordinary package-manager software without
+requiring Docker access for the server.
+
 Container and Kubernetes output includes selected inventory fields rather than command lines, environment variables or credentials. Proxmox configuration observations retain names, MAC addresses and selected numerical hardware fields; raw configuration files and snapshot sections are not uploaded. Confirmed guest MACs reuse the same host/guest reconciliation contract as SSH scans. Ambiguous identities, unmatched guests and manual host relationships are not silently replaced; unmatched observations remain available as findings without creating new devices.
 
 Collector subprocesses have execution deadlines and bounded output; timed-out process groups are terminated. Findings and reports have additional size limits, and omitted oversized findings are logged. Large inventories can reach these limits; the log identifies the affected collector. A failed, oversized or over-2,000-package software snapshot is marked unavailable and leaves the previous software observation intact instead of claiming packages were removed. This is a bounded local inventory collector, not an unrestricted copy of host configuration.
