@@ -1821,7 +1821,12 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
         result = await client.reconcile_category("42", "C__CATG__APPLICATION", [data])
         self.assertEqual(result[0]["status"], "ambiguous")
         client.rows = []
-        result = await client.reconcile_category("42", "C__CATG__APPLICATION", [data, data])
+        # Application evidence is intentionally coalesced before planning so
+        # multiple collectors reporting one product can update one relation.
+        # Use a category without that product-evidence coalescing to exercise
+        # the generic duplicate-payload safety gate.
+        duplicate_data = {"title": "Example CPU"}
+        result = await client.reconcile_category("42", "C__CATG__CPU", [duplicate_data, duplicate_data])
         self.assertEqual([row["status"] for row in result], ["ambiguous", "ambiguous"])
         client.fail_read = True
         result = await client.reconcile_category("42", "C__CATG__APPLICATION", [data])
