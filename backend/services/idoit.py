@@ -42,7 +42,7 @@ from .diagnostic_notifications import queue_diagnostic, application_failure_mess
 
 logger = logging.getLogger(__name__)
 idoit_sync_lock = asyncio.Lock()
-CATEGORY_SYNC_REVISION = 5
+CATEGORY_SYNC_REVISION = 6
 VMWARE_CPU_TITLE = "Virtual CPU [LanLens VMware]"
 VMWARE_CPU_SOURCE = "Source: LanLens VMware CPU inventory"
 
@@ -3259,6 +3259,11 @@ class IdoitClient:
                     desired = [{"description": cleaned}]
         if not desired:
             return []
+        if category == "C__CATG__APPLICATION":
+            # One i-doit application relation per product on a device. Combine
+            # duplicate collector evidence before identity planning so a later
+            # version updates the existing relation instead of creating a row.
+            desired = _coalesce_application_assignments(desired)
         keys = [_category_identity_key(category, data) for data in desired]
         duplicates = Counter(key for key in keys if key is not None)
         planned = []
@@ -3422,10 +3427,10 @@ def _category_identity_key(category, data):
         return _normalized_match_text(data.get(field))
     if category in ("C__CATG__APPLICATION", "C__CATG__OPERATING_SYSTEM"):
         oid = _object_reference_id(data.get("application"))
-        version = data.get("assigned_version")
-        if isinstance(version, dict):
-            version = version.get("ref_title") or version.get("title") or version.get("value") or version.get("name") or ""
-        return (oid, _normalized_match_text(version)) if oid and category == "C__CATG__APPLICATION" else (oid,) if oid else None
+        # i-doit stores an application assignment as one relation to an
+        # application object.  A newly observed version updates that relation;
+        # it must not create another row for the same application on a device.
+        return (oid,) if oid else None
     if category == "C__CATG__DRIVE":
         serial = _drive_serial(data.get("serial")).casefold()
         return ("serial", serial) if serial else ("mount", text("mount_point")) if text("mount_point") else ("title", text("title")) if " [lanlens disk: " in text("title") else None
@@ -3540,6 +3545,12 @@ def _coalesce_application_assignments(entries: list[dict[str, Any]]) -> list[dic
                     merged.setdefault(field, value)
                 elif field == "description" and (combined := _merge_application_descriptions(merged[field], value)) is not None:
                     merged[field] = combined
+                elif field == "assigned_version":
+                    # A device may report a package and a container evidence
+                    # record for the same i-doit application.  Keep one
+                    # assignment relation instead of producing duplicate i-doit
+                    # rows; the first deterministic inventory observation wins.
+                    continue
                 else:
                     conflict = True
         # Preserve every conflicting observation so normal identity preflight

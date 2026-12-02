@@ -1665,7 +1665,7 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
             self.assertIn(certificate.public_bytes(serialization.Encoding.DER), context.get_ca_certs(binary_form=True))
 
-    async def test_category_snapshot_is_idempotent_and_keeps_distinct_versions_and_modules(self):
+    async def test_category_snapshot_is_idempotent_and_keeps_one_application_assignment_per_product(self):
         from backend.services.idoit import _memory_entries
 
         class Client(IdoitClient):
@@ -1708,10 +1708,12 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
             client.writes.clear()
             for category, payload in categories.items():
                 results = await client.reconcile_category("42", category, payload)
-                self.assertEqual([result["status"] for result in results], [expected] * len(payload))
+                expected_count = 1 if category == "C__CATG__APPLICATION" else len(payload)
+                self.assertEqual([result["status"] for result in results], [expected] * expected_count)
                 self.assertEqual(client.reads[category], 1)
-            self.assertEqual(len(client.writes), 6 if expected == "created" else 0)
-            self.assertEqual(len(client.rows["C__CATG__APPLICATION"]), 2)
+            self.assertEqual(len(client.writes), 5 if expected == "created" else 0)
+            self.assertEqual(len(client.rows["C__CATG__APPLICATION"]), 1)
+            self.assertEqual(client.rows["C__CATG__APPLICATION"][0]["assigned_version"], "6.0.36")
             self.assertEqual(len(client.rows["C__CATG__MEMORY"]), 3)
         client.category_snapshot = {}
         client.writes.clear()

@@ -135,7 +135,7 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0]["status"], "created")
         self.assertEqual(self.client.rows[category][0], foreign)
 
-    async def test_real_sync_coalesces_architecture_aliases_and_keeps_parallel_versions(self):
+    async def test_real_sync_coalesces_architecture_aliases_into_one_assignment(self):
         update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test", "idoit_api_key": "synthetic"})
         self.db.add(IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42"))
         self.db.commit()
@@ -146,13 +146,13 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         ])
         category = "C__CATG__APPLICATION"
         with patch("backend.services.idoit.IdoitClient", return_value=self.client), patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
-            for expected_writes in (2, 0):
+            for expected_writes in (1, 0):
                 self.client.reads.clear()
                 self.client.writes.clear()
                 result = await sync_device_to_idoit(self.db, self.device)
                 self.assertEqual(result["status"], "synced")
-                self.assertEqual(len(self.client.rows[category]), 2)
-                self.assertEqual({row["assigned_version"] for row in self.client.rows[category]}, {"1.0", "2.0"})
+                self.assertEqual(len(self.client.rows[category]), 1)
+                self.assertEqual(self.client.rows[category][0]["assigned_version"], "1.0")
                 self.assertEqual(sum(call["category"] == category for call in self.client.writes), expected_writes)
                 self.assertEqual(self.client.reads[category], 1)
 

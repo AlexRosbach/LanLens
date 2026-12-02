@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reconcile i-doit application assignments by application object, updating the
+  observed version instead of adding duplicate assignments on every inventory
+  sync.
+
 - Added **Device → Deep Scan → Disable agent** for signed-in administrators,
   retaining inventory and other fleet agents. Reusable tokens created before
   revocation cannot restore the same device; deliberate recovery uses a fresh
