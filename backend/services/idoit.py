@@ -137,6 +137,7 @@ SETTING_DEFAULTS = {
     "idoit_auto_sync_enabled": "false",
     "idoit_sync_scope": "all",
     "idoit_create_policy": "match_only",
+    "idoit_overwrite_existing": "false",
     "idoit_sync_interval_minutes": "60",
     "idoit_offline_retire_days": "7",
     "idoit_sync_status_field": "",
@@ -188,6 +189,7 @@ class IdoitConfig:
     auto_sync_enabled: bool
     sync_scope: str
     create_policy: str
+    overwrite_existing: bool
     sync_interval_minutes: int
     offline_retire_days: int
     sync_status_field: str
@@ -288,6 +290,7 @@ def get_config(db: Session) -> IdoitConfig:
         auto_sync_enabled=_get_setting(db, "idoit_auto_sync_enabled") == "true",
         sync_scope=_normalized_sync_scope(_get_setting(db, "idoit_sync_scope")),
         create_policy="create_missing" if _get_setting(db, "idoit_create_policy") == "create_missing" else "match_only",
+        overwrite_existing=_get_setting(db, "idoit_overwrite_existing") == "true",
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
         sync_status_field=_normalized_sync_status_field(_get_setting(db, "idoit_sync_status_field")),
@@ -3234,7 +3237,7 @@ class IdoitClient:
                                        endpoint=self.endpoint, jsonrpc_error=result)
         return result
 
-    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False, legacy_os_title=None) -> list[dict[str, Any]]:
+    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False, legacy_os_title=None, overwrite_existing=False) -> list[dict[str, Any]]:
         """One read, preflight all identities, then write only changed rows."""
         try:
             raw = await self.read_category(object_id, category)
@@ -3298,6 +3301,13 @@ class IdoitClient:
             except IdoitConnectionError:
                 planned.append((data, None, {"status": "ambiguous", "reason": "ambiguous_existing_identity"}))
                 continue
+            if len(matches) > 1 and overwrite_existing:
+                # i-doit has no reliable provenance marker for a category row.
+                # When the operator explicitly allows overwrite, update one
+                # stable canonical row instead of creating yet another entry.
+                # Keep the other rows untouched: deleting them could remove
+                # data not owned by LanLens.
+                matches = sorted(matches, key=lambda current: (_object_id_as_int(_category_entry_id(current)) if _category_entry_id(current) else 2**31))[:1]
             if len(matches) > 1 or (matches and not _category_entry_id(matches[0])):
                 planned.append((data, None, {"status": "ambiguous", "reason": "ambiguous_existing_identity", "identity": key, "matching_entry_ids": [_category_entry_id(row) for row in matches]}))
                 continue
@@ -3900,7 +3910,8 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             if hasattr(client, "reconcile_category"):
                 category_kwargs = {"legacy_os_title": operating_system.get("detected_title")} if category == "C__CATG__OPERATING_SYSTEM" and operating_system and operating_system.get("assigned_variant") else {}
                 category_results = await client.reconcile_category(object_id, category, valid_entries,
-                    clean_global=category == "C__CATG__GLOBAL" and global_category.get("description") is None, **category_kwargs)
+                    clean_global=category == "C__CATG__GLOBAL" and global_category.get("description") is None,
+                    overwrite_existing=config.overwrite_existing, **category_kwargs)
             else:
                 category_results = [await client.save_category_best_effort(object_id, category, entry) for entry in valid_entries]
             if category == "C__CATG__APPLICATION":

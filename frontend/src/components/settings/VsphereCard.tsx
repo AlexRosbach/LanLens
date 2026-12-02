@@ -153,10 +153,12 @@ export default function VsphereCard() {
     return String(value)
   }
   if (config && !config.enabled) return <p className="text-sm text-text-muted">{t('vsphere_enable_in_features')}</p>
-  return <section className="rounded-xl border border-border bg-surface p-4 space-y-4">
-    <h2 className="font-semibold text-text-base">{t('vsphere_title')}</h2><p className="text-sm text-text-muted">{t('vsphere_hint')}</p>
+  return <section className="space-y-4">
+    <header className="rounded-xl border border-border bg-surface p-4"><h2 className="font-semibold text-text-base">{t('vsphere_title')}</h2><p className="mt-1 text-sm text-text-muted">{t('vsphere_hint')}</p></header>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     {config && <>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-4">
+      <div><h3 className="font-medium text-text-base">{t('vsphere_connection_identity')}</h3><p className="mt-1 text-xs text-text-muted">{t('vsphere_connection_identity_hint')}</p></div>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-sm text-text-muted flex flex-col gap-1">{t('vsphere_endpoint')}<input className={control} type="url" value={config.endpoint} maxLength={512} placeholder="https://vcenter.example.test" disabled={busy} onChange={e=>edit({endpoint:e.target.value,verify_tls:true,sysid_field_key:null,writeback_sysid:false,read_sysid:false,attribute_mappings:{},device_field_mappings:{}})}/></label>
         <label className="text-sm text-text-muted flex flex-col gap-1">{t('vsphere_user')}<input className={control} value={config.username} maxLength={255} autoComplete="off" disabled={busy} onChange={e=>edit({username:e.target.value,sysid_field_key:null,writeback_sysid:false,read_sysid:false,attribute_mappings:{},device_field_mappings:{}})}/></label>
@@ -182,7 +184,8 @@ export default function VsphereCard() {
       </label>
       <label className="flex gap-2 items-center text-sm text-text-base"><input type="checkbox" checked={config.read_sysid} disabled={busy||config.sysid_field_key===null} onChange={e=>edit({read_sysid:e.target.checked})}/>{t('vsphere_read_sysid')}</label>
       <p className="text-xs text-text-muted">{t('vsphere_read_sysid_hint')}</p>
-      <div className="space-y-2 border-t border-border pt-3">
+      </section>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
         <h3 className="font-medium text-sm">{t('vsphere_attribute_mapping')}</h3>
         <p className="text-xs text-text-muted">{t('vsphere_attribute_mapping_hint')}</p>
         <p className="text-xs text-text-muted">{t('vsphere_attribute_refresh_hint')}</p>
@@ -219,8 +222,8 @@ export default function VsphereCard() {
           {config.device_field_mappings[String(field.key)] && !(config.read_sysid && config.sysid_field_key===field.key) && <label className="flex items-center gap-2 text-xs text-text-muted"><input type="checkbox" disabled={busy||discovering} checked={config.device_field_mappings[String(field.key)].overwrite} onChange={e=>edit({device_field_mappings:{...config.device_field_mappings,[String(field.key)]:{...config.device_field_mappings[String(field.key)],overwrite:e.target.checked}}})}/>{t('vsphere_overwrite')}</label>}
         </div>)}
         <p className="text-xs text-text-muted">{t('vsphere_target_hint')}</p>
-      </div>
-      <div className="space-y-2 border-t border-border pt-3">
+      </section>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
         <h3 className="font-medium text-sm">{t('vsphere_tag_categories')}</h3>
         <p className="text-xs text-text-muted">{t('vsphere_tag_mapping_hint')}</p>
         {tagCategoriesError && <p role="alert" className="text-sm text-warning">{tagCategoriesError}</p>}
@@ -250,16 +253,16 @@ export default function VsphereCard() {
           </label>
           {config.device_field_mappings[category.key] && <label className="flex items-center gap-2 text-xs text-text-muted"><input type="checkbox" disabled={busy||discovering} checked={config.device_field_mappings[category.key].overwrite} onChange={e=>edit({device_field_mappings:{...config.device_field_mappings,[category.key]:{...config.device_field_mappings[category.key],overwrite:e.target.checked}}})}/>{t('vsphere_overwrite')}</label>}
         </div>)}
-      </div>
-      <div className="space-y-2">
+      </section>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
         <h3 className="font-medium text-sm">{t('vsphere_fields')}</h3>
         <p className="text-xs text-text-muted">{t('vsphere_fields_hint')}</p>
         <div className="grid gap-2 md:grid-cols-3">{fields.map(([key,label])=><label key={key} className="flex gap-2 items-center text-sm">
           <input type="checkbox" checked={config.visible_fields.includes(key)} disabled={busy} onChange={e=>edit({visible_fields:e.target.checked ? [...config.visible_fields,key] : config.visible_fields.filter(v=>v!==key)})}/>{t(label)}
         </label>)}</div>
         <button className={control} disabled={busy} onClick={()=>edit({visible_fields:fields.map(([key])=>key)})}>{t('vsphere_reset_fields')}</button>
-      </div>
-      <div className="space-y-2 border-t border-border pt-3">
+      </section>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-2">
         <h3 className="font-medium text-sm">{t('vsphere_scan_schedule')}</h3>
         <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={config.auto_scan_enabled} disabled={busy||discovering} onChange={e=>edit({auto_scan_enabled:e.target.checked})}/>{t('vsphere_auto_scan')}</label>
         <label className="text-sm text-text-muted flex flex-col gap-1 max-w-xs">{t('vsphere_schedule_mode')}
@@ -271,7 +274,9 @@ export default function VsphereCard() {
         <p className="text-xs text-text-muted">{t('vsphere_schedule_hint')} {t('vsphere_timezone')}: {config.scan_schedule_timezone ?? 'UTC'}.</p>
         {!dirty && config.auto_scan_enabled && config.next_scan_at && <p className="text-xs text-text-muted">{t('vsphere_next_scan')}: {new Date(config.next_scan_at).toLocaleString()}</p>}
         {config.last_scan_attempt_at && <p className="text-xs text-text-muted">{t('vsphere_last_attempt')}: {new Date(config.last_scan_attempt_at).toLocaleString()}</p>}
-      </div>
+      </section>
+      <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
+      <div><h3 className="font-medium text-text-base">{t('vsphere_run_review')}</h3><p className="mt-1 text-xs text-text-muted">{t('vsphere_run_review_hint')}</p></div>
       <div className="flex flex-wrap gap-2">
         <button className={control} disabled={busy||discovering||!Number.isInteger(config.scan_interval_minutes)||config.scan_interval_minutes<5||config.scan_interval_minutes>10080||(config.scan_schedule_mode==='weekly'&&(!config.scan_schedule_days.length||!/^([01]\d|2[0-3]):[0-5]\d$/.test(config.scan_schedule_time ?? '')))} onClick={save}>{t('save_changes')}</button>
         <button className={control} disabled={busy||discovering||!enabled} onClick={()=>run('test')}>{t('vsphere_test')}</button>
@@ -299,6 +304,7 @@ export default function VsphereCard() {
         </tr>)}</tbody></table></div>}
         {inventory && <div className="flex gap-2 items-center text-sm"><button className={control} disabled={page===0} onClick={()=>setPage(v=>v-1)}>{t('vsphere_previous')}</button><span>{page+1} / {Math.max(1,Math.ceil(inventory.total/25))}</span><button className={control} disabled={(page+1)*25>=inventory.total} onClick={()=>setPage(v=>v+1)}>{t('vsphere_next')}</button></div>}
       </>}
+      </section>
     </>}
   </section>
 }

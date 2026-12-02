@@ -5,6 +5,9 @@
 - Reconcile i-doit application assignments by application object, updating the
   observed version instead of adding duplicate assignments on every inventory
   sync.
+- Added an explicit i-doit setting to let LanLens update matching existing
+  inventory rows, including manually maintained rows, without creating another
+  row; reorganized the i-doit and VMware settings into focused sections.
 
 - Added **Device → Deep Scan → Disable agent** for signed-in administrators,
   retaining inventory and other fleet agents. Reusable tokens created before

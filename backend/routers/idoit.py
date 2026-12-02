@@ -65,6 +65,7 @@ class IdoitConfigPayload(BaseModel):
     idoit_auto_sync_enabled: Optional[bool] = None
     idoit_sync_scope: Optional[str] = None
     idoit_create_policy: Optional[str] = None
+    idoit_overwrite_existing: Optional[bool] = None
     idoit_sync_interval_minutes: Optional[int] = None
     idoit_offline_retire_days: Optional[int] = None
     idoit_sync_status_field: Optional[str] = None
@@ -118,6 +119,7 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_auto_sync_enabled": cfg.auto_sync_enabled,
         "idoit_sync_scope": cfg.sync_scope,
         "idoit_create_policy": cfg.create_policy,
+        "idoit_overwrite_existing": cfg.overwrite_existing,
         "idoit_sync_interval_minutes": cfg.sync_interval_minutes,
         "idoit_offline_retire_days": cfg.offline_retire_days,
         "idoit_sync_status_field": cfg.sync_status_field,
@@ -165,6 +167,7 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         auto_sync_enabled=bool(data.get("idoit_auto_sync_enabled", cfg.auto_sync_enabled)),
         sync_scope=data.get("idoit_sync_scope", cfg.sync_scope) if data.get("idoit_sync_scope", cfg.sync_scope) in {"all", "manual", "known_sysid"} else "all",
         create_policy="create_missing" if data.get("idoit_create_policy", cfg.create_policy) == "create_missing" else "match_only",
+        overwrite_existing=bool(data.get("idoit_overwrite_existing", cfg.overwrite_existing)),
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
         sync_status_field=data.get("idoit_sync_status_field", cfg.sync_status_field) or "",

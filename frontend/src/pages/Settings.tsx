@@ -1422,6 +1422,7 @@ export default function Settings() {
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
         idoit_sync_scope: idoitConfig.idoit_sync_scope,
         idoit_create_policy: idoitConfig.idoit_create_policy,
+        idoit_overwrite_existing: idoitConfig.idoit_overwrite_existing,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
         idoit_sync_status_field: idoitConfig.idoit_sync_status_field,
@@ -3494,6 +3495,8 @@ export default function Settings() {
               )
             ) : (
               <>
+                <section className="rounded-xl border border-border bg-surface2/30 p-4">
+                  <h3 className="mb-4 text-sm font-semibold text-text-base">{t('idoit_connection_settings')}</h3>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_base_url')}</label>
@@ -3575,8 +3578,11 @@ export default function Settings() {
                     />
                   </div>
                 </div>
+                </section>
 
-                <div className="mt-4 grid gap-3">
+                <section className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
+                  <h3 className="mb-4 text-sm font-semibold text-text-base">{t('idoit_sync_rules')}</h3>
+                <div className="grid gap-3">
                   <label className="flex items-center gap-2 text-sm text-text-base">
                     <input
                       type="checkbox"
@@ -3618,6 +3624,20 @@ export default function Settings() {
                     </select>
                     <p className="mt-1 text-xs text-text-subtle">{t('idoit_create_policy_hint')}</p>
                   </div>
+                  <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 max-w-2xl">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input
+                        className="mt-0.5"
+                        type="checkbox"
+                        checked={Boolean(idoitConfig.idoit_overwrite_existing)}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_overwrite_existing: e.target.checked })}
+                      />
+                      <span>
+                        <span className="font-medium">{t('idoit_overwrite_existing')}</span>
+                        <span className="mt-1 block text-xs text-text-subtle">{t('idoit_overwrite_existing_hint')}</span>
+                      </span>
+                    </label>
+                  </div>
                   <div className="max-w-xs">
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_sync_interval_minutes')}</label>
                     <Input
@@ -3644,6 +3664,7 @@ export default function Settings() {
                     <p className="mt-1 text-xs text-text-subtle">{t('idoit_offline_retire_days_hint')}</p>
                   </div>
                 </div>
+                </section>
 
                 <div className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
                   <div className="mb-4 flex items-start justify-between gap-4">

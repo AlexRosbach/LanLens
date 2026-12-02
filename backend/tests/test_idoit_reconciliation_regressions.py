@@ -170,6 +170,20 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(_coalesce_application_assignments(operator_rows), operator_rows)
 
+    async def test_explicit_overwrite_updates_canonical_manual_assignment_without_creating_another(self):
+        category = "C__CATG__APPLICATION"
+        self.client.rows[category] = [
+            {"id": "9", "status": "2", "application": 101, "assigned_version": "1.0", "description": "Operator note"},
+            {"id": "3", "status": "2", "application": 101, "assigned_version": "0.9", "description": "Older operator note"},
+        ]
+        result = await self.client.reconcile_category("42", category, [{
+            "application": 101, "assigned_version": "2.0", "description": "Publisher: Example",
+        }], overwrite_existing=True)
+        self.assertEqual(result[0]["status"], "updated")
+        self.assertEqual(result[0]["entry_id"], "3")
+        self.assertEqual(len(self.client.rows[category]), 2)
+        self.assertEqual(self.client.rows[category][1]["assigned_version"], "2.0")
+
     async def test_container_sync_retries_missing_image_and_retains_tag_without_creating_catalog_objects(self):
         update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",
                                 "idoit_api_key": "synthetic", "idoit_create_policy": "create_missing"})
