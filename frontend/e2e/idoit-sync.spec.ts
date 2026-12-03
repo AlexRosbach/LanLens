@@ -10,7 +10,7 @@ const settings = {
 const config = {
   idoit_enabled: true, idoit_base_url: 'https://idoit.example.test', idoit_jsonrpc_path: '/src/jsonrpc.php',
   idoit_portal_url: '', idoit_api_key_configured: true, idoit_basic_username: '',
-  idoit_basic_password_configured: false, idoit_timeout_seconds: 15,
+  idoit_basic_password_configured: false, idoit_timeout_seconds: 15, idoit_verify_tls: true,
   idoit_default_object_type: 'C__OBJTYPE__CLIENT', idoit_auto_sync_enabled: false,
   idoit_sync_scope: 'all', idoit_create_policy: 'match_only', idoit_sync_interval_minutes: 60,
   idoit_offline_retire_days: 7, idoit_sync_status_field: '', idoit_mapping_json: '{}',
@@ -47,7 +47,7 @@ async function setup(page: Page, job: Record<string, unknown>, deviceOverrides: 
   })
 }
 
-test('i-doit settings require verified HTTPS and omit retired bypasses from requests', async ({ page }) => {
+test('i-doit settings keep HTTPS mandatory and make the TLS exception explicit', async ({ page }) => {
   await setup(page, {})
   const requests: Record<string, unknown>[] = []
   await page.route('**/api/idoit/config', route => {
@@ -62,7 +62,8 @@ test('i-doit settings require verified HTTPS and omit retired bypasses from requ
   await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
   await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
   await expect(page.getByText('HTTPS with a valid certificate is required. Trust the issuing CA in the LanLens container.')).toBeVisible()
-  await expect(page.getByRole('checkbox', { name: /Allow insecure HTTP|Skip TLS certificate verification/ })).toHaveCount(0)
+  const tlsException = page.getByRole('checkbox', { name: /Skip TLS certificate verification/ })
+  await expect(tlsException).not.toBeChecked()
   await page.getByRole('button', { name: 'Test connection', exact: true }).click()
   await expect.poll(() => requests.length).toBe(1)
   const integration = page.getByRole('heading', { name: 'i-doit Integration', exact: true }).locator('..')
@@ -70,6 +71,7 @@ test('i-doit settings require verified HTTPS and omit retired bypasses from requ
   await expect.poll(() => requests.length).toBe(2)
   for (const payload of requests) {
     expect(payload.idoit_base_url).toBe('https://idoit.example.test')
+    expect(payload.idoit_verify_tls).toBe(true)
     expect(payload).not.toHaveProperty('idoit_allow_insecure_http')
     expect(payload).not.toHaveProperty('idoit_skip_tls_verification')
   }
