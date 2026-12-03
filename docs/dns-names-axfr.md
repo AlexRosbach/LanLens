@@ -58,3 +58,11 @@ continually replace an authoritative server name. For a VM linked to an enabled
 VMware inventory connection, the VMware name wins. Otherwise, an active inventory
 agent or a successful WinRM deep scan wins over reverse-DNS and scan names. This
 prevents multiple A records from making a server's displayed name oscillate.
+
+## Multi-address AXFR records
+
+AXFR keeps A, AAAA and PTR observations separately by address. A host with more
+than one IP can therefore have several valid records with the same canonical
+name without aborting a sync. Repeated records with the same device, name,
+type, source and address are updated in place. Failed imports roll back before
+LanLens records the diagnostic, so a later sync can proceed normally.

@@ -970,7 +970,7 @@ def migrate():
                 "status VARCHAR(16) NOT NULL DEFAULT 'active', "
                 "first_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-                "CONSTRAINT uq_device_dns_name_source UNIQUE (device_id, name, record_type, source)"
+                "CONSTRAINT uq_device_dns_name_source_address UNIQUE (device_id, name, record_type, source, address)"
                 ")"
             ))
             conn.execute(text("CREATE INDEX ix_device_dns_names_name ON device_dns_names(name)"))
@@ -981,6 +981,38 @@ def migrate():
             print("Migration: device_dns_names — skipped (non-SQLite, handled by create_all)")
         else:
             print("Migration: device_dns_names already exists — skipped")
+
+        # ── v1.7.0 ── AXFR: preserve one observation per address ────────────
+        if IS_SQLITE and _table_exists(conn, "device_dns_names"):
+            unique_indexes = conn.execute(text("PRAGMA index_list(device_dns_names)")).fetchall()
+            old_unique = False
+            for index in unique_indexes:
+                if index[2]:
+                    columns = [row[2] for row in conn.execute(text("PRAGMA index_info(:name)"), {"name": index[1]}).fetchall()]
+                    if columns == ["device_id", "name", "record_type", "source"]:
+                        old_unique = True
+                        break
+            if old_unique:
+                conn.commit()
+                conn.execute(text("ALTER TABLE device_dns_names RENAME TO device_dns_names_legacy"))
+                conn.execute(text(
+                    "CREATE TABLE device_dns_names ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    "device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE, "
+                    "name VARCHAR(255) NOT NULL, record_type VARCHAR(16) NOT NULL DEFAULT 'HOSTNAME', "
+                    "source VARCHAR(64) NOT NULL DEFAULT 'scanner', canonical_name VARCHAR(255), "
+                    "address VARCHAR(45), status VARCHAR(16) NOT NULL DEFAULT 'active', "
+                    "first_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "CONSTRAINT uq_device_dns_name_source_address UNIQUE (device_id, name, record_type, source, address)"
+                    ")"
+                ))
+                conn.execute(text("INSERT INTO device_dns_names (id, device_id, name, record_type, source, canonical_name, address, status, first_seen, last_seen) SELECT id, device_id, name, record_type, source, canonical_name, address, status, first_seen, last_seen FROM device_dns_names_legacy"))
+                conn.execute(text("DROP TABLE device_dns_names_legacy"))
+                conn.execute(text("CREATE INDEX ix_device_dns_names_name ON device_dns_names(name)"))
+                conn.execute(text("CREATE INDEX ix_device_dns_names_device ON device_dns_names(device_id)"))
+                conn.commit()
+                print("Migration: rebuilt device_dns_names for address-aware AXFR observations")
 
         # ── v1.6.1 ── Device manufacturer overrides and manual connect links ─
         if not _column_exists(conn, "devices", "vendor_override"):

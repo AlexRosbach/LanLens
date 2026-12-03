@@ -164,7 +164,7 @@ class DeviceDnsName(Base):
     """A DNS or discovery name observed for a device."""
     __tablename__ = "device_dns_names"
     __table_args__ = (
-        UniqueConstraint("device_id", "name", "record_type", "source", name="uq_device_dns_name_source"),
+        UniqueConstraint("device_id", "name", "record_type", "source", "address", name="uq_device_dns_name_source_address"),
         Index("ix_device_dns_names_name", "name"),
         Index("ix_device_dns_names_device", "device_id"),
     )

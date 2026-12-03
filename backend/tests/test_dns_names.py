@@ -40,6 +40,18 @@ class DnsNamesTests(unittest.TestCase):
         self.assertEqual(first.id, second.id)
         self.assertEqual(self.db.query(DeviceDnsName).count(), 1)
 
+    def test_axfr_keeps_multiple_addresses_for_one_canonical_name(self):
+        device = Device(mac_address="00:11:22:33:44:55", ip_address="192.0.2.10", hostname="server.example.test")
+        self.db.add(device)
+        self.db.flush()
+        first = record_dns_name(self.db, device, "server.example.test", "PTR", "dns_axfr", canonical_name="server.example.test", address="192.0.2.10")
+        second = record_dns_name(self.db, device, "server.example.test", "PTR", "dns_axfr", canonical_name="server.example.test", address="192.0.2.11")
+        repeat = record_dns_name(self.db, device, "server.example.test", "PTR", "dns_axfr", canonical_name="server.example.test", address="192.0.2.10")
+        self.db.flush()
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(first.id, repeat.id)
+        self.assertEqual(self.db.query(DeviceDnsName).count(), 2)
+
     def test_preferred_name_wins_without_destroying_hostname(self):
         device = Device(
             mac_address="00:11:22:33:44:55",
