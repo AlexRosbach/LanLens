@@ -988,7 +988,7 @@ def migrate():
             old_unique = False
             for index in unique_indexes:
                 if index[2]:
-                    columns = [row[2] for row in conn.execute(text("PRAGMA index_info(:name)"), {"name": index[1]}).fetchall()]
+                    columns = [row[0] for row in conn.execute(text("SELECT name FROM pragma_index_info(:name) ORDER BY seqno"), {"name": index[1]}).fetchall()]
                     if columns == ["device_id", "name", "record_type", "source"]:
                         old_unique = True
                         break
