@@ -9,9 +9,9 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine
 
-# npm is only needed in the builder. Remove its vulnerable bundled dependencies
-# from the runtime image; the companion starts directly with node.
-RUN rm -rf /usr/local/lib/node_modules/npm \
+# Apply current Alpine security fixes before removing the builder-only npm tree.
+# The Node image tag may otherwise retain a vulnerable base-package revision.
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm \
     /usr/local/bin/npm /usr/local/bin/npx
 
 ARG LANLENS_APP_VERSION=1.7.0
