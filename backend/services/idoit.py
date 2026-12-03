@@ -133,6 +133,7 @@ SETTING_DEFAULTS = {
     "idoit_basic_username": "",
     "idoit_basic_password": "",
     "idoit_timeout_seconds": "15",
+    "idoit_verify_tls": "true",
     "idoit_default_object_type": "C__OBJTYPE__CLIENT",
     "idoit_auto_sync_enabled": "false",
     "idoit_sync_scope": "all",
@@ -185,6 +186,7 @@ class IdoitConfig:
     basic_username: str
     basic_password: str
     timeout_seconds: int
+    verify_tls: bool
     default_object_type: str
     auto_sync_enabled: bool
     sync_scope: str
@@ -286,6 +288,7 @@ def get_config(db: Session) -> IdoitConfig:
         basic_username=_get_setting(db, "idoit_basic_username"),
         basic_password=_get_setting(db, "idoit_basic_password"),
         timeout_seconds=timeout,
+        verify_tls=_get_setting(db, "idoit_verify_tls") != "false",
         default_object_type=_normalized_default_object_type(_get_setting(db, "idoit_default_object_type")),
         auto_sync_enabled=_get_setting(db, "idoit_auto_sync_enabled") == "true",
         sync_scope=_normalized_sync_scope(_get_setting(db, "idoit_sync_scope")),
@@ -2423,13 +2426,13 @@ class IdoitClient:
                 headers=headers,
                 timeout_seconds=self.config.timeout_seconds,
                 label="i-doit JSON-RPC URL",
-                verify_tls=True,
+                verify_tls=self.config.verify_tls,
             )
         except ssl.SSLCertVerificationError as exc:
             # CertificateError also subclasses ValueError; classify it before
             # URL errors so operators receive the correct trust-store guidance.
             raise IdoitConnectionError(
-                "i-doit TLS certificate verification failed. Check hostname, certificate chain and trusted CA.",
+                "i-doit TLS certificate verification failed. Check hostname, certificate chain and trusted CA, or explicitly allow the i-doit TLS exception.",
                 stage="tls_verification", endpoint=self.endpoint,
             ) from exc
         except ValueError as exc:
@@ -2439,7 +2442,7 @@ class IdoitClient:
         except Exception as exc:
             if isinstance(exc, ssl.SSLCertVerificationError) or isinstance(exc.__cause__, ssl.SSLCertVerificationError):
                 raise IdoitConnectionError(
-                    "i-doit TLS certificate verification failed. Check hostname, certificate chain and trusted CA.",
+                    "i-doit TLS certificate verification failed. Check hostname, certificate chain and trusted CA, or explicitly allow the i-doit TLS exception.",
                     stage="tls_verification", endpoint=self.endpoint,
                 ) from exc
             raise IdoitConnectionError(str(exc) or "Network request to i-doit failed", stage="network", endpoint=self.endpoint) from exc

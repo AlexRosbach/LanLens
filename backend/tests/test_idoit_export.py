@@ -1622,6 +1622,17 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(cfg.api_key, str(error.exception))
                 self.assertTrue(request.call_args.kwargs["verify_tls"])
 
+    async def test_idoit_tls_exception_is_explicit_and_scoped_to_idoit(self):
+        from backend.services.notification import PinnedHttpResponse
+        with self.Session() as db:
+            cfg = update_config(db, {"idoit_base_url": "https://example.test", "idoit_api_key": "synthetic-api-key", "idoit_verify_tls": False})
+            self.assertFalse(cfg.verify_tls)
+            with patch("backend.services.idoit.request_json_via_validated_url", new_callable=AsyncMock) as request:
+                request.return_value = PinnedHttpResponse(200, '{"result": {"ok": true}}')
+                self.assertEqual(await IdoitClient(cfg).call("idoit.login"), {"ok": True})
+                self.assertFalse(request.call_args.kwargs["verify_tls"])
+            self.assertTrue(get_config(db).verify_tls is False)
+
     async def test_idoit_does_not_follow_redirects_to_http(self):
         from dataclasses import replace
         from backend.services.notification import PinnedHttpResponse

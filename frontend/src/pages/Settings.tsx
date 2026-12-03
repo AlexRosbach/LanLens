@@ -1417,6 +1417,7 @@ export default function Settings() {
         idoit_jsonrpc_path: idoitConfig.idoit_jsonrpc_path,
         idoit_portal_url: idoitConfig.idoit_portal_url,
         idoit_timeout_seconds: idoitConfig.idoit_timeout_seconds,
+        idoit_verify_tls: idoitConfig.idoit_verify_tls,
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
@@ -1457,6 +1458,7 @@ export default function Settings() {
         idoit_jsonrpc_path: idoitConfig.idoit_jsonrpc_path,
         idoit_portal_url: idoitConfig.idoit_portal_url,
         idoit_timeout_seconds: idoitConfig.idoit_timeout_seconds,
+        idoit_verify_tls: idoitConfig.idoit_verify_tls,
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
@@ -3550,6 +3552,13 @@ export default function Settings() {
                       onChange={(e) => setIdoitBasicPassword(e.target.value)}
                       placeholder={idoitConfig.idoit_basic_password_configured ? t('idoit_basic_password_keep_placeholder') : t('idoit_basic_password_new_placeholder')}
                     />
+                  </div>
+                  <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 md:col-span-2">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input className="mt-0.5" type="checkbox" checked={!idoitConfig.idoit_verify_tls}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_verify_tls: !e.target.checked })} />
+                      <span><span className="font-medium">{t('idoit_skip_tls')}</span><span className="mt-1 block text-xs text-text-subtle">{t('idoit_skip_tls_warning')}</span></span>
+                    </label>
                   </div>
                   <div>
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_timeout_seconds')}</label>

@@ -9,6 +9,7 @@ export interface IdoitConfig {
   idoit_basic_username: string
   idoit_basic_password_configured: boolean
   idoit_timeout_seconds: number
+  idoit_verify_tls: boolean
   idoit_default_object_type: string
   idoit_auto_sync_enabled: boolean
   idoit_sync_scope: 'all' | 'manual' | 'known_sysid'
@@ -37,6 +38,7 @@ export interface IdoitConfigUpdate {
   idoit_basic_username?: string
   idoit_basic_password?: string
   idoit_timeout_seconds: number
+  idoit_verify_tls: boolean
   idoit_default_object_type: string
   idoit_auto_sync_enabled: boolean
   idoit_sync_scope: 'all' | 'manual' | 'known_sysid'

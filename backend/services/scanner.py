@@ -26,6 +26,7 @@ from .notification import send_smtp_for_notification, send_telegram_for_notifica
 from .scan_targets import parse_additional_scan_targets, routed_target_address_count
 from .settings_helpers import get_scan_interval_minutes
 from .dns_names import record_dns_name
+from .hostname_authority import apply_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -969,10 +970,11 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
                 record_device_ip_history(db, existing, ip, seen_at)
                 record_ping_sample(db, existing.id, True, latency_by_ip.get(ip), "scan", seen_at)
                 if hostname:
-                    existing.hostname = hostname
+                    hostname_changed = apply_hostname(db, existing, hostname, "dns")
                     if _setting_enabled(db, "dns_names_enabled"):
                         record_dns_name(db, existing, hostname, "PTR", "reverse_dns", address=ip)
-                    _record_change(db, existing.id, "hostname_changed", "hostname", previous_hostname, hostname, "scan")
+                    if hostname_changed:
+                        _record_change(db, existing.id, "hostname_changed", "hostname", previous_hostname, hostname, "scan")
 
         # Mark absent devices as offline only after a grace period.
         # A single missed ARP reply should not immediately flip stable devices offline.

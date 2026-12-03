@@ -33,6 +33,7 @@ from ..models import (
 )
 from .crypto import decrypt_secret
 from .inventory_timeline import record_inventory_changes
+from .hostname_authority import apply_hostname
 from .ssh_security import create_verified_ssh_client
 
 logger = logging.getLogger(__name__)
@@ -338,6 +339,8 @@ def _run_linux_scan(
                     _save_finding(db, device.id, run.id, finding_type, key, output, source=cmd.split()[0])
                     finding_count += 1
 
+                    if finding_type == "os" and key == "hostname":
+                        apply_hostname(db, device, output.splitlines()[0], "ssh")
                     if finding_type == "os" and key == "kernel":
                         kernel_version = output.splitlines()[0].strip()[:255]
                         if kernel_version:
@@ -570,6 +573,9 @@ def _run_windows_scan(
                                              "AD_NOT_INSTALLED", "DHCP_NOT_INSTALLED"):
                     _save_finding(db, device.id, run.id, finding_type, key, output, source="winrm/ps")
                     finding_count += 1
+
+                    if finding_type == "os" and key == "hostname":
+                        apply_hostname(db, device, output.splitlines()[0], "winrm")
 
                     # Collect Hyper-V VMs for reconciliation
                     if key == "hyper_v_vms" and output:

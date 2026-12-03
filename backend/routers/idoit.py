@@ -61,6 +61,7 @@ class IdoitConfigPayload(BaseModel):
     idoit_basic_username: Optional[str] = None
     idoit_basic_password: Optional[str] = None
     idoit_timeout_seconds: Optional[int] = None
+    idoit_verify_tls: Optional[bool] = None
     idoit_default_object_type: Optional[str] = None
     idoit_auto_sync_enabled: Optional[bool] = None
     idoit_sync_scope: Optional[str] = None
@@ -115,6 +116,7 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_basic_username": cfg.basic_username,
         "idoit_basic_password_configured": bool(cfg.basic_password),
         "idoit_timeout_seconds": cfg.timeout_seconds,
+        "idoit_verify_tls": cfg.verify_tls,
         "idoit_default_object_type": cfg.default_object_type,
         "idoit_auto_sync_enabled": cfg.auto_sync_enabled,
         "idoit_sync_scope": cfg.sync_scope,
@@ -163,6 +165,7 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         basic_username=(data.get("idoit_basic_username", cfg.basic_username) or "").strip(),
         basic_password=basic_password or "",
         timeout_seconds=timeout,
+        verify_tls=bool(data.get("idoit_verify_tls", cfg.verify_tls)),
         default_object_type=_normalized_default_object_type(data.get("idoit_default_object_type", cfg.default_object_type)),
         auto_sync_enabled=bool(data.get("idoit_auto_sync_enabled", cfg.auto_sync_enabled)),
         sync_scope=data.get("idoit_sync_scope", cfg.sync_scope) if data.get("idoit_sync_scope", cfg.sync_scope) in {"all", "manual", "known_sysid"} else "all",

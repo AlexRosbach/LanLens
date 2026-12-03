@@ -50,3 +50,11 @@ unavailable; the last sanitized integration error remains visible in Settings.
 - TSIG secrets remain encrypted and are never returned by the DNS config API.
 - Disable AXFR synchronization to stop scheduled zone activity. Disable the parent
   DNS-names feature to stop all additional DNS-name collection.
+
+## Display-name precedence
+
+LanLens stores every observed DNS/PTR/A-record name as evidence, but DNS does not
+continually replace an authoritative server name. For a VM linked to an enabled
+VMware inventory connection, the VMware name wins. Otherwise, an active inventory
+agent or a successful WinRM deep scan wins over reverse-DNS and scan names. This
+prevents multiple A records from making a server's displayed name oscillate.

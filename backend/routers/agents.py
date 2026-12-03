@@ -27,6 +27,7 @@ from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device,
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
 from ..services.inventory_timeline import record_inventory_changes
 from ..services.agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
+from ..services.hostname_authority import apply_hostname
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "windows_agent"
@@ -270,7 +271,7 @@ def _find_or_create_device(payload: AgentEnrollRequest | AgentReportRequest, db:
         db.add(device)
         db.flush()
     else:
-        device.hostname = payload.hostname.strip() or device.hostname
+        apply_hostname(db, device, payload.hostname, "agent")
         device.ip_address = primary_ip or device.ip_address
         device.os_info = payload.os_info or device.os_info
         device.kernel_version = payload.kernel_version or device.kernel_version

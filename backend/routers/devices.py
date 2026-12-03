@@ -50,6 +50,7 @@ from ..services.passive_discovery import deduplicate_observations, linked_device
 from ..services.plugin_registry import is_plugin_enabled
 from ..services.snmp import bulk_identities_for_devices, identity_for_device
 from ..services.dns_names import device_display_name
+from ..services.hostname_authority import apply_hostname
 from ..services.vsphere import device_vsphere_inventory, vmware_dashboard_inventory
 from ..services.hardware_inventory import hardware_summary, latest_hardware_by_device
 from .services import _apply_tls_result, _inspect_tls_certificate
@@ -1377,8 +1378,8 @@ async def refresh_device_status(
         record_ping_sample(db, device.id, True, latency_ms, "refresh_status", seen_at)
         hostname = await asyncio.get_event_loop().run_in_executor(None, _get_hostname, matched.ip)
         if hostname:
-            device.hostname = hostname
-            if previous_hostname != hostname:
+            hostname_changed = apply_hostname(db, device, hostname, "dns")
+            if hostname_changed:
                 _record_change(db, device.id, "hostname_changed", "hostname", previous_hostname, hostname, source="refresh_status")
         vendor = lookup_vendor(normalize_mac(matched.mac))
         if vendor:

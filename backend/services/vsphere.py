@@ -22,6 +22,7 @@ from .mac_vendor import normalize_mac
 from .notification import request_json_via_validated_url, request_text_via_validated_url
 from .scanner import _matching_ignore_rules
 from .hardware_inventory import hardware_summary
+from .hostname_authority import apply_hostname
 
 MAX_HOSTS = 100
 MAX_VMS = 5000
@@ -1395,6 +1396,9 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                     ip_index[ip].append(d)
                 status = "created"
         if d:
+            previous_hostname = d.hostname
+            if apply_hostname(db, d, item["name"], "vsphere"):
+                _vmware_change(db, d.id, "hostname", previous_hostname, d.hostname, now, "VMware inventory hostname is authoritative")
             claimed.add(d.id)
             host = host_matches.get(item.get("host_id"))
             if host and host.id != d.id:

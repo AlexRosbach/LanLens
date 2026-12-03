@@ -275,6 +275,15 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.query(Device).count(), 1)
         self.assertEqual(d.mac_address, "00:50:56:12:34:56")
 
+    def test_vmware_name_overrides_dns_name_for_linked_vm(self):
+        connection = self.db.get(VsphereConnection, 1)
+        connection.enabled = True
+        device = Device(mac_address="00:50:56:12:34:56", hostname="multiple-a-records.example.test")
+        self.db.add(device)
+        self.db.flush()
+        reconcile_inventory(self.db, 1, [{"kind": "vm", "external_id": "vm-1", "name": "authoritative-vm-name", "macs": [device.mac_address], "ips": []}], datetime.utcnow())
+        self.assertEqual(device.hostname, "authoritative-vm-name")
+
     def test_reconcile_hostname_and_conflicts(self):
         d = Device(mac_address="ip:existing", hostname="guest.example.test", ip_address="192.0.2.5")
         self.db.add(d)

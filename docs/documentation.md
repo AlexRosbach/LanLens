@@ -903,8 +903,7 @@ active and can be disabled individually. Single-use tokens keep the safer
 one-endpoint default and revoke their associated agent. Each enrolled service
 receives its own replacement-safe credential and monotonically increasing report
 sequence; LanLens rejects revoked credentials and replayed reports. Use HTTPS
-with a valid certificate, or the explicitly selected Windows certificate exception described in the
-[certificate and lifecycle guide](windows-agent-certificate-trust.md). A token's
+with a valid certificate, or an explicitly selected per-integration certificate exception where the integration exposes one. The i-doit exception remains HTTPS-only and is documented in [i-doit HTTPS and matching](idoit-https-and-matching.md). A token's
 expiry prevents new enrollment and does not disable an already enrolled agent.
 
 Each new installation reports once immediately. Later reports follow the saved
