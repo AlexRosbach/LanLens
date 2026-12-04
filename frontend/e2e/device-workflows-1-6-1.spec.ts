@@ -117,6 +117,32 @@ test('dashboard bulk edits devices, starts a selected extended scan, and shows m
   await expect(page.getByText('Extended scan: 0 / 2 devices')).toBeVisible()
 })
 
+test('dashboard marks multiple selected devices as not new', async ({ page }) => {
+  const devices = [
+    { ...baseDevice, id: 1, is_new: true, is_registered: false },
+    { ...baseDevice, id: 2, mac_address: 'AA:BB:CC:DD:EE:02', label: 'Server', is_new: true, is_registered: false },
+  ]
+  let payload: Record<string, unknown> | null = null
+
+  await mockShell(page)
+  await page.route('**/api/segments', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/devices/bulk-port-scan/status', (route) => route.fulfill({ json: { job_id: null, status: 'idle', total: 0, completed: 0, succeeded: 0, failed: 0, skipped: 0, cancel_requested: false, started_at: null, finished_at: null } }))
+  await page.route('**/api/devices/bulk-mark-viewed', async (route) => {
+    payload = route.request().postDataJSON() as Record<string, unknown>
+    await route.fulfill({ json: { message: 'Marked 2 devices as viewed' } })
+  })
+  await page.route('**/api/devices**', (route) => {
+    if (new URL(route.request().url()).pathname !== '/api/devices') return route.fallback()
+    return route.fulfill({ json: { items: devices, total: 2, online: 2, offline: 0, unregistered: 2, archived: 0 } })
+  })
+
+  await page.goto('/')
+  await page.getByRole('checkbox', { name: 'Select all visible devices' }).check()
+  await page.getByRole('button', { name: 'Mark selected as not new (2)' }).click()
+  await expect.poll(() => payload).toEqual({ device_ids: [1, 2] })
+  await expect(page.getByText('Marked 2 devices as not new')).toBeVisible()
+})
+
 test('dashboard batches bulk edits for more than one thousand selected devices', async ({ page }) => {
   const batchSizes: number[] = []
 

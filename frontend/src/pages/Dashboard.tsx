@@ -36,6 +36,7 @@ export default function Dashboard() {
   const [registerDevice, setRegisterDevice] = useState<Device | null>(null)
   const [segments, setSegments] = useState<Segment[]>([])
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<Set<number>>(new Set())
+  const [markingSelectedViewed, setMarkingSelectedViewed] = useState(false)
   const [deletingSelected, setDeletingSelected] = useState(false)
   const [bulkEditOpen, setBulkEditOpen] = useState(false)
   const [bulkEditing, setBulkEditing] = useState(false)
@@ -178,6 +179,30 @@ export default function Dashboard() {
     }
   }
 
+  async function markSelectedViewed() {
+    const deviceIds = Array.from(selectedDeviceIds)
+    if (deviceIds.length === 0) return
+    setMarkingSelectedViewed(true)
+    try {
+      await devicesApi.bulkMarkViewed(deviceIds, (batch) => {
+        setSelectedDeviceIds((current) => {
+          const next = new Set(current)
+          batch.forEach((deviceId) => next.delete(deviceId))
+          return next
+        })
+      })
+      toast.success(t('bulk_mark_viewed_success', { count: String(deviceIds.length) }))
+    } catch {
+      toast.error(t('bulk_mark_viewed_failed'))
+    } finally {
+      try {
+        await fetchDevices({ archived_only: filter === 'archived' })
+      } finally {
+        setMarkingSelectedViewed(false)
+      }
+    }
+  }
+
   async function saveBulkEdit(fields: Pick<DeviceUpdate, 'device_class' | 'responsible' | 'location' | 'description'>) {
     const deviceIds = Array.from(selectedDeviceIds)
     if (deviceIds.length === 0) return
@@ -310,6 +335,14 @@ export default function Dashboard() {
               className="px-3 py-2 rounded-lg text-sm font-medium border border-border text-text-muted hover:border-primary hover:text-primary"
             >
               {t('bulk_edit_selected', { count: selectedDeviceIds.size })}
+            </button>
+            <button
+              type="button"
+              onClick={markSelectedViewed}
+              disabled={markingSelectedViewed}
+              className="px-3 py-2 rounded-lg text-sm font-medium border border-border text-text-muted hover:border-primary hover:text-primary disabled:opacity-50"
+            >
+              {t('bulk_mark_viewed', { count: selectedDeviceIds.size })}
             </button>
             <button
               type="button"

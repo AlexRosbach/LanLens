@@ -213,6 +213,7 @@ export interface DeviceUpdate {
 
 const BULK_UPDATE_BATCH_SIZE = 1000
 const BULK_DELETE_BATCH_SIZE = 1000
+const BULK_MARK_VIEWED_BATCH_SIZE = 1000
 
 export const devicesApi = {
   list: (params?: {
@@ -250,6 +251,14 @@ export const devicesApi = {
       const batch = deviceIds.slice(offset, offset + BULK_DELETE_BATCH_SIZE)
       await apiClient.post('/devices/bulk-delete', { device_ids: batch })
       onBatchDeleted?.(batch)
+    }
+  },
+
+  bulkMarkViewed: async (deviceIds: number[], onBatchMarked?: (deviceIds: number[]) => void) => {
+    for (let offset = 0; offset < deviceIds.length; offset += BULK_MARK_VIEWED_BATCH_SIZE) {
+      const batch = deviceIds.slice(offset, offset + BULK_MARK_VIEWED_BATCH_SIZE)
+      await apiClient.post('/devices/bulk-mark-viewed', { device_ids: batch })
+      onBatchMarked?.(batch)
     }
   },
 

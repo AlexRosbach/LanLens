@@ -23,6 +23,7 @@ from ..schemas import (
     PassiveDiscoveryObservationResponse,
     DeviceListResponse,
     DeviceBulkDeleteRequest,
+    DeviceBulkMarkViewedRequest,
     DeviceBulkUpdateRequest,
     DeviceBulkUpdateResponse,
     DeviceChangeEventResponse,
@@ -675,6 +676,34 @@ def bulk_delete_devices(
         db.delete(device)
     db.commit()
     return MessageResponse(message=f"Deleted {len(devices)} devices")
+
+
+@router.post("/bulk-mark-viewed", response_model=MessageResponse)
+def bulk_mark_devices_viewed(
+    data: DeviceBulkMarkViewedRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hide selected devices from this user's New view without changing inventory data."""
+    device_ids = sorted(set(data.device_ids))
+    existing_ids = {
+        device_id
+        for (device_id,) in db.query(Device.id).filter(Device.id.in_(device_ids)).all()
+    }
+    viewed_ids = {
+        device_id
+        for (device_id,) in db.query(DeviceView.device_id)
+        .filter(DeviceView.user_id == current_user.id, DeviceView.device_id.in_(existing_ids))
+        .all()
+    }
+    for device_id in existing_ids - viewed_ids:
+        db.add(DeviceView(user_id=current_user.id, device_id=device_id))
+    try:
+        db.commit()
+    except IntegrityError:
+        # A concurrent request may have written the same per-user view marker.
+        db.rollback()
+    return MessageResponse(message=f"Marked {len(existing_ids)} devices as viewed")
 
 
 @router.post("/bulk-update", response_model=DeviceBulkUpdateResponse)

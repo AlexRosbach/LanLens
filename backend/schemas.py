@@ -302,6 +302,10 @@ class DeviceBulkDeleteRequest(BaseModel):
     device_ids: List[int] = Field(min_length=1, max_length=1000)
 
 
+class DeviceBulkMarkViewedRequest(BaseModel):
+    device_ids: List[int] = Field(min_length=1, max_length=1000)
+
+
 class DeviceBulkUpdateRequest(BaseModel):
     device_ids: List[int] = Field(min_length=1, max_length=1000)
     device_class: Optional[str] = Field(default=None, max_length=64)
