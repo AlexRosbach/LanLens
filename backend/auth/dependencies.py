@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..config import settings
 from ..models import TokenBlacklist, User
+from ..services.api_tokens import TOKEN_PREFIX, authenticate_managed_token, require_rest_api_enabled
 from .jwt_handler import decode_token
 
 SESSION_COOKIE_NAME = "lanlens_session"
@@ -23,6 +24,7 @@ def get_current_user(
     # care how the request was authenticated.
     bearer_token = credentials.credentials if credentials else None
     if bearer_token and settings.api_token and hmac.compare_digest(bearer_token, settings.api_token):
+        require_rest_api_enabled(db)
         if settings.api_token_read_only and request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -34,7 +36,12 @@ def get_current_user(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="No LanLens user is available for API token access",
             )
+        request.state.auth_kind = "legacy_api_token"
+        request.state.api_scopes = ["inventory:read"] + ([] if settings.api_token_read_only else ["scans:trigger"])
         return user
+
+    if bearer_token and bearer_token.startswith(TOKEN_PREFIX):
+        return authenticate_managed_token(bearer_token, request, db)
 
     token = bearer_token or request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
@@ -86,4 +93,12 @@ def get_current_user(
             detail="User not found",
         )
 
+    request.state.auth_kind = "session"
+    return user
+
+
+def get_session_user(request: Request, user: User = Depends(get_current_user)) -> User:
+    """Credential administration is exclusively available to signed-in users."""
+    if getattr(request.state, "auth_kind", None) in {"managed_api_token", "legacy_api_token"}:
+        raise HTTPException(403, "Sign in to manage integration tokens")
     return user

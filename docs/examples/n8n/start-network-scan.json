@@ -1,0 +1,359 @@
+{
+  "name": "LanLens - Start a network scan and wait",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "70c03258-ab6e-4101-9c8c-b7b932d617ee",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Set the LanLens origin, including its reverse-proxy prefix if used.\n// Example with a prefix: https://inventory.example.test/lanlens\n// Store the API token only in the selected n8n Header Auth credential.\nconst baseUrl = 'https://lanlens.example.test';\nif (!/^https?:\\/\\/[^\\s?#]+$/.test(baseUrl) || /\\/\\/[^/]*@/.test(baseUrl)) {\n  throw new Error('Set baseUrl to an HTTP(S) URL without credentials, query, or fragment.');\n}\nreturn [{ json: { baseUrl: baseUrl.replace(/\\/+$/, '') } }];"
+      },
+      "id": "2ce328e8-b4a6-4f07-894f-2b405acc5754",
+      "name": "Configure LanLens",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/scan/status' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "916e16cf-17fd-4b96-aad6-2eb169ec882c",
+      "name": "Read status before starting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const status = $input.first().json;\nif (typeof status.is_running !== 'boolean') throw new Error('Invalid scan status response.');\nif (status.is_running) throw new Error('A LanLens scan is already running. No start request was sent.');\nreturn [{ json: { previousScanId: status.last_scan?.id ?? null, requestedAtMs: Date.now() } }];"
+      },
+      "id": "dd05efee-0a6c-4991-b098-4f8bf542ca85",
+      "name": "Prepare scan request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/scan/start' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a8817243-76a5-42b6-be9f-3941b2684839",
+      "name": "Start one network scan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const response = $input.first().json;\nif (response.success !== true) {\n  throw new Error('LanLens did not accept a new scan. ' + (response.message || 'No success=true acknowledgement.'));\n}\nreturn [{ json: { accepted: true } }];"
+      },
+      "id": "c8a8d19e-0af8-49a3-83ae-a0d37be6b607",
+      "name": "Require accepted start",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/scan/status' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "66401a81-35d4-4c27-83d4-02bcb40a385f",
+      "name": "Read scan status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const status = $input.first().json;\nconst request = $('Prepare scan request').first().json;\nconst attempts = $runIndex + 1;\nif (typeof status.is_running !== 'boolean') throw new Error('Invalid scan status response.');\nif (status.is_running) {\n  if (attempts >= 120 || Date.now() - request.requestedAtMs >= 600000) {\n    throw new Error('Scan polling timed out. The scan may still be running; inspect LanLens before deciding whether to start another scan.');\n  }\n  return [{ json: { complete: false, attempts } }];\n}\nconst scan = status.last_scan;\nif (!scan || !Number.isInteger(scan.id) || scan.id === request.previousScanId || scan.scan_type !== 'manual') {\n  throw new Error('No newer completed manual scan is visible. The scan status is global; inspect LanLens before retrying.');\n}\nif (scan.status !== 'done' || !scan.finished_at) {\n  throw new Error('Network discovery did not complete successfully. Status: ' + String(scan.status));\n}\nreturn [{ json: { complete: true, result: { discovery_complete: true, polls: attempts, last_scan: scan, current_stats: status.current_stats } } }];"
+      },
+      "id": "577ef599-f169-4c4e-8505-98f64d9e61db",
+      "name": "Assess scan result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "00614a53-f09b-4c24-a599-540fb0b9b1dd",
+              "leftValue": "={{ $json.complete }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ec4e07cf-51d7-43bd-9849-9b49af1b3e7f",
+      "name": "Scan complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "6b6d307f-f323-4ba5-bf44-e9415bc8cd35",
+      "name": "Wait five seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        260
+      ],
+      "webhookId": "77ac8df5-c9fa-4bee-85cd-37e7caa76d51"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: $input.first().json.result }];"
+      },
+      "id": "f06533a7-09bb-401b-8711-8d31398ae7f1",
+      "name": "Output completed discovery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure LanLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure LanLens": {
+      "main": [
+        [
+          {
+            "node": "Read status before starting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read status before starting": {
+      "main": [
+        [
+          {
+            "node": "Prepare scan request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare scan request": {
+      "main": [
+        [
+          {
+            "node": "Start one network scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start one network scan": {
+      "main": [
+        [
+          {
+            "node": "Require accepted start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Require accepted start": {
+      "main": [
+        [
+          {
+            "node": "Read scan status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read scan status": {
+      "main": [
+        [
+          {
+            "node": "Assess scan result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess scan result": {
+      "main": [
+        [
+          {
+            "node": "Scan complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scan complete?": {
+      "main": [
+        [
+          {
+            "node": "Output completed discovery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait five seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait five seconds": {
+      "main": [
+        [
+          {
+            "node": "Read scan status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

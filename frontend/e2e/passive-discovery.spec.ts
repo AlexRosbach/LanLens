@@ -111,6 +111,7 @@ const device = {
 }
 
 test('device multicast discovery dedupes rows and shows LLDP class hints', async ({ page }) => {
+  let showObservations = true
   await page.route('**/api/auth/me', async (route) => {
     await route.fulfill({ json: { username: 'admin', force_password_change: false } })
   })
@@ -150,7 +151,7 @@ test('device multicast discovery dedupes rows and shows LLDP class hints', async
   })
   await page.route('**/api/devices/1/passive-discovery?**', async (route) => {
     await route.fulfill({
-      json: [
+      json: showObservations ? [
         {
           id: 1,
           protocol: 'multicast',
@@ -229,7 +230,7 @@ test('device multicast discovery dedupes rows and shows LLDP class hints', async
           linked_device_id: 1,
           linked_device_label: 'Printer 01',
         },
-      ],
+      ] : [],
     })
   })
 
@@ -253,6 +254,10 @@ test('device multicast discovery dedupes rows and shows LLDP class hints', async
   await expect(page.getByText('"destination_port": 9999')).toBeVisible()
   await expect(page.getByText('"source_port": 43000')).toBeVisible()
   await page.screenshot({ path: `${screenshotDir}/passive-discovery-detail.png`, fullPage: true })
+  showObservations = false
+  await page.reload()
+  await expect(page.locator('#device-passive-discovery')).toHaveCount(0)
+  await expect(page.getByText(/No mDNS, SSDP\/UPnP or multicast observations/i)).toHaveCount(0)
 })
 
 test('device detail danger zone can archive a device manually', async ({ page }) => {
@@ -459,9 +464,10 @@ test('enabling i-doit feature does not load i-doit config before settings are sa
   })
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Features' }).click()
-  await page.getByRole('button', { name: /Enable advanced view/ }).click()
-  await page.getByRole('button', { name: /Show CMDB and i-doit features/ }).click()
+  await page.getByRole('button', { name: 'Settings area: System' }).click()
+  await page.getByRole('button', { name: 'Settings section: Features & advanced' }).click()
+  await page.getByRole('switch', { name: /Enable advanced view/ }).click()
+  await page.getByRole('switch', { name: /Show CMDB and i-doit features/ }).click()
   await page.screenshot({ path: `${screenshotDir}/idoit-feature-toggle-before-save.png`, fullPage: true })
 
   await expect.poll(() => idoitConfigRequests).toBe(0)
@@ -511,7 +517,8 @@ test('settings expose device retention archive and delete controls', async ({ pa
   })
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Lifecycle' }).click()
+  await page.getByRole('button', { name: 'Settings area: Automation' }).click()
+  await page.getByRole('button', { name: 'Settings section: Lifecycle' }).click()
   await expect(page.getByRole('heading', { name: 'Device retention' })).toBeVisible()
   await page.getByText('Archive after inactive days').locator('..').getByRole('spinbutton').fill('14')
   await page.getByText('Delete archived after days').locator('..').getByRole('spinbutton').fill('60')

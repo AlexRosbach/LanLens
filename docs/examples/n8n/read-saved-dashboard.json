@@ -1,0 +1,127 @@
+{
+  "name": "LanLens - Read saved dashboard",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1be62ef5-cf05-4951-97bf-cba68754b424",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Set the LanLens origin, including its reverse-proxy prefix if used.\n// Example with a prefix: https://inventory.example.test/lanlens\n// Store the API token only in the selected n8n Header Auth credential.\nconst baseUrl = 'https://lanlens.example.test';\nif (!/^https?:\\/\\/[^\\s?#]+$/.test(baseUrl) || /\\/\\/[^/]*@/.test(baseUrl)) {\n  throw new Error('Set baseUrl to an HTTP(S) URL without credentials, query, or fragment.');\n}\nconst dashboardId = 1; // Replace with the ID from GET /api/dashboards.\nif (!Number.isInteger(dashboardId) || dashboardId < 1) throw new Error('Set a positive numeric dashboardId.');\nreturn [{ json: { baseUrl: baseUrl.replace(/\\/+$/, ''), dashboardId } }];"
+      },
+      "id": "ee6bd9e4-ad21-44e9-8084-cdc0902e72d0",
+      "name": "Configure LanLens",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/dashboards/' + $('Configure LanLens').first().json.dashboardId + '/preview' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "5000"
+            }
+          ]
+        }
+      },
+      "id": "ba5825c6-c534-4098-9a32-9b707c2c401c",
+      "name": "Read saved dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json;\nif (!body || !Array.isArray(body.devices) || !Number.isInteger(body.total) || body.total < 0) {\n  throw new Error('Expected a saved-dashboard preview with devices and total.');\n}\nconst devices = new Map();\nfor (const device of body.devices) {\n  if (!device || !Number.isInteger(device.id)) throw new Error('Dashboard device has no valid numeric id.');\n  devices.set(device.id, device);\n}\nif (body.devices.length !== body.total || devices.size !== body.total) {\n  throw new Error(`Dashboard result is incomplete: ${devices.size} unique devices received, ${body.total} matched. The preview has no offset pagination and supports at most 5000 rows; narrow the saved dashboard filters.`);\n}\nreturn [...devices.values()].map(device => ({ json: device }));"
+      },
+      "id": "ea9b4506-c586-4fcb-810e-642ac290b8f9",
+      "name": "Validate and output dashboard devices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure LanLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure LanLens": {
+      "main": [
+        [
+          {
+            "node": "Read saved dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read saved dashboard": {
+      "main": [
+        [
+          {
+            "node": "Validate and output dashboard devices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

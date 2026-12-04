@@ -46,6 +46,7 @@ export default function NetworkChanges() {
   const [items, setItems] = useState<NetworkChangeEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [eventType, setEventType] = useState('')
+  const [changeCategory, setChangeCategory] = useState('')
   const [sinceHours, setSinceHours] = useState('168')
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -60,10 +61,11 @@ export default function NetworkChanges() {
 
   const params = useMemo(() => ({
     event_type: eventType || undefined,
+    change_category: changeCategory === 'inventory' ? 'inventory' as const : undefined,
     since_hours: sinceHours ? Number(sinceHours) : undefined,
     search: debouncedSearch || undefined,
     limit: 200,
-  }), [debouncedSearch, eventType, sinceHours])
+  }), [changeCategory, debouncedSearch, eventType, sinceHours])
 
   const auditExportUrl = useMemo(() => (
     inventoryApi.changesAuditExportUrl({
@@ -106,7 +108,7 @@ export default function NetworkChanges() {
         </div>
       </div>
 
-      <div className="grid gap-3 rounded-lg border border-border bg-surface p-3 md:grid-cols-[1.4fr_1fr_1fr_auto]">
+      <div className="grid gap-3 rounded-lg border border-border bg-surface p-3 md:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
         <Input
           placeholder={t('search_changes')}
           value={search}
@@ -124,6 +126,15 @@ export default function NetworkChanges() {
           ))}
         </select>
         <select
+          aria-label={t('change_category_filter')}
+          value={changeCategory}
+          onChange={(event) => setChangeCategory(event.target.value)}
+          className="h-10 rounded-lg border border-border bg-surface2 px-3 text-sm text-text-base outline-none focus:border-primary"
+        >
+          <option value="">{t('all_change_categories')}</option>
+          <option value="inventory">{t('inventory_changes')}</option>
+        </select>
+        <select
           aria-label={t('time_range_filter')}
           value={sinceHours}
           onChange={(event) => setSinceHours(event.target.value)}
@@ -134,7 +145,7 @@ export default function NetworkChanges() {
           <option value="720">{t('last_30_days')}</option>
           <option value="">{t('all_time')}</option>
         </select>
-        <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setEventType(''); setSinceHours('168') }}>{t('reset_filters')}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setEventType(''); setChangeCategory(''); setSinceHours('168') }}>{t('reset_filters')}</Button>
       </div>
 
       {loading ? (

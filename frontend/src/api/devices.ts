@@ -81,7 +81,14 @@ export interface PassiveDiscoveryObservation {
   inference_reasons?: string[]
 }
 
+export interface VsphereDeviceObservation {
+  name: string; external_id: string; kind: string; match_status: string; observed_at: string
+  fields: Record<string, unknown>; custom_fields: {key: string; label: string; value: string}[]
+}
+
 export interface Device {
+  vsphere_inventory?: VsphereDeviceObservation[]
+  discovery_sources?: string[]
   id: number
   mac_address: string
   ip_address: string | null
@@ -146,6 +153,7 @@ export interface Device {
   services: Service[]
   manual_connect_entries: ManualConnectEntry[]
   ip_history?: DeviceIpHistoryEntry[]
+  snmp_monitoring_enabled?: boolean
   snmp_switch?: string | null
   snmp_switch_host?: string | null
   snmp_interface?: string | null
@@ -205,6 +213,7 @@ export interface DeviceUpdate {
 
 const BULK_UPDATE_BATCH_SIZE = 1000
 const BULK_DELETE_BATCH_SIZE = 1000
+const BULK_MARK_VIEWED_BATCH_SIZE = 1000
 
 export const devicesApi = {
   list: (params?: {
@@ -242,6 +251,14 @@ export const devicesApi = {
       const batch = deviceIds.slice(offset, offset + BULK_DELETE_BATCH_SIZE)
       await apiClient.post('/devices/bulk-delete', { device_ids: batch })
       onBatchDeleted?.(batch)
+    }
+  },
+
+  bulkMarkViewed: async (deviceIds: number[], onBatchMarked?: (deviceIds: number[]) => void) => {
+    for (let offset = 0; offset < deviceIds.length; offset += BULK_MARK_VIEWED_BATCH_SIZE) {
+      const batch = deviceIds.slice(offset, offset + BULK_MARK_VIEWED_BATCH_SIZE)
+      await apiClient.post('/devices/bulk-mark-viewed', { device_ids: batch })
+      onBatchMarked?.(batch)
     }
   },
 

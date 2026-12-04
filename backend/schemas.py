@@ -302,6 +302,10 @@ class DeviceBulkDeleteRequest(BaseModel):
     device_ids: List[int] = Field(min_length=1, max_length=1000)
 
 
+class DeviceBulkMarkViewedRequest(BaseModel):
+    device_ids: List[int] = Field(min_length=1, max_length=1000)
+
+
 class DeviceBulkUpdateRequest(BaseModel):
     device_ids: List[int] = Field(min_length=1, max_length=1000)
     device_class: Optional[str] = Field(default=None, max_length=64)
@@ -527,6 +531,8 @@ class PortScanResponse(BaseModel):
 
 
 class DeviceResponse(BaseModel):
+    discovery_sources: List[str] = Field(default_factory=list)
+    vsphere_inventory: List[dict] = Field(default_factory=list)
     id: int
     mac_address: str
     ip_address: Optional[str]
@@ -591,6 +597,10 @@ class DeviceResponse(BaseModel):
     services: List[ServiceResponse] = []
     manual_connect_entries: List[ManualConnectEntryResponse] = []
     ip_history: List[DeviceIpHistoryResponse] = []
+    # True only when this device itself is an enabled SNMP switch target.
+    # Endpoint identities can contain SNMP-derived port counters too, but they
+    # must not make the switch-only statistics panel appear on the endpoint.
+    snmp_monitoring_enabled: bool = False
     snmp_switch: Optional[str] = None
     snmp_switch_host: Optional[str] = None
     snmp_interface: Optional[str] = None
@@ -808,6 +818,14 @@ class NotificationRulesSettings(BaseModel):
     smtp_notify_device_archive_change: bool = True
     smtp_notify_mac_drift: bool = True
     smtp_notify_unknown_dhcp_server: bool = True
+    notify_on_system_error: bool = False
+    telegram_notify_system_error: bool = False
+    webhook_notify_system_error: bool = False
+    smtp_notify_system_error: bool = False
+    notify_on_idoit_incomplete: bool = False
+    telegram_notify_idoit_incomplete: bool = False
+    webhook_notify_idoit_incomplete: bool = False
+    smtp_notify_idoit_incomplete: bool = False
 
 
 class WebhookSettings(BaseModel):
@@ -820,6 +838,9 @@ class ServerUrlSettings(BaseModel):
 
 
 class UiSettings(BaseModel):
+    rest_api_enabled: Optional[bool] = None
+    show_vsphere: Optional[bool] = None
+    show_applications_nav: Optional[bool] = None
     advanced_view_enabled: bool = False
     show_cmdb_integrations: bool = False
     show_services_nav: bool = False
@@ -834,6 +855,7 @@ class UiSettings(BaseModel):
     show_os_inference: bool = False
     show_build_info: bool = False
     show_debug_tools: bool = False
+    show_custom_dashboards: bool = False
     debug_log_level: str = "warning"
 
 
@@ -857,6 +879,9 @@ class PortRangeScanRequest(BaseModel):
 
 
 class AllSettings(BaseModel):
+    rest_api_enabled: bool = False
+    show_vsphere: bool = False
+    show_applications_nav: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"
     dhcp_end: Optional[str] = "192.168.1.254"
     dhcp_ranges: List[DhcpRange] = Field(default_factory=list)
@@ -917,6 +942,14 @@ class AllSettings(BaseModel):
     smtp_notify_device_archive_change: bool = True
     smtp_notify_mac_drift: bool = True
     smtp_notify_unknown_dhcp_server: bool = True
+    notify_on_system_error: bool = False
+    telegram_notify_system_error: bool = False
+    webhook_notify_system_error: bool = False
+    smtp_notify_system_error: bool = False
+    notify_on_idoit_incomplete: bool = False
+    telegram_notify_idoit_incomplete: bool = False
+    webhook_notify_idoit_incomplete: bool = False
+    smtp_notify_idoit_incomplete: bool = False
     server_url: Optional[str] = ""
     smtp_host: str = ""
     smtp_port: int = 587
@@ -945,6 +978,7 @@ class AllSettings(BaseModel):
     show_os_inference: bool = False
     show_build_info: bool = False
     show_debug_tools: bool = False
+    show_custom_dashboards: bool = False
     debug_log_level: str = "warning"
     app_version: str = ""
     build_code: str = ""
@@ -955,6 +989,79 @@ class AllSettings(BaseModel):
     https_configured: bool = False
     https_port: int = 7765
     https_redirect_http: bool = False
+
+
+# ── Custom dashboards ────────────────────────────────────────────────────────
+
+class DeviceFilterRule(BaseModel):
+    """One safe, declarative predicate used by saved queries and dashboards."""
+    field: str = Field(min_length=1, max_length=64)
+    operator: str = Field(default="contains", min_length=1, max_length=32)
+    value: Any = None
+
+
+class SavedDeviceQueryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=2000)
+    filters: List[DeviceFilterRule] = Field(default_factory=list, max_length=30)
+
+
+class SavedDeviceQueryUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=2000)
+    filters: List[DeviceFilterRule] | None = Field(default=None, max_length=30)
+
+
+class SavedDeviceQueryResponse(SavedDeviceQueryCreate):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CustomDashboardCreate(SavedDeviceQueryCreate):
+    columns: List[str] = Field(default_factory=list, max_length=20)
+
+
+class CustomDashboardUpdate(SavedDeviceQueryUpdate):
+    columns: List[str] | None = Field(default=None, max_length=20)
+
+
+class CustomDashboardResponse(CustomDashboardCreate):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class DashboardDeviceResponse(BaseModel):
+    id: int
+    name: str
+    ip_address: str | None = None
+    mac_address: str
+    device_class: str
+    vendor: str | None = None
+    location: str | None = None
+    responsible: str | None = None
+    segment_id: int | None = None
+    is_online: bool
+    is_registered: bool
+    is_archived: bool
+    last_seen: datetime | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class DashboardPreviewResponse(BaseModel):
+    total: int
+    online: int
+    offline: int
+    registered: int
+    devices: List[DashboardDeviceResponse]
+    columns: List[str] = Field(default_factory=list)
 
 
 class SmtpSettings(BaseModel):
@@ -1125,6 +1232,7 @@ class DeepScanFindingResponse(BaseModel):
     key: str
     value: Optional[Any] = None    # parsed from value_json
     source: Optional[str]
+    collection_source: Optional[str] = None
     observed_at: datetime
 
     class Config:
@@ -1134,12 +1242,15 @@ class DeepScanFindingResponse(BaseModel):
 class AgentEnrollmentTokenCreate(BaseModel):
     name: str
     expires_in_minutes: Optional[int] = None  # null is deliberately unlimited
+    reusable: bool = False
 
 
 class AgentEnrollmentTokenResponse(BaseModel):
     id: int
     name: str
     expires_at: Optional[datetime]
+    reusable: bool
+    usage_count: int
     revoked_at: Optional[datetime]
     created_at: datetime
     last_used_at: Optional[datetime]

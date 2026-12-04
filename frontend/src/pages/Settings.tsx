@@ -12,10 +12,11 @@ import { debugApi, type DebugLogEntry } from '../api/debug'
 import { scanNodesApi, type ScanNode, type ScanNodeProvisioning } from '../api/scanNodes'
 import { snmpApi, type SnmpCustomQuery, type SnmpCustomQueryCreate, type SnmpCustomResult, type SnmpEndpoint, type SnmpProfile, type SnmpProfileCreate, type SnmpSwitch } from '../api/snmp'
 import { passiveDiscoveryApi, type PassiveDiscoveryCaptureReport, type PassiveDiscoveryHaGroup, type PassiveDiscoveryObservation } from '../api/plugins'
-import { devicesApi } from '../api/devices'
 import { adminApi } from '../api/admin'
 import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBackupCard } from './InventoryTools'
+import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
+import ApiTokensCard from '../components/settings/ApiTokensCard'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
@@ -35,6 +36,8 @@ interface SnmpDiagnosticsSelection {
   diagnostics: string
   isError: boolean
 }
+
+type SettingsSection = 'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
 
 interface IdoitMapping {
   name?: string
@@ -82,6 +85,14 @@ type NotificationRuleKey =
   | 'smtp_notify_device_archive_change'
   | 'smtp_notify_mac_drift'
   | 'smtp_notify_unknown_dhcp_server'
+  | 'notify_on_system_error'
+  | 'telegram_notify_system_error'
+  | 'webhook_notify_system_error'
+  | 'smtp_notify_system_error'
+  | 'notify_on_idoit_incomplete'
+  | 'telegram_notify_idoit_incomplete'
+  | 'webhook_notify_idoit_incomplete'
+  | 'smtp_notify_idoit_incomplete'
 
 const IDOIT_MAPPING_FIELDS = [
   { key: 'hostname', labelKey: 'idoit_field_hostname', placeholder: 'C__CATG__IP.hostname' },
@@ -110,6 +121,16 @@ const IDOIT_MAPPING_FIELDS = [
   { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
   { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
   { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
+  { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
+  { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
+  { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
+  { key: 'vsphere_host', labelKey: 'vsphere_host', placeholder: '' },
+  { key: 'vsphere_cluster', labelKey: 'vsphere_cluster', placeholder: '' },
+  { key: 'vsphere_datacenter', labelKey: 'vsphere_datacenter', placeholder: '' },
+  { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
+  { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
+  { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
+  { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
 ] as const
 
 const IDOIT_EXPORT_EDIT_FIELDS = [
@@ -196,39 +217,6 @@ function extractApiErrorMessage(error: unknown, fallback: string): string {
     if (typeof data.message === 'string' && data.message.trim()) return data.message
   }
   return (error as Error)?.message || fallback
-}
-
-function ToggleSwitch({
-  checked,
-  disabled = false,
-  onChange,
-  label,
-  description,
-}: {
-  checked: boolean
-  disabled?: boolean
-  onChange: (checked: boolean) => void
-  label: string
-  description: string
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`flex w-full items-center justify-between gap-4 rounded-lg border px-4 py-3 text-left transition-colors ${
-        checked ? 'border-primary/40 bg-primary-dim/20' : 'border-border bg-surface2/40'
-      } ${disabled ? 'cursor-not-allowed opacity-50' : 'hover:border-primary/50'}`}
-    >
-      <span>
-        <span className="block text-sm font-medium text-text-base">{label}</span>
-        <span className="mt-1 block text-xs text-text-subtle">{description}</span>
-      </span>
-      <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${checked ? 'bg-primary' : 'bg-border'}`}>
-        <span className={`absolute left-0 top-1 h-4 w-4 rounded-full bg-white transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`} />
-      </span>
-    </button>
-  )
 }
 
 function CompactToggle({
@@ -412,6 +400,9 @@ export default function Settings() {
   const [idoitApiKey, setIdoitApiKey] = useState('')
   const [idoitBasicPassword, setIdoitBasicPassword] = useState('')
   const [idoitTesting, setIdoitTesting] = useState(false)
+  const [applicationTestTitle, setApplicationTestTitle] = useState('')
+  const [applicationTestBusy, setApplicationTestBusy] = useState(false)
+  const [applicationTestResult, setApplicationTestResult] = useState<Record<string, unknown> | null>(null)
   const [idoitSyncingAll, setIdoitSyncingAll] = useState(false)
   const [idoitEnablingAll, setIdoitEnablingAll] = useState(false)
   const [idoitSyncProgress, setIdoitSyncProgress] = useState<{ current: number; total: number; success: number; failure: number; skipped: number; label?: string } | null>(null)
@@ -420,7 +411,7 @@ export default function Settings() {
   const [idoitLogsLoading, setIdoitLogsLoading] = useState(false)
   const [debugLogs, setDebugLogs] = useState<DebugLogEntry[]>([])
   const [debugLogsLoading, setDebugLogsLoading] = useState(false)
-  const [debugTopic, setDebugTopic] = useState<'all' | 'cmdb' | 'idoit'>('cmdb')
+  const [debugTopic, setDebugTopic] = useState<'all' | 'cmdb' | 'idoit' | 'vsphere'>('cmdb')
   const [debugQuery, setDebugQuery] = useState('')
   const [idoitMappingExpanded, setIdoitMappingExpanded] = useState(false)
   const [scanNodes, setScanNodes] = useState<ScanNode[]>([])
@@ -463,10 +454,11 @@ export default function Settings() {
   const [passiveCaptureReport, setPassiveCaptureReport] = useState<PassiveDiscoveryCaptureReport | null>(null)
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
-  const [activeSection, setActiveSection] = useState<'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug'>('system')
+  const [activeSection, setActiveSection] = useState<SettingsSection>('system')
   const setAdvancedViewEnabled = useUiSettingsStore((state) => state.setAdvancedViewEnabled)
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
+  const setShowApplicationsNav = useUiSettingsStore((state) => state.setShowApplicationsNav)
   const setShowDhcpMonitorNav = useUiSettingsStore((state) => state.setShowDhcpMonitorNav)
   const setShowNetworkTopologyNav = useUiSettingsStore((state) => state.setShowNetworkTopologyNav)
   const setShowPluginApi = useUiSettingsStore((state) => state.setShowPluginApi)
@@ -477,6 +469,7 @@ export default function Settings() {
   const setShowPingHistory = useUiSettingsStore((state) => state.setShowPingHistory)
   const setShowBuildInfo = useUiSettingsStore((state) => state.setShowBuildInfo)
   const setShowDebugTools = useUiSettingsStore((state) => state.setShowDebugTools)
+  const setShowCustomDashboards = useUiSettingsStore((state) => state.setShowCustomDashboards)
   const idoitMappingState = useMemo(
     () => parseIdoitMapping(idoitConfig?.idoit_mapping_raw || '{}'),
     [idoitConfig?.idoit_mapping_raw]
@@ -490,6 +483,7 @@ export default function Settings() {
       setAdvancedViewEnabled(data.advanced_view_enabled)
       setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
+      setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
       setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
       setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -500,6 +494,7 @@ export default function Settings() {
       setShowPingHistory(data.advanced_view_enabled && data.show_ping_history)
       setShowBuildInfo(data.show_build_info)
       setShowDebugTools(data.advanced_view_enabled && data.show_debug_tools)
+      setShowCustomDashboards(data.advanced_view_enabled && data.show_custom_dashboards)
       setTelegramTokenDirty(false)
       if (data.advanced_view_enabled && data.show_plugin_api && data.show_passive_discovery) {
         loadPassiveObservations().catch(() => {})
@@ -516,6 +511,10 @@ export default function Settings() {
   }, [])
 
   useEffect(() => {
+    if (settings && !settings.advanced_view_enabled && ['automation', 'lifecycle', 'inventory', 'database', 'cmdb', 'debug'].includes(activeSection)) {
+      setActiveSection('system')
+      return
+    }
     if (settings && (!settings.advanced_view_enabled || !settings.show_cmdb_integrations) && activeSection === 'cmdb') {
       setActiveSection('system')
     }
@@ -561,6 +560,8 @@ export default function Settings() {
     },
   ]
   const notificationRuleRows = [
+    { label: t('notify_on_system_error'), keys: ["notify_on_system_error","telegram_notify_system_error","webhook_notify_system_error","smtp_notify_system_error"] as NotificationRuleKey[] },
+    { label: t('notify_on_idoit_incomplete'), keys: ["notify_on_idoit_incomplete","telegram_notify_idoit_incomplete","webhook_notify_idoit_incomplete","smtp_notify_idoit_incomplete"] as NotificationRuleKey[] },
     { label: t('notify_on_new_device'), keys: notificationRuleChannels.map((channel) => channel.newDeviceKey) },
     { label: t('notify_on_network_changes'), keys: notificationRuleChannels.map((channel) => channel.networkChangeKey) },
     {
@@ -1070,6 +1071,14 @@ export default function Settings() {
         smtp_notify_device_archive_change: current.smtp_notify_device_archive_change,
         smtp_notify_mac_drift: current.smtp_notify_mac_drift,
         smtp_notify_unknown_dhcp_server: current.smtp_notify_unknown_dhcp_server,
+        notify_on_system_error: current.notify_on_system_error,
+        telegram_notify_system_error: current.telegram_notify_system_error,
+        webhook_notify_system_error: current.webhook_notify_system_error,
+        smtp_notify_system_error: current.smtp_notify_system_error,
+        notify_on_idoit_incomplete: current.notify_on_idoit_incomplete,
+        telegram_notify_idoit_incomplete: current.telegram_notify_idoit_incomplete,
+        webhook_notify_idoit_incomplete: current.webhook_notify_idoit_incomplete,
+        smtp_notify_idoit_incomplete: current.smtp_notify_idoit_incomplete,
       })
       toast.success(t('notification_rules_saved'))
     } catch {
@@ -1369,6 +1378,7 @@ export default function Settings() {
         setAdvancedViewEnabled(data.advanced_view_enabled)
         setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
+        setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
         setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
         setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
         setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1407,11 +1417,13 @@ export default function Settings() {
         idoit_jsonrpc_path: idoitConfig.idoit_jsonrpc_path,
         idoit_portal_url: idoitConfig.idoit_portal_url,
         idoit_timeout_seconds: idoitConfig.idoit_timeout_seconds,
+        idoit_verify_tls: idoitConfig.idoit_verify_tls,
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
         idoit_sync_scope: idoitConfig.idoit_sync_scope,
         idoit_create_policy: idoitConfig.idoit_create_policy,
+        idoit_overwrite_existing: idoitConfig.idoit_overwrite_existing,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
         idoit_sync_status_field: idoitConfig.idoit_sync_status_field,
@@ -1446,6 +1458,7 @@ export default function Settings() {
         idoit_jsonrpc_path: idoitConfig.idoit_jsonrpc_path,
         idoit_portal_url: idoitConfig.idoit_portal_url,
         idoit_timeout_seconds: idoitConfig.idoit_timeout_seconds,
+        idoit_verify_tls: idoitConfig.idoit_verify_tls,
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
@@ -1524,44 +1537,31 @@ export default function Settings() {
     setIdoitSyncingAll(true)
     setIdoitSyncProgress(null)
     try {
-      const deviceResult = await devicesApi.list()
-      const registeredDevices = deviceResult.items.filter((device) => device.is_registered && (idoitConfig?.idoit_sync_scope !== 'manual' || device.idoit_sync_enabled !== false))
-      const total = registeredDevices.length
-      let success = 0
-      let failure = 0
-      let skipped = 0
-
-      if (total === 0) {
-        toast.success(t('idoit_bulk_sync_success', { success: '0', failure: '0', skipped: '0' }))
-        return
-      }
-
-      for (let index = 0; index < registeredDevices.length; index += 1) {
-        const device = registeredDevices[index]
-        const label = device.label || device.hostname || device.ip_address || device.mac_address
-        setIdoitSyncProgress({ current: index + 1, total, success, failure, skipped, label })
-        try {
-          const result = await idoitApi.syncDevice(device.id)
-          if (result.skipped) {
-            skipped += 1
-          } else {
-            success += 1
-          }
-        } catch {
-          failure += 1
-        }
-        setIdoitSyncProgress({ current: index + 1, total, success, failure, skipped, label })
-      }
-
+      const result = await idoitApi.syncAll(progress => setIdoitSyncProgress(progress))
+      const {total, success, failure, skipped} = result
+      const warnings = result.warnings ?? result.results.filter(entry => entry.status === 'synced_with_warnings' || entry.warnings?.length).length
       setIdoitTestError(null)
-      toast.success(t('idoit_bulk_sync_success', { success: String(success), failure: String(failure), skipped: String(skipped) }))
-      loadIdoitConfig().catch(() => {})
-      loadIdoitLogs().catch(() => {})
+      const counts = { success: String(success), failure: String(failure), skipped: String(skipped), warnings: String(warnings) }
+      if (failure > 0 && success === 0) {
+        const message = t('idoit_bulk_sync_failure', counts)
+        setIdoitTestError({ message, stage: 'sync' })
+        toast.error(message)
+      } else if (total === 0) {
+        toast(t('idoit_sync_no_devices'), { icon: 'ℹ️' })
+      } else if (failure > 0 || warnings > 0) {
+        toast(t('idoit_bulk_sync_warnings', counts), { icon: '⚠️' })
+      } else if (skipped > 0) {
+        toast(t('idoit_bulk_sync_skipped', counts), { icon: 'ℹ️' })
+      } else {
+        toast.success(t('idoit_bulk_sync_success', counts))
+      }
     } catch (error) {
       const details = extractIdoitErrorDetails(error)
       setIdoitTestError(details)
       toast.error(details.message || t('idoit_sync_failed'))
     } finally {
+      loadIdoitConfig().catch(() => {})
+      loadIdoitLogs().catch(() => {})
       setIdoitSyncingAll(false)
       setIdoitSyncProgress(null)
     }
@@ -1602,11 +1602,16 @@ export default function Settings() {
         current.show_os_inference,
         current.show_build_info,
         current.show_debug_tools,
+        current.show_custom_dashboards,
         current.debug_log_level,
+        current.show_applications_nav,
+        current.show_vsphere,
+        current.rest_api_enabled,
       )
       setAdvancedViewEnabled(current.advanced_view_enabled)
       setShowCmdbIntegrations(current.advanced_view_enabled && current.show_cmdb_integrations)
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
+      setShowApplicationsNav(current.advanced_view_enabled && current.show_applications_nav)
       setShowDhcpMonitorNav(current.advanced_view_enabled && current.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(current.advanced_view_enabled && current.show_network_topology_nav)
       setShowPluginApi(current.advanced_view_enabled && current.show_plugin_api)
@@ -1617,6 +1622,8 @@ export default function Settings() {
       setShowPingHistory(current.advanced_view_enabled && current.show_ping_history)
       setShowBuildInfo(current.show_build_info)
       setShowDebugTools(current.advanced_view_enabled && current.show_debug_tools)
+      setShowCustomDashboards(current.advanced_view_enabled && current.show_custom_dashboards)
+      useUiSettingsStore.getState().setShowVsphere(current.advanced_view_enabled && current.show_vsphere)
       if (current.advanced_view_enabled) {
         if (current.show_cmdb_integrations) {
           loadIdoitConfig()
@@ -1644,19 +1651,37 @@ export default function Settings() {
     }
   }
 
-  const settingSections = [
+  const settingSections: { key: SettingsSection; label: string }[] = [
     { key: 'system' as const, label: t('system') },
-    { key: 'features' as const, label: t('feature_visibility_tab') },
     { key: 'network' as const, label: t('network_discovery') },
-    { key: 'automation' as const, label: t('automation_settings_tab') },
-    { key: 'lifecycle' as const, label: t('lifecycle_settings_tab') },
     { key: 'notifications' as const, label: t('notifications') },
-    { key: 'inventory' as const, label: t('inventory_tools_title') },
     { key: 'backup' as const, label: t('backup_restore') },
-    { key: 'database' as const, label: t('database') },
+    { key: 'features' as const, label: 'Features & advanced' },
+    ...(current.advanced_view_enabled || current.rest_api_enabled ? [{ key: 'api' as const, label: t('api_settings') }] : []),
+    ...(current.advanced_view_enabled ? [
+      { key: 'automation' as const, label: t('automation_settings_tab') },
+      { key: 'lifecycle' as const, label: t('lifecycle_settings_tab') },
+      { key: 'inventory' as const, label: t('inventory_tools_title') },
+      { key: 'database' as const, label: t('database') },
+    ] : []),
     ...(current.advanced_view_enabled && current.show_cmdb_integrations ? [{ key: 'cmdb' as const, label: t('cmdb_tab') }] : []),
     ...(current.advanced_view_enabled && current.show_debug_tools ? [{ key: 'debug' as const, label: t('debug_tab') }] : []),
   ]
+
+  // Keep the first navigation level deliberately small. The contextual second
+  // level surfaces related settings without making every technical section
+  // compete for attention in one crowded strip.
+  const settingsNavGroups: { key: string; label: string; sections: SettingsSection[] }[] = [
+    { key: 'general', label: t('system'), sections: ['system', 'features'] },
+    { key: 'network', label: t('network_discovery'), sections: ['network'] },
+    { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'lifecycle', 'notifications'] },
+    { key: 'data', label: t('inventory_tools_title'), sections: ['inventory', 'api', 'backup', 'database', 'cmdb', 'debug'] },
+  ]
+  const visibleNavGroups = settingsNavGroups.map((group) => ({
+    ...group,
+    sections: group.sections.filter((section) => settingSections.some((candidate) => candidate.key === section)),
+  })).filter((group) => group.sections.length > 0)
+  const activeNavGroup = visibleNavGroups.find((group) => group.sections.includes(activeSection)) ?? visibleNavGroups[0]
 
   const featureGroups = [
     {
@@ -1674,6 +1699,8 @@ export default function Settings() {
             advanced_view_enabled: checked,
             show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
             show_services_nav: checked ? current.show_services_nav : false,
+            show_applications_nav: checked ? current.show_applications_nav : false,
+            show_vsphere: checked ? current.show_vsphere : false,
             show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
             show_network_topology_nav: checked ? current.show_network_topology_nav : false,
             show_plugin_api: checked ? current.show_plugin_api : false,
@@ -1683,6 +1710,7 @@ export default function Settings() {
             show_tls_checks: checked ? current.show_tls_checks : false,
             show_ping_history: checked ? current.show_ping_history : false,
             show_debug_tools: checked ? current.show_debug_tools : false,
+            show_custom_dashboards: checked ? current.show_custom_dashboards : false,
           }),
         },
         {
@@ -1699,6 +1727,14 @@ export default function Settings() {
           label: t('show_debug_tools'),
           description: t('show_debug_tools_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_debug_tools: checked }),
+        },
+        {
+          key: 'custom-dashboards',
+          checked: current.show_custom_dashboards,
+          disabled: !current.advanced_view_enabled,
+          label: 'Custom dashboards',
+          description: 'Create reusable device filters and save them as dashboard views.',
+          onChange: (checked: boolean) => setSettings({ ...current, show_custom_dashboards: checked }),
         },
       ],
     },
@@ -1754,6 +1790,21 @@ export default function Settings() {
       description: t('feature_category_extensions_hint'),
       items: [
         {
+          key: 'vsphere',
+          checked: current.show_vsphere,
+          disabled: !current.advanced_view_enabled,
+          label: t('vsphere_enable'),
+          description: t('vsphere_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, show_vsphere: checked }),
+        },
+        {
+          key: 'rest-api',
+          checked: current.rest_api_enabled,
+          label: t('api_feature'),
+          description: t('api_feature_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, rest_api_enabled: checked }),
+        },
+        {
           key: 'plugin-api',
           checked: current.show_plugin_api,
           disabled: !current.advanced_view_enabled,
@@ -1804,6 +1855,14 @@ export default function Settings() {
       description: t('feature_category_inventory_hint'),
       items: [
         {
+          key: 'applications',
+          checked: current.show_applications_nav,
+          disabled: !current.advanced_view_enabled,
+          label: t('show_applications_nav'),
+          description: t('show_applications_nav_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, show_applications_nav: checked }),
+        },
+        {
           key: 'services',
           checked: current.show_services_nav,
           disabled: !current.advanced_view_enabled,
@@ -1825,17 +1884,38 @@ export default function Settings() {
 
   return (
     <div className="space-y-6">
-      <div className="flex gap-2 overflow-x-auto rounded-xl border border-border bg-surface p-1">
-        {settingSections.map((section) => (
+      <nav aria-label="Settings areas" className="rounded-xl border border-border bg-surface p-2">
+        <div className="flex gap-1 overflow-x-auto">
+        {visibleNavGroups.map((group) => (
           <button
-            key={section.key}
-            onClick={() => setActiveSection(section.key)}
-            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${activeSection === section.key ? 'bg-primary-dim text-primary' : 'text-text-muted hover:text-text-base hover:bg-surface2'}`}
+            key={group.key}
+            onClick={() => setActiveSection(group.sections[0])}
+            aria-label={`Settings area: ${group.label}`}
+            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${activeNavGroup?.key === group.key ? 'bg-primary-dim text-primary' : 'text-text-muted hover:text-text-base hover:bg-surface2'}`}
           >
-            {section.label}
+            {group.label}
           </button>
         ))}
-      </div>
+        </div>
+        {activeNavGroup && activeNavGroup.sections.length > 1 && (
+          <div className="mt-2 flex gap-1 overflow-x-auto border-t border-border pt-2" aria-label={`${activeNavGroup.label} settings`}>
+            {activeNavGroup.sections.map((sectionKey) => {
+              const section = settingSections.find((candidate) => candidate.key === sectionKey)
+              if (!section) return null
+              return (
+                <button
+                  key={section.key}
+                  onClick={() => setActiveSection(section.key)}
+                  aria-label={`Settings section: ${section.label}`}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${activeSection === section.key ? 'bg-surface2 text-text-base shadow-sm' : 'text-text-subtle hover:bg-surface2 hover:text-text-muted'}`}
+                >
+                  {section.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </nav>
 
       {/* ── SYSTEM ────────────────────────────────────────────────────────── */}
       {activeSection === 'system' && (
@@ -1978,10 +2058,30 @@ export default function Settings() {
           {t('feature_visibility_tab')}
         </h2>
         <div className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold text-text-base mb-1">{t('feature_visibility_title')}</h2>
-            <p className="text-sm text-text-subtle">{t('feature_visibility_description')}</p>
-          </div>
+          <Card className="border-primary/30 bg-primary-dim/20">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div><h2 className="text-lg font-semibold text-text-base">Homelab-first, enterprise when needed</h2><p className="mt-1 max-w-3xl text-sm text-text-subtle">Keep the navigation focused on discovery, devices, notifications and backups. Enable Advanced View only when you need automation, lifecycle controls, integrations, diagnostics or large-environment tooling.</p></div>
+              <ToggleSwitch checked={current.advanced_view_enabled} label={t('advanced_view_enabled')} description="" onChange={(checked) => setSettings({
+                ...current,
+                advanced_view_enabled: checked,
+                show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
+                show_services_nav: checked ? current.show_services_nav : false,
+                show_applications_nav: checked ? current.show_applications_nav : false,
+                show_vsphere: checked ? current.show_vsphere : false,
+                show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
+                show_network_topology_nav: checked ? current.show_network_topology_nav : false,
+                show_plugin_api: checked ? current.show_plugin_api : false,
+                show_passive_discovery: checked ? current.show_passive_discovery : false,
+                show_mdns_discovery: checked ? current.show_mdns_discovery : false,
+                show_ssdp_discovery: checked ? current.show_ssdp_discovery : false,
+                show_tls_checks: checked ? current.show_tls_checks : false,
+                show_ping_history: checked ? current.show_ping_history : false,
+                show_debug_tools: checked ? current.show_debug_tools : false,
+                show_custom_dashboards: checked ? current.show_custom_dashboards : false,
+              })} />
+            </div>
+          </Card>
+          <div><h2 className="text-lg font-semibold text-text-base mb-1">{t('feature_visibility_title')}</h2><p className="text-sm text-text-subtle">{t('feature_visibility_description')}</p></div>
           {featureGroups.map((group) => (
             <Card key={group.id}>
               <div className="mb-4">
@@ -1989,7 +2089,7 @@ export default function Settings() {
                 <p className="mt-1 text-xs text-text-subtle">{group.description}</p>
               </div>
               <div className="grid gap-3 lg:grid-cols-2">
-                {group.items.map((item) => (
+                {group.items.filter((item) => item.key !== 'advanced').map((item) => (
                   <ToggleSwitch
                     key={item.key}
                     checked={item.checked}
@@ -2008,6 +2108,8 @@ export default function Settings() {
         </div>
       </div>
       )}
+
+      {activeSection === 'api' && <ApiTokensCard onManageFeatures={() => setActiveSection('features')} />}
 
       {/* ── DEBUG ─────────────────────────────────────────────────────────── */}
       {activeSection === 'debug' && (
@@ -2028,10 +2130,11 @@ export default function Settings() {
                 <select
                   className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base"
                   value={debugTopic}
-                  onChange={(e) => setDebugTopic(e.target.value as 'all' | 'cmdb' | 'idoit')}
+                  onChange={(e) => setDebugTopic(e.target.value as 'all' | 'cmdb' | 'idoit' | 'vsphere')}
                 >
                   <option value="cmdb">CMDB</option>
                   <option value="idoit">i-doit</option>
+                  <option value="vsphere">VMware / vSphere</option>
                   <option value="all">{t('filter_all')}</option>
                 </select>
               </div>
@@ -3394,6 +3497,8 @@ export default function Settings() {
               )
             ) : (
               <>
+                <section className="rounded-xl border border-border bg-surface2/30 p-4">
+                  <h3 className="mb-4 text-sm font-semibold text-text-base">{t('idoit_connection_settings')}</h3>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_base_url')}</label>
@@ -3402,6 +3507,7 @@ export default function Settings() {
                       onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_base_url: e.target.value })}
                       placeholder="https://idoit.example.com"
                     />
+                    <p className="mt-1 text-xs text-text-subtle">{t('idoit_https_required')}</p>
                   </div>
                   <div>
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_jsonrpc_path')}</label>
@@ -3447,6 +3553,13 @@ export default function Settings() {
                       placeholder={idoitConfig.idoit_basic_password_configured ? t('idoit_basic_password_keep_placeholder') : t('idoit_basic_password_new_placeholder')}
                     />
                   </div>
+                  <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 md:col-span-2">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input className="mt-0.5" type="checkbox" checked={!idoitConfig.idoit_verify_tls}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_verify_tls: !e.target.checked })} />
+                      <span><span className="font-medium">{t('idoit_skip_tls')}</span><span className="mt-1 block text-xs text-text-subtle">{t('idoit_skip_tls_warning')}</span></span>
+                    </label>
+                  </div>
                   <div>
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_timeout_seconds')}</label>
                     <Input
@@ -3474,8 +3587,11 @@ export default function Settings() {
                     />
                   </div>
                 </div>
+                </section>
 
-                <div className="mt-4 grid gap-3">
+                <section className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
+                  <h3 className="mb-4 text-sm font-semibold text-text-base">{t('idoit_sync_rules')}</h3>
+                <div className="grid gap-3">
                   <label className="flex items-center gap-2 text-sm text-text-base">
                     <input
                       type="checkbox"
@@ -3497,10 +3613,11 @@ export default function Settings() {
                     <select
                       className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base"
                       value={idoitConfig.idoit_sync_scope || 'all'}
-                      onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_sync_scope: e.target.value === 'manual' ? 'manual' : 'all' })}
+                      onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_sync_scope: e.target.value === 'manual' ? 'manual' : e.target.value === 'known_sysid' ? 'known_sysid' : 'all' })}
                     >
                       <option value="all">{t('idoit_sync_scope_all')}</option>
                       <option value="manual">{t('idoit_sync_scope_manual')}</option>
+                      <option value="known_sysid">{t('idoit_sync_scope_known_sysid')}</option>
                     </select>
                     <p className="mt-1 text-xs text-text-subtle">{t('idoit_sync_scope_hint')}</p>
                   </div>
@@ -3515,6 +3632,20 @@ export default function Settings() {
                       <option value="create_missing">{t('idoit_create_policy_create_missing')}</option>
                     </select>
                     <p className="mt-1 text-xs text-text-subtle">{t('idoit_create_policy_hint')}</p>
+                  </div>
+                  <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 max-w-2xl">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input
+                        className="mt-0.5"
+                        type="checkbox"
+                        checked={Boolean(idoitConfig.idoit_overwrite_existing)}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_overwrite_existing: e.target.checked })}
+                      />
+                      <span>
+                        <span className="font-medium">{t('idoit_overwrite_existing')}</span>
+                        <span className="mt-1 block text-xs text-text-subtle">{t('idoit_overwrite_existing_hint')}</span>
+                      </span>
+                    </label>
                   </div>
                   <div className="max-w-xs">
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_sync_interval_minutes')}</label>
@@ -3542,6 +3673,7 @@ export default function Settings() {
                     <p className="mt-1 text-xs text-text-subtle">{t('idoit_offline_retire_days_hint')}</p>
                   </div>
                 </div>
+                </section>
 
                 <div className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
                   <div className="mb-4 flex items-start justify-between gap-4">
@@ -3726,6 +3858,22 @@ export default function Settings() {
                   </div>
                 )}
 
+                <section className="mt-4 rounded-xl border border-border bg-surface2/30 p-4 space-y-3">
+                  <h3 className="text-sm font-semibold text-text-base">{t('idoit_application_test')}</h3>
+                  <p className="text-xs text-text-subtle">{t('idoit_application_test_hint')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <input className="flex-1 min-w-48 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base"
+                      aria-label={t('idoit_application_test')} maxLength={255} value={applicationTestTitle}
+                      onChange={e => {setApplicationTestTitle(e.target.value); setApplicationTestResult(null)}} />
+                    <Button variant="outline" loading={applicationTestBusy} disabled={!applicationTestTitle.trim()} onClick={async () => {
+                      setApplicationTestBusy(true); setApplicationTestResult(null)
+                      try {setApplicationTestResult(await idoitApi.testApplication(applicationTestTitle.trim()))}
+                      catch (error) {setApplicationTestResult({error: extractIdoitErrorDetails(error).message})}
+                      finally {setApplicationTestBusy(false)}
+                    }}>{t('idoit_application_test')}</Button>
+                  </div>
+                  {applicationTestResult && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-3 text-xs text-text-muted">{JSON.stringify(applicationTestResult, null, 2)}</pre>}
+                </section>
                 <IdoitExportReviewPanel />
 
                 <div className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">

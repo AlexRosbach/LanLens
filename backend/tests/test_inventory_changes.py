@@ -163,6 +163,53 @@ class InventoryChangeLogTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_filters_inventory_change_category(self):
+        db = self.Session()
+        try:
+            device = Device(mac_address="00:11:22:33:44:55", ip_address="192.0.2.10", hostname="inventory-01")
+            db.add(device)
+            db.commit()
+            db.refresh(device)
+
+            db.add_all([
+                DeviceChangeEvent(
+                    device_id=device.id,
+                    event_type="inventory_finding_changed",
+                    field_name="software/installed_software",
+                    source="lanlens_linux_agent",
+                    created_at=datetime.utcnow(),
+                ),
+                DeviceChangeEvent(
+                    device_id=device.id,
+                    event_type="agent_inventory_received",
+                    source="lanlens_windows_agent",
+                    created_at=datetime.utcnow(),
+                ),
+                DeviceChangeEvent(
+                    device_id=device.id,
+                    event_type="ip_changed",
+                    source="scan",
+                    created_at=datetime.utcnow(),
+                ),
+            ])
+            db.commit()
+
+            rows = list_network_changes(
+                event_type=None,
+                change_category="inventory",
+                device_id=None,
+                source=None,
+                since_hours=None,
+                search=None,
+                limit=100,
+                db=db,
+                _=User(username="admin", password_hash="x"),
+            )
+
+            self.assertEqual({row.event_type for row in rows}, {"inventory_finding_changed", "agent_inventory_received"})
+        finally:
+            db.close()
+
     def test_ignores_whitespace_only_search(self):
         db = self.Session()
         try:

@@ -1,0 +1,118 @@
+{
+  "name": "LanLens - Read devices",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "9a3ceac7-3d8a-4c3b-ad4c-07979374bb6c",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Set the LanLens origin, including its reverse-proxy prefix if used.\n// Example with a prefix: https://inventory.example.test/lanlens\n// Store the API token only in the selected n8n Header Auth credential.\nconst baseUrl = 'https://lanlens.example.test';\nif (!/^https?:\\/\\/[^\\s?#]+$/.test(baseUrl) || /\\/\\/[^/]*@/.test(baseUrl)) {\n  throw new Error('Set baseUrl to an HTTP(S) URL without credentials, query, or fragment.');\n}\nreturn [{ json: { baseUrl: baseUrl.replace(/\\/+$/, '') } }];"
+      },
+      "id": "71c2a382-df84-4bac-8d5d-d4893edc1dd8",
+      "name": "Configure LanLens",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/devices' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "c68601b5-a828-4fd1-9f58-7fcb7d15cc30",
+      "name": "Read devices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json;\nif (!body || !Array.isArray(body.items)) throw new Error('Expected LanLens devices response with an items array.');\nconst devices = new Map();\nfor (const item of body.items) {\n  if (!item || !Number.isInteger(item.id)) throw new Error('Device has no valid numeric id.');\n  devices.set(item.id, item);\n}\n// /api/devices is not paginated. total is a global active-device statistic,\n// not a filtered-page count; do not loop using that value.\nreturn [...devices.values()].map(item => ({ json: item }));"
+      },
+      "id": "31fb575a-2ec1-42a2-8fbc-a2e45dadc040",
+      "name": "Output devices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure LanLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure LanLens": {
+      "main": [
+        [
+          {
+            "node": "Read devices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read devices": {
+      "main": [
+        [
+          {
+            "node": "Output devices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

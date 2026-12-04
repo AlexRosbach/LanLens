@@ -130,6 +130,9 @@ def synchronize(
     except Exception as exc:
         from ..services.dns_names import _set_setting
         logger.warning("AXFR synchronization failed: %s", exc)
+        # The failed AXFR transaction may be unusable (for example after a
+        # uniqueness error). Roll it back before persisting diagnostics.
+        db.rollback()
         _set_setting(db, "axfr_dns_last_error", _safe_error(exc))
         db.commit()
         raise HTTPException(status_code=502, detail=_safe_error(exc))

@@ -1,0 +1,153 @@
+{
+  "name": "LanLens - Applications missing from i-doit catalog",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "55a1e36a-b71c-4cf7-b0bd-84caada355fa",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Set the LanLens origin, including its reverse-proxy prefix if used.\n// Example with a prefix: https://inventory.example.test/lanlens\n// Store the API token only in the selected n8n Header Auth credential.\nconst baseUrl = 'https://lanlens.example.test';\nif (!/^https?:\\/\\/[^\\s?#]+$/.test(baseUrl) || /\\/\\/[^/]*@/.test(baseUrl)) {\n  throw new Error('Set baseUrl to an HTTP(S) URL without credentials, query, or fragment.');\n}\nreturn [{ json: { baseUrl: baseUrl.replace(/\\/+$/, '') } }];"
+      },
+      "id": "1454cbfd-04b7-4bb2-b409-03524ae40af0",
+      "name": "Configure LanLens",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configure LanLens').first().json.baseUrl + '/api/inventory/applications' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $pageCount * 100 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !Array.isArray($response.body.products) || !Number.isInteger($response.body.total) || $response.body.products.length === 0 || ($pageCount - 1) * 100 + $response.body.products.length >= $response.body.total }}",
+              "limitPagesFetched": false,
+              "requestInterval": 250
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "catalog_status",
+              "value": "missing"
+            },
+            {
+              "name": "group_by",
+              "value": "application"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "e36dcb5f-8458-4ad7-a993-f1a98b26b99f",
+      "name": "Read all missing catalog products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": false,
+      "notes": "Select your n8n Header Auth credential. Do not put a token in this node or in Configure LanLens.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pages = $input.all().map(item => item.json);\nif (!pages.length) throw new Error('No application response was returned.');\nlet expected = null;\nconst products = new Map();\nfor (const page of pages) {\n  if (!page || !Array.isArray(page.products) || !Number.isInteger(page.total) || page.total < 0) {\n    throw new Error('Expected a products array and a nonnegative integer total on every page.');\n  }\n  if (expected === null) expected = page.total;\n  if (page.total !== expected) throw new Error('Application total changed during pagination; rerun the workflow.');\n  for (const product of page.products) {\n    if (!product || typeof product.id !== 'string' || !product.id || product.catalog_status !== 'missing') {\n      throw new Error('Unexpected product identity or catalog status in the missing-catalog response.');\n    }\n    products.set(product.id, product);\n  }\n}\nif (products.size !== expected) {\n  throw new Error(`Incomplete application result: ${products.size} unique products received, ${expected} expected. Rerun after inventory stops changing.`);\n}\nreturn [...products.values()].map(product => ({ json: product }));"
+      },
+      "id": "ceebde66-070e-467b-b23b-8b606d2dbee7",
+      "name": "Validate and output products",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure LanLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure LanLens": {
+      "main": [
+        [
+          {
+            "node": "Read all missing catalog products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read all missing catalog products": {
+      "main": [
+        [
+          {
+            "node": "Validate and output products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

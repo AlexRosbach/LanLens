@@ -103,7 +103,7 @@ For built-in HTTPS in host-network deployments, open **Settings → System → H
 
 ### Optional Advanced View
 
-LanLens keeps expert modules hidden by default. Enable **Settings → Features → Advanced View** when the installation needs CMDB/i-doit, Services, DHCP Monitor, Network Topology, TLS checks, ping history, Scan Nodes, SNMP, passive discovery, debug tools or build metadata.
+LanLens keeps expert modules hidden by default. Open **Settings → System → Features & advanced** and enable **Advanced View** when the installation needs CMDB/i-doit, Services, Applications, Custom Dashboards, VMware vSphere, DHCP Monitor, Network Topology, TLS checks, ping history, Scan Nodes, SNMP, passive discovery, debug tools or build metadata. Settings are grouped into primary areas, with the related sections shown in a contextual second row.
 
 ---
 
@@ -596,7 +596,7 @@ External reverse proxies remain the better central TLS option when the deploymen
 
 ### Advanced View
 
-The default UI is intended to stay approachable for home-network users. Advanced operational features are grouped behind **Settings → Features**. Advanced View is the master switch for expert modules; individual feature switches then control CMDB/i-doit, Services, DHCP Monitor, Plugin API, passive discovery, TLS certificate checks, ping history, operator debug tools and internal build metadata. When disabled, LanLens hides the related UI surfaces, rejects the related authenticated API calls and stops matching background jobs, while keeping stored settings and historical data intact.
+The default UI is intended to stay approachable for home-network users. Advanced operational features are grouped behind **Settings → System → Features & advanced**. Advanced View is the master switch for expert modules; individual feature switches then control CMDB/i-doit, Services, DHCP Monitor, Plugin API, passive discovery, TLS certificate checks, ping history, operator debug tools and internal build metadata. When disabled, LanLens hides the related UI surfaces, rejects the related authenticated API calls and stops matching background jobs, while keeping stored settings and historical data intact.
 
 ### Network Changes
 
@@ -614,7 +614,7 @@ LanLens forwards browser-visible UI failures to the backend log stream so operat
 
 ### Passive Multicast Discovery
 
-Passive discovery is an opt-in expert module. Enable **Advanced View**, **Plugin API** and **Multicast protocol discovery** under **Settings → Features**, then use **Settings → Network Discovery → Multicast protocols** to run a manual capture or schedule background captures. The same settings card controls the background interval in minutes and the capture duration in seconds; the manual capture button uses that configured duration too.
+Passive discovery is an opt-in expert module. Enable **Advanced View**, **Plugin API** and **Multicast protocol discovery** under **Settings → System → Features & advanced**, then use **Settings → Network Discovery → Multicast protocols** to run a manual capture or schedule background captures. The same settings card controls the background interval in minutes and the capture duration in seconds; the manual capture button uses that configured duration too.
 
 LanLens stores visible mDNS, SSDP/UPnP, LLDP, CDP, STP/RSTP and generic IPv4 multicast observations. Recognized control-plane traffic such as OSPF, VRRP and HSRP is labelled explicitly; other multicast packets are still stored with source/destination addresses plus UDP ports when visible. LLDP/CDP frames are captured with the multicast/passive-discovery module and parsed for neighbor identity, advertised port and device capabilities. STP/RSTP BPDUs are parsed for root bridge, bridge ID, port ID, path cost and timing values. OSPF hello packets are parsed for router ID, area, DR/BDR and neighbor router IDs. Repeated observations with the same protocol, source, destination and service identity update their latest seen timestamp instead of filling per-device lists with duplicate rows. mDNS deduplication groups recurring packets by source and advertised service type or local host name, so a device does not get duplicate-looking rows just because the mDNS question, answer or summary text changed between packets. Generic multicast deduplication intentionally ignores ephemeral source-port churn and changing MAC metadata when the source, multicast group and destination port are the same. Per-device discovery tables show unique observations that can be linked to the device's current IP, MAC address or recorded IP history. Click an observation row to inspect parsed details and the raw captured payload.
 
@@ -632,7 +632,7 @@ than guessing green, yellow or red. No packet payload is persisted.
 
 ![Sophos Security Heartbeat presence on a device](screenshots/lanlens-sophos-heartbeat.png)
 
-The optional **Network Topology** page appears only when **Settings -> Features -> Network Topology** is enabled together with Advanced View. It renders the existing topology API as a read-only map, shows SNMP port/VLAN context from learned endpoint data, filters by segment, device class, relationship type or VLAN, and keeps compact neighbor, relationship-evidence and recent-change panels beside the selected device. The selected relationship panel explains the peer, evidence type, VLAN, interface alias and last-seen context when those values are available. The map can be dragged, zoomed with the mouse wheel and adjusted through inline zoom/reset controls. This is useful today when LanLens has either SNMP bridge-table data, passive LLDP/CDP/STP/OSPF observations or manually/scan-created host relationships; environments without those signals still show discovered devices but have fewer useful edges.
+The optional **Network Topology** page appears only when **Settings → System → Features & advanced → Network Topology** is enabled together with Advanced View. It renders the existing topology API as a read-only map, shows SNMP port/VLAN context from learned endpoint data, filters by segment, device class, relationship type or VLAN, and keeps compact neighbor, relationship-evidence and recent-change panels beside the selected device. The selected relationship panel explains the peer, evidence type, VLAN, interface alias and last-seen context when those values are available. The map can be dragged, zoomed with the mouse wheel and adjusted through inline zoom/reset controls. This is useful today when LanLens has either SNMP bridge-table data, passive LLDP/CDP/STP/OSPF observations or manually/scan-created host relationships; environments without those signals still show discovered devices but have fewer useful edges.
 
 ![LanLens network topology map](screenshots/lanlens-network-topology.png)
 
@@ -883,7 +883,7 @@ In the Device Detail page, expand the **Deep Scan** card:
 For Windows systems that cannot or should not accept inbound WinRM connections,
 open **Deep Scan → Windows Agent**. Create an installation token, choose an
 expiry (or **Never expires**), enter the public HTTPS URL of LanLens and choose
-the reporting interval. LanLens shows a one-time, administrator PowerShell
+an interval or weekday/time reporting plan. LanLens shows a one-time, administrator PowerShell
 command containing that token.
 
 The command downloads the small agent source from the selected LanLens instance,
@@ -895,16 +895,72 @@ therefore inventory endpoints outside the local LAN as long as they can reach
 the configured URL.
 
 Installation tokens are stored as hashes, are shown only at creation time, and
-can be revoked from the same tab. Each enrolled service receives its own
-replacement-safe credential and monotonically increasing report sequence;
-LanLens rejects revoked credentials and replayed reports. Use HTTPS with a
-valid certificate and revoke a token after a limited rollout.
+can be revoked from the same tab. Choose a reusable token for a staged Windows
+and Linux fleet rollout: it can enroll multiple endpoints until its selected
+expiry (including one year or no expiry) and shows its registration count.
+Revoking a reusable token stops only future registrations; installed agents stay
+active and can be disabled individually. Single-use tokens keep the safer
+one-endpoint default and revoke their associated agent. Each enrolled service
+receives its own replacement-safe credential and monotonically increasing report
+sequence; LanLens rejects revoked credentials and replayed reports. Use HTTPS
+with a valid certificate, or an explicitly selected per-integration certificate exception where the integration exposes one. The i-doit exception remains HTTPS-only and is documented in [i-doit HTTPS and matching](idoit-https-and-matching.md). A token's
+expiry prevents new enrollment and does not disable an already enrolled agent.
+
+Each new installation reports once immediately. Later reports follow the saved
+schedule. Centrally managed settings and update requests are polled about every
+minute without forcing additional inventory reports.
+Ordinary installer reruns update or repair an active installation while retaining
+the saved identity and report sequence. The tray companion provides Status,
+Settings and Logs, manual sync, local/central schedule ownership and an elevated
+target-server change flow with a fresh registration token. Standard-user
+schedule/sync/log operations do not expose service credentials. See the lifecycle
+guide for upgrade, uninstall and local logs.
+
+**Device → Deep Scan → Agent updates** shows installed/available builds and lets
+an operator request the verified package shipped by the configured LanLens
+server. Managed updates preserve registration/settings, verify fixed file
+hashes and attempt rollback if installation fails. Older agents need one local
+installer rerun to gain this management channel. See [agent updates](agent-updates.md).
 
 During i-doit synchronization, LanLens resolves each discovered software title
 against an existing `C__OBJTYPE__APPLICATION` object and writes the detected
 version to the host's `C__CATG__APPLICATION.assigned_version` assignment. Just
 like OS reconciliation, an ambiguous or missing match is not guessed; choose
 the `create_missing` policy or create the application object in i-doit first.
+
+### Outbound Linux agent
+
+**Deep Scan → Linux Agent** generates the root/sudo installation command. The
+systemd service uses outbound HTTPS with normal certificate verification and
+rejects redirects during enrollment and reporting. It persists the enrolled MAC
+instead of choosing a new identity when interface order changes. Existing
+installations without a saved MAC recover their identity through the
+authenticated server identity endpoint before submitting inventory.
+
+The agent collects local OS, hardware, software, services and available
+Docker/Podman, Proxmox VM/LXC, libvirt and Kubernetes inventory. Docker images
+used by local containers are also exposed as Applications, using their image
+name and tag/digest as the application and version. Optional
+collectors run only when their tools are installed; command duration and output
+are bounded. Hypervisor guest identity observations use the same host-linking
+logic as SSH Deep Scan. Missing tools or failed observations do not delete stored
+inventory. Kubernetes observations are limited to pod/container identity and
+image information; secrets and environment values are not collected.
+
+Interval or weekday/time plans can be managed locally or centrally. Use
+`lanlens-agent status` for nonsecret service/last/next/version information,
+`sudo lanlens-agent settings` for the interactive server/schedule wizard,
+`sudo lanlens-agent sync --wait` to request inventory and wait for its result,
+and `sudo lanlens-agent logs --follow` to follow diagnostics. The wizard masks
+new tokens, confirms the draft before saving and preserves the existing
+configuration if switching servers fails. Manual sync does not restart the
+daemon. Service events also go to the journal and rotated local logs.
+
+Linux supports the same central update action as Windows. A dedicated fixed
+systemd update unit verifies and installs the package, checks the replacement
+service and restores the previous files when needed. The 60-second control poll
+runs independently of the inventory schedule. See the [Linux guide](linux-agent.md)
+and [agent update guide](agent-updates.md) for permissions, status and recovery.
 
 ### Finding types
 
@@ -1043,7 +1099,7 @@ Security and operational boundaries:
   immediately. Installation-specific category validation failures are recorded
   as per-category warnings while accepted object/category changes remain
   synchronized.
-- The optional **Settings → Debug** tab appears when **Debug tools** is enabled in **Settings → Features**. It can filter persistent troubleshooting logs by topic (`CMDB`, `i-doit` or all), text such as CMDB IDs/object IDs/hostnames and level (`Error`, `Warning`, `Info`, `Debug`, `Trace`) so failed sync attempts can be inspected without opening container logs.
+- The optional **Settings → Inventory tools → Debug** section appears when **Debug tools** is enabled in **Settings → System → Features & advanced**. It can filter persistent troubleshooting logs by topic (`CMDB`, `i-doit` or all), text such as CMDB IDs/object IDs/hostnames and level (`Error`, `Warning`, `Info`, `Debug`, `Trace`) so failed sync attempts can be inspected without opening container logs.
 - In `match_only` mode, LanLens still searches for an existing i-doit object before skipping. It uses stable identity hints in this order of confidence: stored object ID, manually stored i-doit SYSID, CMDB/inventory ID, MAC address, IP address, hostname and exact object title. Manual SYSID values are also matched when the i-doit tenant stores them in Accounting/Inventory fields together with a CMDB ID. If direct searches return no object, LanLens falls back to a bounded object-list scan and verifies the real SYSID, Accounting/Inventory, network-port MAC, IP or hostname categories before linking. The device detail page includes **Test SYSID** so operators can verify `SYSID -> object id` visibility before running a sync. Only unmatched devices stay in `match_required`; the policy only prevents creating new objects.
 
 Default i-doit JSON-RPC field mapping writes the LanLens values that have reliable standard-category targets. In **Settings → CMDB → i-doit**, the visual field mapping editor is collapsed by default because larger category mappings can be noisy; expand it only when target fields need to be adjusted.
