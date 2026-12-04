@@ -32,7 +32,7 @@ FROM python:3.12-slim
 # pip vendors an old setuptools subset (CVE-2025-47273); neither pip nor its
 # ensurepip bootstrap is needed at runtime. Keep application dependencies installed.
 COPY backend/requirements.txt /tmp/requirements.txt
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     nginx \
     nmap \
     iputils-ping \
