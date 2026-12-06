@@ -26,6 +26,7 @@ from .notification import send_smtp_for_notification, send_telegram_for_notifica
 from .scan_targets import parse_additional_scan_targets, routed_target_address_count
 from .settings_helpers import get_scan_interval_minutes
 from .dns_names import record_dns_name
+from .hostname_authority import apply_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -969,10 +970,11 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
                 record_device_ip_history(db, existing, ip, seen_at)
                 record_ping_sample(db, existing.id, True, latency_by_ip.get(ip), "scan", seen_at)
                 if hostname:
-                    existing.hostname = hostname
+                    hostname_changed = apply_hostname(db, existing, hostname, "dns")
                     if _setting_enabled(db, "dns_names_enabled"):
                         record_dns_name(db, existing, hostname, "PTR", "reverse_dns", address=ip)
-                    _record_change(db, existing.id, "hostname_changed", "hostname", previous_hostname, hostname, "scan")
+                    if hostname_changed:
+                        _record_change(db, existing.id, "hostname_changed", "hostname", previous_hostname, hostname, "scan")
 
         # Mark absent devices as offline only after a grace period.
         # A single missed ARP reply should not immediately flip stable devices offline.
@@ -1032,7 +1034,17 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
         _scan_running = False
 
 
+_notification_delivery_lock = asyncio.Lock()
+
+
 async def _send_notification_deliveries(db: Session) -> None:
+    if _notification_delivery_lock.locked():
+        return
+    async with _notification_delivery_lock:
+        await _deliver_pending_notifications(db)
+
+
+async def _deliver_pending_notifications(db: Session) -> None:
     """Send configured external deliveries for unsent new-device notifications.
 
     Only query rows for channels that are currently enabled. Otherwise disabled
@@ -1078,14 +1090,20 @@ async def _send_notification_deliveries(db: Session) -> None:
         "telegram": {
             "new_device": channel_rule_enabled("telegram_notify_new_device", "notify_on_new_device", "true"),
             **network_change_channel_rules("telegram"),
+            "system_error": channel_rule_enabled("telegram_notify_system_error", "notify_on_system_error"),
+            "idoit_incomplete": channel_rule_enabled("telegram_notify_idoit_incomplete", "notify_on_idoit_incomplete"),
         },
         "webhook": {
             "new_device": channel_rule_enabled("webhook_notify_new_device", "notify_on_new_device", "true"),
             **network_change_channel_rules("webhook"),
+            "system_error": channel_rule_enabled("webhook_notify_system_error", "notify_on_system_error"),
+            "idoit_incomplete": channel_rule_enabled("webhook_notify_idoit_incomplete", "notify_on_idoit_incomplete"),
         },
         "smtp": {
             "new_device": channel_rule_enabled("smtp_notify_new_device", "notify_on_new_device", "true"),
             **network_change_channel_rules("smtp"),
+            "system_error": channel_rule_enabled("smtp_notify_system_error", "notify_on_system_error"),
+            "idoit_incomplete": channel_rule_enabled("smtp_notify_idoit_incomplete", "notify_on_idoit_incomplete"),
         },
     }
 

@@ -29,6 +29,21 @@ class User(Base):
     device_views = relationship("DeviceView", back_populates="user", cascade="all, delete-orphan")
 
 
+class RestApiToken(Base):
+    __tablename__ = "rest_api_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(128), nullable=False)
+    token_prefix = Column(String(32), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    scopes_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+
 class Device(Base):
     __tablename__ = "devices"
 
@@ -149,7 +164,7 @@ class DeviceDnsName(Base):
     """A DNS or discovery name observed for a device."""
     __tablename__ = "device_dns_names"
     __table_args__ = (
-        UniqueConstraint("device_id", "name", "record_type", "source", name="uq_device_dns_name_source"),
+        UniqueConstraint("device_id", "name", "record_type", "source", "address", name="uq_device_dns_name_source_address"),
         Index("ix_device_dns_names_name", "name"),
         Index("ix_device_dns_names_device", "device_id"),
     )
@@ -506,6 +521,32 @@ class IdoitDeviceSync(Base):
     device = relationship("Device", back_populates="idoit_sync")
 
 
+class IdoitApplicationCatalog(Base):
+    """Last observed, target-scoped catalog match for an installed product title."""
+    __tablename__ = "idoit_application_catalog"
+
+    name_key = Column(String(64), primary_key=True)
+    name = Column(String(255), nullable=False)
+    source_fingerprint = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, default="unknown")
+    object_id = Column(String(64), nullable=True)
+    checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class IdoitApplicationAssignment(Base):
+    """An individual application/version outcome, never the device-wide result."""
+    __tablename__ = "idoit_application_assignments"
+
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    application_key = Column(String(64), primary_key=True)
+    version_key = Column(String(64), primary_key=True)
+    source_fingerprint = Column(String(64), nullable=False)
+    device_object_id = Column(String(64), nullable=False)
+    application_object_id = Column(String(64), nullable=True)
+    status = Column(String(16), nullable=False, default="unknown")
+    checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class IdoitSyncLog(Base):
     """Audit log for i-doit dry-runs and sync attempts."""
     __tablename__ = "idoit_sync_logs"
@@ -655,6 +696,33 @@ class DeviceView(Base):
     device = relationship("Device", back_populates="device_views")
 
 
+class SavedDeviceQuery(Base):
+    """A reusable, operator-defined filter over the device inventory."""
+    __tablename__ = "saved_device_queries"
+    __table_args__ = (Index("ix_saved_device_queries_name", "name"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    filters_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CustomDashboard(Base):
+    """A saved dashboard backed by a device-filter query."""
+    __tablename__ = "custom_dashboards"
+    __table_args__ = (Index("ix_custom_dashboards_name", "name"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    filters_json = Column(Text, nullable=False, default="[]")
+    columns_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class Segment(Base):
     __tablename__ = "segments"
 
@@ -744,13 +812,15 @@ class DeepScanFinding(Base):
 
 
 class AgentEnrollmentToken(Base):
-    """Revocable installation token for the outbound Windows inventory agent."""
+    """Revocable installation token for outbound Windows and Linux inventory agents."""
     __tablename__ = "agent_enrollment_tokens"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(128), nullable=False)
     token_hash = Column(String(64), nullable=False, unique=True)
     expires_at = Column(DateTime, nullable=True)  # null intentionally means no expiry
+    reusable = Column(Boolean, default=False, nullable=False, server_default=false())
+    usage_count = Column(Integer, default=0, nullable=False, server_default="0")
     revoked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_used_at = Column(DateTime, nullable=True)
@@ -771,6 +841,32 @@ class WindowsAgent(Base):
     device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, unique=True)
     enrollment_token_id = Column(Integer, ForeignKey("agent_enrollment_tokens.id", ondelete="SET NULL"), nullable=True)
     secret_hash = Column(String(64), nullable=False)
+    platform = Column(String(16), nullable=True)  # legacy identities bind on their next valid report
+    desired_report_interval_minutes = Column(Integer, default=60, nullable=False, server_default="60")
+    # interval: every N minutes; weekly: selected local weekdays at a local time.
+    desired_schedule_mode = Column(String(16), default="interval", nullable=False, server_default="interval")
+    desired_schedule_days = Column(String(32), nullable=True)
+    desired_schedule_time = Column(String(5), nullable=True)
+    # Last schedule reported by the endpoint. Null means a legacy agent has not
+    # advertised local control yet; desired_* remains the central schedule.
+    schedule_owner = Column(String(16), nullable=True)
+    effective_report_interval_minutes = Column(Integer, nullable=True)
+    effective_schedule_mode = Column(String(16), nullable=True)
+    effective_schedule_days = Column(String(32), nullable=True)
+    effective_schedule_time = Column(String(5), nullable=True)
+    schedule_timezone = Column(String(128), nullable=True)
+    agent_version = Column(String(64), nullable=True)
+    agent_build = Column(String(128), nullable=True)
+    agent_release_id = Column(String(64), nullable=True)
+    update_capable = Column(Boolean, default=False, nullable=False, server_default=false())
+    update_request_id = Column(String(32), nullable=True)
+    update_release_id = Column(String(64), nullable=True)
+    update_version = Column(String(64), nullable=True)
+    update_build = Column(String(128), nullable=True)
+    update_status = Column(String(16), nullable=True)
+    update_error_code = Column(String(32), nullable=True)
+    update_requested_at = Column(DateTime, nullable=True)
+    update_updated_at = Column(DateTime, nullable=True)
     last_sequence = Column(Integer, default=0, nullable=False)
     last_seen_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
@@ -812,3 +908,61 @@ class DeviceHostRelationship(Base):
 
     child_device = relationship("Device", foreign_keys=[child_device_id], back_populates="child_relationships")
     host_device = relationship("Device", foreign_keys=[host_device_id], back_populates="host_relationships")
+
+
+class VsphereConnection(Base):
+    """Single optional vCenter integration, separate from exported settings."""
+    __tablename__ = "vsphere_connections"
+
+    id = Column(Integer, primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    endpoint = Column(String(512), nullable=False, default="")
+    username = Column(String(255), nullable=False, default="")
+    encrypted_secret = Column(Text, nullable=False, default="")
+    revision = Column(Integer, nullable=False, default=0)
+    verify_tls = Column(Boolean, nullable=False, default=True, server_default="1")
+    writeback_sysid = Column(Boolean, nullable=False, default=False, server_default="0")
+    sysid_field_key = Column(Integer, nullable=True)
+    read_sysid = Column(Boolean, nullable=False, default=False, server_default="0")
+    custom_attribute_read_method = Column(String(16), nullable=False, default="vi_json", server_default="vi_json")
+    attribute_mappings_json = Column(Text, nullable=True)
+    device_field_mappings_json = Column(Text, nullable=True)
+    visible_fields_json = Column(Text, nullable=True)
+    auto_scan_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
+    scan_interval_minutes = Column(Integer, nullable=False, default=60, server_default="60")
+    scan_schedule_mode = Column(String(16), nullable=False, default="interval", server_default="interval")
+    scan_schedule_days = Column(String(32), nullable=True)
+    scan_schedule_time = Column(String(5), nullable=True)
+    scan_schedule_anchor_at = Column(DateTime, nullable=True)
+    last_scan_attempt_at = Column(DateTime, nullable=True)
+    last_discovery_at = Column(DateTime, nullable=True)
+
+
+class VsphereInventoryObject(Base):
+    """Last observed vCenter inventory; never represents a synthetic device."""
+    __tablename__ = "vsphere_inventory_objects"
+    __table_args__ = (UniqueConstraint("connection_id", "kind", "external_id"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    connection_id = Column(Integer, ForeignKey("vsphere_connections.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(16), nullable=False)
+    external_id = Column(String(128), nullable=False)
+    instance_uuid = Column(String(64), nullable=True)
+    name = Column(String(255), nullable=False)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
+    metadata_json = Column(Text, nullable=False, default="{}")
+    match_status = Column(String(32), nullable=False)
+    observed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class VsphereDebugLog(Base):
+    """Bounded, credential-free VMware operation diagnostics."""
+    __tablename__ = "vsphere_debug_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
+    mode = Column(String(32), nullable=False)
+    level = Column(String(16), nullable=False)
+    message = Column(String(512), nullable=False)
+    details_json = Column(Text, nullable=False, default="{}")

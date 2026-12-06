@@ -1,5 +1,160 @@
 # Changelog
 
+User-facing changes are grouped by release. Changes in 1.7.0 are compared with
+[the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
+
+## 1.7.0 — Build 20261206.0002
+
+### New: Applications inventory and i-doit catalog visibility
+
+- Browse installed applications across the inventory, group them by application
+  or device, and drill down to individual versions and installations.
+- Expand an application row inline to see the installed device, version,
+  architecture and i-doit outcome directly.
+- Combine application, publisher, version, architecture, device, device-class
+  and collection-source filters.
+- See whether an application exists in the configured i-doit catalog, filter by
+  catalog status, and refresh the catalog comparison without creating objects
+  or synchronizing device assignments. Catalog membership and successful device
+  synchronization are shown separately.
+- Use application catalog status in saved Custom Dashboard filters and columns,
+  and retrieve the same information through the REST API.
+
+### New: Linux Agent and central agent updates
+
+- Install a Linux outbound inventory agent for software, operating system,
+  hardware and supported container/virtualization inventory over HTTPS.
+- Discover Docker container images in Linux agent software inventory, so
+  containerized applications appear in Applications with image name and tag.
+- Manage Linux agent settings, server connection, synchronization and logs from
+  the CLI; choose intervals or weekdays and a time.
+- Allow a self-signed LanLens certificate explicitly and per server origin for
+  Linux agent installation, reporting, settings polling and managed updates.
+- Roll out Windows and Linux agents with reusable installation tokens, choose a
+  one-year or no expiry, see usage counts and revoke tokens without disrupting
+  agents that are already enrolled.
+- Disable an individual Windows or Linux agent from **Device → Deep Scan →
+  Disable agent**. Stored inventory and other agents are kept; reusable tokens
+  created before the revocation cannot restore the same device, so recovery
+  uses a fresh installation token.
+- Request Windows and Linux agent updates per device from LanLens. View the
+  installed/available version and update progress. Updates preserve registration
+  and settings, verify package contents and support rollback after a failed
+  installation.
+
+### Improved: Windows Agent management
+
+- Manage the existing Windows Agent from native tray **Status**, **Settings**
+  and **Logs** views, with connection testing and manual synchronization.
+- Change the target server, choose local or central schedule management and use
+  interval or weekday/time schedules. Server changes preserve the working
+  registration until the replacement connection has been saved successfully.
+- See the agent's reported schedule and owner in LanLens. Locally managed
+  schedules are clearly identified.
+- Rerun the installer to update or repair an existing installation, and remove
+  the agent through Windows Settings.
+
+### New: VMware discovery
+
+- Discover vCenter and standalone ESXi hosts, virtual machines, virtual disks,
+  custom attributes and vCenter tag categories without guest credentials.
+- Match VMware observations to existing devices conservatively; conflicting
+  identities remain separate from confirmed device associations.
+- Prefer valid VMware CPU, memory and disk data while retaining guest inventory
+  as fallback and exposing the original collection sources.
+- Map selected custom attributes and tag categories into documentation fields.
+  Optionally import or write an i-doit SYSID through a selected custom attribute.
+- Schedule VMware discovery by interval or weekdays/time.
+
+### Improved: i-doit integration
+
+- Require HTTPS for every authenticated i-doit request; plain HTTP is rejected
+  before credentials are sent. Certificate and hostname verification is on by
+  default. Isolated installations with a self-signed certificate can opt in to
+  **Settings → CMDB → i-doit → Connection → Skip TLS certificate verification
+  (insecure)**, which applies to the i-doit connection only.
+- Reconcile application assignments by application object and update the
+  observed version instead of adding a duplicate assignment on every sync.
+- Optionally let LanLens take over duplicate matching inventory rows, including
+  manually maintained ones, by updating one stable row instead of skipping the
+  entry as ambiguous. Other rows are kept.
+- Establish missing per-application evidence once for unchanged devices, so
+  earlier successful syncs no longer leave catalog and assignment states
+  permanently unknown.
+- Reorganize the i-doit and VMware settings into focused sections.
+
+### New: saved Custom Dashboards
+
+- Create reusable device filters and saved dashboards with selected columns,
+  application filters, i-doit SYSIDs and up to 5,000 results.
+- Find devices by application catalog membership and retrieve saved views through
+  the REST API for integrations such as n8n.
+
+### Improved: REST API and integrations
+
+- Generate named integration tokens in **Settings → API & integrations**, choose
+  an expiry and permissions, view last use, and revoke individual tokens.
+- Enable or disable external token access under **Settings → Features**.
+- Read inventory through scoped API tokens; grant scan-trigger permission
+  separately when an automation needs to start an existing scan workflow.
+- Discover supported integration calls, parameters and JSON response schemas.
+- Add REST API and n8n guides, complete call references, expected JSON responses,
+  error handling, pagination and importable workflow examples to the Wiki.
+
+### Fixes and usability
+
+- Export the full accepted software inventory to i-doit instead of silently
+  stopping after the first 500 application/version assignments.
+- Preserve the last software observation when collection fails or exceeds the
+  accepted inventory limits.
+- Distinguish skipped, partial and failed i-doit synchronization. Intentional
+  skips have neutral styling, warnings are amber and actual errors remain red.
+- Keep VMware CPU assignments stable across virtual CPU changes, merge compatible
+  software aliases and match container images without creating catalog objects.
+- Name container applications correctly when an image reference contains both a
+  tag and a digest, keep registry ports, and render single-container JSON
+  observations like arrays and JSON Lines.
+- Fix AXFR synchronization for devices with several DNS addresses. Each A, AAAA
+  or PTR address is kept as its own observation instead of failing the sync
+  with a database uniqueness error (#144).
+- Keep a device's displayed name stable when DNS returns several names. A
+  linked VMware VM name, an active inventory agent or a successful WinRM deep
+  scan takes precedence over reverse-DNS and scan names; DNS names remain
+  available as evidence.
+- Mark several selected dashboard devices as no longer new in one step.
+- Show agent inventory reports and detailed inventory findings in a dedicated
+  **Inventory changes** category in Changes and in the audit export filter.
+- Apply current operating-system security updates to the LanLens and MCP
+  container images during the build.
+- Apply agent schedule changes reliably, handle daylight-saving transitions,
+  preserve enrollment identity and harden installation permissions and recovery.
+- Keep VMware schedules across restarts, retire obsolete automatically managed
+  host links and retain support for older endpoints through SOAP compatibility.
+- Validate dashboard filters by field type, preserve exact/literal text matching,
+  handle empty values consistently and normalize editor date input to UTC.
+- Keep routine settings focused, with advanced modules enabled under Features.
+- Group Settings into four primary areas with contextual sub-navigation, so
+  operational, lifecycle, integration and diagnostic controls stay reachable
+  without competing in one crowded strip.
+
+### Upgrade notes
+
+- Keep the persistent data volume and back it up before replacing the container.
+  Database migrations run automatically on startup. On SQLite, the DNS-name
+  table is rebuilt once to support several addresses per AXFR name.
+- i-doit connections must use an `https://` URL. Prefer a trusted certificate;
+  use the i-doit-only option to skip certificate verification only for an
+  isolated installation with a self-signed certificate.
+- Windows agents installed from an older release need one local installer run
+  before they can receive subsequent updates from LanLens. Active registration
+  and inventory are retained. The Linux Agent is new in this release.
+- Enable Applications, Custom Dashboards, VMware and the REST API as needed in
+  Features. Existing environment-based API token configuration remains supported;
+  the REST API feature switch also controls that token's access.
+- Switching preferred hardware to VMware does not guess which old guest memory
+  or disk entries can be deleted from i-doit. Review existing category rows when
+  changing sources.
+
 ## 1.6.1 — Build 20261123.0004
 
 - Added outbound Windows inventory-agent enrolment with revocable, expiry-controlled installation tokens and an admin PowerShell installer generated in Deep Scan settings.
@@ -7,11 +162,7 @@
 - Improved i-doit operating-system reconciliation against existing OS objects and corrected exported drive capacities to GB.
 - Synchronize discovered software as versioned assignments to existing i-doit Application objects.
 
-All notable changes to this project should be documented in this file.
-
-## Unreleased
-
-### 1.6.1
+### Additional changes
 
 - Improved i-doit OS-object matching for harmless vendor, Linux/LTS, edition
   and point-release title differences while refusing ambiguous matches. Drive
@@ -72,7 +223,7 @@ All notable changes to this project should be documented in this file.
   1.6.1 workflows. The MCP companion adds only MIT- and Apache-2.0-licensed
   runtime dependencies, documented in the third-party notices.
 
-### 1.6.0
+## 1.6.0
 
 ### New Features
 - Added multi-select and bulk deletion to the device dashboard so accidental

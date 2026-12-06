@@ -1,15 +1,18 @@
+import asyncio
 import json
+from uuid import uuid4
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session, joinedload
 
 from ..auth.dependencies import get_current_user
-from ..database import get_db
+from ..database import get_db, SessionLocal
 from ..models import Device, IdoitSyncLog, User
 from ..services.idoit import (
     IdoitConfig,
+    idoit_sync_lock,
     IdoitClient,
     IdoitConnectionError,
     build_object_url,
@@ -23,6 +26,7 @@ from ..services.idoit import (
     sync_device_to_idoit,
     update_config,
     validate_mapping,
+    validate_idoit_https_url,
     _normalized_default_object_type,
 )
 from ..services.notification import validate_webhook_url
@@ -47,6 +51,8 @@ def _device_display_name(device: Optional[Device], fallback_id: Optional[int]) -
 
 
 class IdoitConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     idoit_enabled: Optional[bool] = None
     idoit_base_url: Optional[str] = None
     idoit_jsonrpc_path: Optional[str] = None
@@ -55,10 +61,12 @@ class IdoitConfigPayload(BaseModel):
     idoit_basic_username: Optional[str] = None
     idoit_basic_password: Optional[str] = None
     idoit_timeout_seconds: Optional[int] = None
+    idoit_verify_tls: Optional[bool] = None
     idoit_default_object_type: Optional[str] = None
     idoit_auto_sync_enabled: Optional[bool] = None
     idoit_sync_scope: Optional[str] = None
     idoit_create_policy: Optional[str] = None
+    idoit_overwrite_existing: Optional[bool] = None
     idoit_sync_interval_minutes: Optional[int] = None
     idoit_offline_retire_days: Optional[int] = None
     idoit_sync_status_field: Optional[str] = None
@@ -108,10 +116,12 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_basic_username": cfg.basic_username,
         "idoit_basic_password_configured": bool(cfg.basic_password),
         "idoit_timeout_seconds": cfg.timeout_seconds,
+        "idoit_verify_tls": cfg.verify_tls,
         "idoit_default_object_type": cfg.default_object_type,
         "idoit_auto_sync_enabled": cfg.auto_sync_enabled,
         "idoit_sync_scope": cfg.sync_scope,
         "idoit_create_policy": cfg.create_policy,
+        "idoit_overwrite_existing": cfg.overwrite_existing,
         "idoit_sync_interval_minutes": cfg.sync_interval_minutes,
         "idoit_offline_retire_days": cfg.offline_retire_days,
         "idoit_sync_status_field": cfg.sync_status_field,
@@ -155,10 +165,12 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         basic_username=(data.get("idoit_basic_username", cfg.basic_username) or "").strip(),
         basic_password=basic_password or "",
         timeout_seconds=timeout,
+        verify_tls=bool(data.get("idoit_verify_tls", cfg.verify_tls)),
         default_object_type=_normalized_default_object_type(data.get("idoit_default_object_type", cfg.default_object_type)),
         auto_sync_enabled=bool(data.get("idoit_auto_sync_enabled", cfg.auto_sync_enabled)),
-        sync_scope="manual" if data.get("idoit_sync_scope", cfg.sync_scope) == "manual" else "all",
+        sync_scope=data.get("idoit_sync_scope", cfg.sync_scope) if data.get("idoit_sync_scope", cfg.sync_scope) in {"all", "manual", "known_sysid"} else "all",
         create_policy="create_missing" if data.get("idoit_create_policy", cfg.create_policy) == "create_missing" else "match_only",
+        overwrite_existing=bool(data.get("idoit_overwrite_existing", cfg.overwrite_existing)),
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
         sync_status_field=data.get("idoit_sync_status_field", cfg.sync_status_field) or "",
@@ -191,10 +203,15 @@ async def save_config(payload: IdoitConfigPayload, db: Session = Depends(get_db)
     if "idoit_jsonrpc_path" in data:
         data["idoit_jsonrpc_path"] = (data.get("idoit_jsonrpc_path") or "").strip() or "/src/jsonrpc.php"
     if "idoit_sync_scope" in data:
-        data["idoit_sync_scope"] = "manual" if data.get("idoit_sync_scope") == "manual" else "all"
+        data["idoit_sync_scope"] = data["idoit_sync_scope"] if data["idoit_sync_scope"] in {"all", "manual", "known_sysid"} else "all"
     if "idoit_create_policy" in data:
         data["idoit_create_policy"] = "create_missing" if data.get("idoit_create_policy") == "create_missing" else "match_only"
-    if base_url := data.get("idoit_base_url"):
+    current = get_config(db)
+    if base_url := data.get("idoit_base_url", current.base_url):
+        try:
+            validate_idoit_https_url(base_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         valid, reason = await validate_webhook_url(base_url, "i-doit base URL")
         if not valid:
             raise HTTPException(status_code=400, detail=reason)
@@ -222,6 +239,10 @@ async def test_connection(payload: Optional[IdoitConfigPayload] = None, db: Sess
         if not cfg.api_key:
             missing.append("API key")
         raise HTTPException(status_code=400, detail={"message": f"Missing required i-doit setting(s): {', '.join(missing)}", "stage": "configuration", "endpoint": ""})
+    try:
+        validate_idoit_https_url(cfg.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     valid, reason = await validate_webhook_url(cfg.base_url, "i-doit base URL")
     if not valid:
         raise HTTPException(status_code=400, detail=reason)
@@ -231,6 +252,26 @@ async def test_connection(payload: Optional[IdoitConfigPayload] = None, db: Sess
         raise HTTPException(status_code=502, detail=exc.to_detail())
     except Exception as exc:
         raise HTTPException(status_code=502, detail={"message": str(exc), "stage": "unexpected", "endpoint": ""})
+
+
+@router.get("/test-application")
+async def test_application(
+    title: str = Query(..., min_length=1, max_length=255),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    _require_idoit_enabled(db)
+    cfg = get_config(db)
+    if not cfg.base_url or not cfg.api_key:
+        raise HTTPException(status_code=400, detail="Configure and save i-doit URL and API key first")
+    client = IdoitClient(cfg)
+    try:
+        await client.login()
+        return await client.diagnose_application(title)
+    except IdoitConnectionError as exc:
+        raise HTTPException(status_code=502, detail=exc.to_detail())
+    finally:
+        await client.logout_best_effort()
 
 
 @router.post("/test-mapping")
@@ -324,6 +365,10 @@ async def test_device_sysid_lookup(
     requested_sysid = requested_sysid.strip()
     if not requested_sysid:
         raise HTTPException(status_code=400, detail={"message": "No i-doit SYSID is stored for this device", "stage": "configuration", "endpoint": ""})
+    try:
+        validate_idoit_https_url(cfg.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     valid, reason = await validate_webhook_url(cfg.base_url, "i-doit base URL")
     if not valid:
         raise HTTPException(status_code=400, detail=reason)
@@ -359,28 +404,113 @@ async def test_device_sysid_lookup(
             await client.logout_best_effort()
 
 
-@router.post("/devices/{device_id}/sync")
+# Manual jobs are process-local and use their own DB session. The global lock
+# serializes manual and scheduled writers so snapshots cannot race each other.
+_sync_jobs: dict[str, dict[str, Any]] = {}
+_sync_tasks: set = set()
+
+
+def _job_progress(job, summary):
+    job["progress"] = {key: summary[key] for key in ("total", "success", "failure", "skipped")}
+    job["progress"]["warnings"] = summary.get("warnings", 0)
+    job["progress"]["current"] = len(summary["results"])
+
+
+def _sync_job_outcome(result: dict[str, Any], bulk: bool) -> tuple[str, Optional[dict[str, Any]]]:
+    """A finished task is not necessarily a successful synchronization."""
+    if bulk:
+        failed = result.get("failure", 0)
+        succeeded = result.get("success", 0)
+        if failed and not succeeded:
+            error = next((entry.get("error") for entry in result.get("results", [])
+                          if isinstance(entry, dict) and isinstance(entry.get("error"), dict)), {})
+            return "failed", {**error, "stage": error.get("stage", "sync"),
+                              "message": f"i-doit sync failed: {failed} failed, {result.get('skipped', 0)} skipped. "
+                                         + (str(error["message"]) if error.get("message") else "See sync logs for details."),
+                              "summary": result}
+        has_warnings = result.get("warnings", 0) or any(
+            entry.get("status") == "synced_with_warnings" or entry.get("warnings")
+            for entry in result.get("results", []) if isinstance(entry, dict)
+        )
+        return ("partial" if failed or has_warnings or result.get("skipped") else "completed"), None
+    if result.get("status") in {"error", "mapping_error"} or result.get("errors"):
+        error = result.get("error") if isinstance(result.get("error"), dict) else {}
+        return "failed", {**error, "stage": error.get("stage", "sync"),
+                          "message": error.get("message") or "; ".join(str(value) for value in result.get("errors", [])) or "i-doit sync failed; see sync logs"}
+    if result.get("skipped") or result.get("status") in {"match_required", "skipped"}:
+        return "partial", None
+    if result.get("status") == "synced_with_warnings" or result.get("warnings"):
+        return "partial", None
+    if result.get("status") == "synced" and result.get("upstream_write_performed"):
+        return "completed", None
+    return "failed", {"message": "i-doit sync did not complete successfully; see sync logs", "stage": "sync"}
+
+
+async def _run_sync_job(job_id, device_id):
+    job = _sync_jobs[job_id]
+    try:
+        async with idoit_sync_lock:
+            job["status"] = "running"
+            with SessionLocal() as db:
+                _require_idoit_enabled(db)
+                if device_id is None:
+                    result = await sync_all_registered_devices_to_idoit(
+                        db, mode="manual", skip_unchanged=False,
+                        on_progress=lambda summary: _job_progress(job, summary),
+                    )
+                else:
+                    device = db.get(Device, device_id)
+                    if not device:
+                        raise HTTPException(404, "Device not found")
+                    result = await sync_device_to_idoit(db, device, mode="manual")
+                status, error = _sync_job_outcome(result, bulk=device_id is None)
+                job.update(status=status, result=result, error=error)
+    except IdoitConnectionError as exc:
+        job.update(status="failed", error=exc.to_detail())
+    except HTTPException as exc:
+        job.update(status="failed", error={"message": str(exc.detail), "stage": "sync"})
+    except Exception:
+        job.update(status="failed", error={"message": "i-doit sync failed; see sync logs", "stage": "sync"})
+
+
+def _start_sync_job(device_id):
+    for job in _sync_jobs.values():
+        if job["status"] in ("queued", "running"):
+            if job["device_id"] == device_id:
+                return {"job_id": job["job_id"], "status": job["status"]}
+            raise HTTPException(409, "Another manual i-doit sync is already running")
+    while len(_sync_jobs) >= 32:
+        _sync_jobs.pop(next(iter(_sync_jobs)))
+    job_id = uuid4().hex
+    _sync_jobs[job_id] = {"job_id": job_id, "device_id": device_id, "status": "queued",
+                          "progress": None, "result": None, "error": None}
+    task = asyncio.create_task(_run_sync_job(job_id, device_id))
+    _sync_tasks.add(task)
+    task.add_done_callback(_sync_tasks.discard)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@router.post("/devices/{device_id}/sync", status_code=202)
 async def sync_device(device_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_idoit_enabled(db)
-    device = db.query(Device).filter(Device.id == device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-    try:
-        return await sync_device_to_idoit(db, device, mode="manual")
-    except IdoitConnectionError as exc:
-        raise HTTPException(status_code=502, detail=exc.to_detail())
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail={"message": str(exc), "stage": "sync", "endpoint": ""})
+    if not db.get(Device, device_id):
+        raise HTTPException(404, "Device not found")
+    return _start_sync_job(device_id)
 
 
-@router.post("/sync-all")
+@router.post("/sync-all", status_code=202)
 async def sync_all_devices(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_idoit_enabled(db)
-    result = await sync_all_registered_devices_to_idoit(db, mode="manual", skip_unchanged=False)
-    if result["total"] > 0 and result["success"] == 0 and result["failure"] > 0:
-        first_error = next((entry.get("error") for entry in result["results"] if isinstance(entry, dict) and entry.get("error")), None)
-        raise HTTPException(status_code=502, detail=first_error or {"message": "i-doit sync failed", "stage": "sync", "summary": result})
-    return result
+    return _start_sync_job(None)
+
+
+@router.get("/sync-jobs/{job_id}")
+def sync_job_status(job_id: str, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    _require_idoit_enabled(db)
+    job = _sync_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Sync job not found or backend restarted")
+    return dict(job)
 
 
 @router.post("/devices/enable-sync-all")
@@ -394,6 +524,17 @@ def enable_sync_for_all_registered_devices(db: Session = Depends(get_db), _: Use
     )
     db.commit()
     return {"total": total, "updated": updated}
+
+
+def _read_log_details(raw: Optional[str]) -> dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+        if isinstance(value, dict):
+            return value
+    except (ValueError, TypeError, RecursionError):
+        pass
+    return {"truncated": True, "invalid_legacy_details": True,
+            "message": "Stored log details are invalid or truncated; run a new sync for current diagnostics."}
 
 
 @router.get("/logs")
@@ -415,7 +556,7 @@ def list_logs(limit: int = 50, db: Session = Depends(get_db), _: User = Depends(
             "result": row.result,
             "idoit_object_id": row.idoit_object_id,
             "message": row.message,
-            "details": json.loads(row.details_json or "{}"),
+            "details": _read_log_details(row.details_json),
             "created_at": row.created_at,
         }
         for row, device in rows

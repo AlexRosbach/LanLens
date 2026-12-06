@@ -22,8 +22,8 @@ def _column_exists(conn, table: str, column: str) -> bool:
     except Exception:
         # Fallback to SQLite PRAGMA
         try:
-            result = conn.execute(text(f"PRAGMA table_info({table})"))
-            return any(row[1] == column for row in result)
+            result = conn.execute(text("SELECT name FROM pragma_table_info(:table)"), {"table": table})
+            return any(row[0] == column for row in result)
         except Exception:
             return False
 
@@ -67,14 +67,68 @@ def _has_unique_device_views_constraint(conn) -> bool:
         if not row[2]:
             continue
         idx_name = row[1]
-        columns = conn.execute(text(f"PRAGMA index_info({idx_name})")).fetchall()
-        if [col[2] for col in columns] == ["user_id", "device_id"]:
+        columns = conn.execute(text("SELECT name FROM pragma_index_info(:index_name) ORDER BY seqno"), {"index_name": idx_name}).fetchall()
+        if [col[0] for col in columns] == ["user_id", "device_id"]:
             return True
     return False
 
 
 def migrate():
+    # init_db normally creates new tables; direct upgrade invocations also work.
+    from backend.models import RestApiToken
+    RestApiToken.__table__.create(bind=engine, checkfirst=True)
+    # New evidence tables use dialect-aware, idempotent DDL on every supported DB.
+    from backend.models import IdoitApplicationAssignment, IdoitApplicationCatalog
+    IdoitApplicationCatalog.__table__.create(bind=engine, checkfirst=True)
+    IdoitApplicationAssignment.__table__.create(bind=engine, checkfirst=True)
     with engine.connect() as conn:
+        if _table_exists(conn, "vsphere_connections"):
+            if not _column_exists(conn, "vsphere_connections", "verify_tls"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN verify_tls BOOLEAN NOT NULL DEFAULT TRUE"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "writeback_sysid"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN writeback_sysid BOOLEAN NOT NULL DEFAULT FALSE"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "sysid_field_key"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN sysid_field_key INTEGER"))
+                conn.execute(text("UPDATE vsphere_connections SET writeback_sysid = FALSE"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "read_sysid"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN read_sysid BOOLEAN NOT NULL DEFAULT FALSE"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "custom_attribute_read_method"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN custom_attribute_read_method VARCHAR(16) NOT NULL DEFAULT 'vi_json'"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "attribute_mappings_json"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN attribute_mappings_json TEXT"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "device_field_mappings_json"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN device_field_mappings_json TEXT"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "auto_scan_enabled"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN auto_scan_enabled BOOLEAN NOT NULL DEFAULT FALSE"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_interval_minutes"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_interval_minutes INTEGER NOT NULL DEFAULT 60"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_mode"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_mode VARCHAR(16) NOT NULL DEFAULT 'interval'"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_days"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_days VARCHAR(32)"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_time"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_time VARCHAR(5)"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "last_scan_attempt_at"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN last_scan_attempt_at TIMESTAMP"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "scan_schedule_anchor_at"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN scan_schedule_anchor_at TIMESTAMP"))
+                conn.commit()
+            if not _column_exists(conn, "vsphere_connections", "visible_fields_json"):
+                conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN visible_fields_json TEXT"))
+                conn.commit()
         # ── v1.1.0 ── Add segment_id to devices ──────────────────────────────
         if not _column_exists(conn, "devices", "segment_id"):
             conn.execute(
@@ -818,7 +872,8 @@ def migrate():
             "tls_error": "ALTER TABLE services ADD COLUMN tls_error TEXT",
         }.items():
             if _table_exists(conn, "services") and not _column_exists(conn, "services", column):
-                conn.execute(text(ddl))
+                # DDL comes only from the fixed migration map above; no user input.
+                conn.exec_driver_sql(ddl)
                 conn.commit()
                 print(f"Migration: added services.{column}")
             elif _table_exists(conn, "services"):
@@ -883,7 +938,8 @@ def migrate():
             "layer1_errors_per_minute",
         ):
             if _table_exists(conn, "snmp_interfaces") and not _column_exists(conn, "snmp_interfaces", column):
-                conn.execute(text(f"ALTER TABLE snmp_interfaces ADD COLUMN {column} FLOAT"))
+                # Column names come exclusively from the fixed tuple above.
+                conn.exec_driver_sql(f"ALTER TABLE snmp_interfaces ADD COLUMN {column} FLOAT")
                 conn.commit()
                 print(f"Migration: added snmp_interfaces.{column}")
             elif _table_exists(conn, "snmp_interfaces"):
@@ -914,7 +970,7 @@ def migrate():
                 "status VARCHAR(16) NOT NULL DEFAULT 'active', "
                 "first_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-                "CONSTRAINT uq_device_dns_name_source UNIQUE (device_id, name, record_type, source)"
+                "CONSTRAINT uq_device_dns_name_source_address UNIQUE (device_id, name, record_type, source, address)"
                 ")"
             ))
             conn.execute(text("CREATE INDEX ix_device_dns_names_name ON device_dns_names(name)"))
@@ -925,6 +981,38 @@ def migrate():
             print("Migration: device_dns_names — skipped (non-SQLite, handled by create_all)")
         else:
             print("Migration: device_dns_names already exists — skipped")
+
+        # ── v1.7.0 ── AXFR: preserve one observation per address ────────────
+        if IS_SQLITE and _table_exists(conn, "device_dns_names"):
+            unique_indexes = conn.execute(text("PRAGMA index_list(device_dns_names)")).fetchall()
+            old_unique = False
+            for index in unique_indexes:
+                if index[2]:
+                    columns = [row[0] for row in conn.execute(text("SELECT name FROM pragma_index_info(:name) ORDER BY seqno"), {"name": index[1]}).fetchall()]
+                    if columns == ["device_id", "name", "record_type", "source"]:
+                        old_unique = True
+                        break
+            if old_unique:
+                conn.commit()
+                conn.execute(text("ALTER TABLE device_dns_names RENAME TO device_dns_names_legacy"))
+                conn.execute(text(
+                    "CREATE TABLE device_dns_names ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    "device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE, "
+                    "name VARCHAR(255) NOT NULL, record_type VARCHAR(16) NOT NULL DEFAULT 'HOSTNAME', "
+                    "source VARCHAR(64) NOT NULL DEFAULT 'scanner', canonical_name VARCHAR(255), "
+                    "address VARCHAR(45), status VARCHAR(16) NOT NULL DEFAULT 'active', "
+                    "first_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "CONSTRAINT uq_device_dns_name_source_address UNIQUE (device_id, name, record_type, source, address)"
+                    ")"
+                ))
+                conn.execute(text("INSERT INTO device_dns_names (id, device_id, name, record_type, source, canonical_name, address, status, first_seen, last_seen) SELECT id, device_id, name, record_type, source, canonical_name, address, status, first_seen, last_seen FROM device_dns_names_legacy"))
+                conn.execute(text("DROP TABLE device_dns_names_legacy"))
+                conn.execute(text("CREATE INDEX ix_device_dns_names_name ON device_dns_names(name)"))
+                conn.execute(text("CREATE INDEX ix_device_dns_names_device ON device_dns_names(device_id)"))
+                conn.commit()
+                print("Migration: rebuilt device_dns_names for address-aware AXFR observations")
 
         # ── v1.6.1 ── Device manufacturer overrides and manual connect links ─
         if not _column_exists(conn, "devices", "vendor_override"):
@@ -983,6 +1071,13 @@ def migrate():
         else:
             print("Migration: agent_enrollment_tokens already exists — skipped")
 
+        if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "reusable"):
+            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN reusable BOOLEAN NOT NULL DEFAULT 0"))
+            print("Migration: added agent_enrollment_tokens.reusable")
+        if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "usage_count"):
+            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0"))
+            print("Migration: added agent_enrollment_tokens.usage_count")
+
         if IS_SQLITE and not _table_exists(conn, "windows_agents"):
             conn.execute(text(
                 "CREATE TABLE windows_agents ("
@@ -1001,6 +1096,90 @@ def migrate():
             print("Migration: windows_agents — skipped (non-SQLite, handled by create_all)")
         else:
             print("Migration: windows_agents already exists — skipped")
+
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "platform"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN platform VARCHAR(16)"))
+            print("Migration: added windows_agents.platform")
+
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_report_interval_minutes"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_report_interval_minutes INTEGER NOT NULL DEFAULT 60"))
+            print("Migration: added windows_agents.desired_report_interval_minutes")
+
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_mode"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_mode VARCHAR(16) NOT NULL DEFAULT 'interval'"))
+            print("Migration: added windows_agents.desired_schedule_mode")
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_days"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_days VARCHAR(32)"))
+            print("Migration: added windows_agents.desired_schedule_days")
+        if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", "desired_schedule_time"):
+            conn.execute(text("ALTER TABLE windows_agents ADD COLUMN desired_schedule_time VARCHAR(5)"))
+            print("Migration: added windows_agents.desired_schedule_time")
+
+        # A nullable observation preserves compatibility with agents that do
+        # not yet report whether their schedule is managed locally or centrally.
+        # Keep each DDL statement literal; identifiers never come from data.
+        for column, statement in (
+            ("schedule_owner", text("ALTER TABLE windows_agents ADD COLUMN schedule_owner VARCHAR(16)")),
+            ("effective_report_interval_minutes", text("ALTER TABLE windows_agents ADD COLUMN effective_report_interval_minutes INTEGER")),
+            ("effective_schedule_mode", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_mode VARCHAR(16)")),
+            ("effective_schedule_days", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_days VARCHAR(32)")),
+            ("effective_schedule_time", text("ALTER TABLE windows_agents ADD COLUMN effective_schedule_time VARCHAR(5)")),
+            ("schedule_timezone", text("ALTER TABLE windows_agents ADD COLUMN schedule_timezone VARCHAR(128)")),
+            ("agent_version", text("ALTER TABLE windows_agents ADD COLUMN agent_version VARCHAR(64)")),
+            ("agent_build", text("ALTER TABLE windows_agents ADD COLUMN agent_build VARCHAR(128)")),
+            ("agent_release_id", text("ALTER TABLE windows_agents ADD COLUMN agent_release_id VARCHAR(64)")),
+            ("update_capable", text("ALTER TABLE windows_agents ADD COLUMN update_capable BOOLEAN NOT NULL DEFAULT FALSE")),
+            ("update_request_id", text("ALTER TABLE windows_agents ADD COLUMN update_request_id VARCHAR(32)")),
+            ("update_release_id", text("ALTER TABLE windows_agents ADD COLUMN update_release_id VARCHAR(64)")),
+            ("update_version", text("ALTER TABLE windows_agents ADD COLUMN update_version VARCHAR(64)")),
+            ("update_build", text("ALTER TABLE windows_agents ADD COLUMN update_build VARCHAR(128)")),
+            ("update_status", text("ALTER TABLE windows_agents ADD COLUMN update_status VARCHAR(16)")),
+            ("update_error_code", text("ALTER TABLE windows_agents ADD COLUMN update_error_code VARCHAR(32)")),
+            ("update_requested_at", text("ALTER TABLE windows_agents ADD COLUMN update_requested_at TIMESTAMP NULL DEFAULT NULL")),
+            ("update_updated_at", text("ALTER TABLE windows_agents ADD COLUMN update_updated_at TIMESTAMP NULL DEFAULT NULL")),
+        ):
+            if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", column):
+                conn.execute(statement)
+                print(f"Migration: added windows_agents.{column}")
+
+        # ── v1.7.0 ── Saved device queries and custom dashboards ──────────
+        if IS_SQLITE and not _table_exists(conn, "saved_device_queries"):
+            conn.execute(text(
+                "CREATE TABLE saved_device_queries ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name VARCHAR(128) NOT NULL UNIQUE, description TEXT, "
+                "filters_json TEXT NOT NULL DEFAULT '[]', "
+                "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text("CREATE INDEX ix_saved_device_queries_name ON saved_device_queries(name)"))
+            conn.commit()
+            print("Migration: created saved_device_queries")
+        elif not IS_SQLITE:
+            print("Migration: saved_device_queries — skipped (non-SQLite, handled by create_all)")
+
+        if IS_SQLITE and not _table_exists(conn, "custom_dashboards"):
+            conn.execute(text(
+                "CREATE TABLE custom_dashboards ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name VARCHAR(128) NOT NULL UNIQUE, description TEXT, "
+                "filters_json TEXT NOT NULL DEFAULT '[]', "
+                "columns_json TEXT NOT NULL DEFAULT '[]', "
+                "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text("CREATE INDEX ix_custom_dashboards_name ON custom_dashboards(name)"))
+            conn.commit()
+            print("Migration: created custom_dashboards")
+        elif not IS_SQLITE:
+            print("Migration: custom_dashboards — skipped (non-SQLite, handled by create_all)")
+
+        if _table_exists(conn, "custom_dashboards") and not _column_exists(conn, "custom_dashboards", "columns_json"):
+            conn.execute(text("ALTER TABLE custom_dashboards ADD COLUMN columns_json TEXT NOT NULL DEFAULT '[]'"))
+            conn.commit()
+            print("Migration: added custom_dashboards.columns_json")
 
         conn.commit()
 

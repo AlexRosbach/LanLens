@@ -55,6 +55,7 @@ def record_dns_name(
             DeviceDnsName.name == normalized,
             DeviceDnsName.record_type == record_type.upper(),
             DeviceDnsName.source == source,
+            DeviceDnsName.address.is_(address) if address is None else DeviceDnsName.address == address,
         )
         .first()
     )
@@ -68,6 +69,10 @@ def record_dns_name(
             first_seen=now,
         )
         db.add(row)
+        # Sessions deliberately disable autoflush. Flush a new observation so
+        # subsequent records in the same AXFR batch reuse it instead of adding
+        # a second pending row with the same natural key.
+        db.flush()
     row.canonical_name = normalize_dns_name(canonical_name) or None
     row.address = address
     row.status = status
@@ -272,7 +277,9 @@ def synchronize_axfr_dns(db: Session, config: AxfrDnsConfig) -> dict[str, int]:
             if not device:
                 remaining.append(record)
                 continue
-            status = "active" if not address or address == device.ip_address else "conflicting"
+            # AXFR can legitimately associate several A/AAAA/PTR addresses with
+            # one device. They are independent observations, not conflicts.
+            status = "active"
             record_dns_name(
                 db, device, name, record_type, "dns_axfr",
                 canonical_name=canonical, address=address, status=status,

@@ -70,10 +70,101 @@ export interface MergePreview {
   write_performed: boolean
 }
 
+export interface ApplicationInstallation {
+  device_id: number
+  device_name: string
+  ip_address: string | null
+  version: string
+  architecture: string
+  observed_at: string | null
+  source: string | null
+  catalog_status?: ApplicationCatalogState
+  catalog_object_id?: string | null
+  catalog_checked_at?: string | null
+  sync_status?: ApplicationSyncState
+  sync_counts?: ApplicationSyncCounts
+}
+export type ApplicationCatalogState = 'present' | 'missing' | 'ambiguous' | 'unknown'
+export type ApplicationSyncState = 'synced' | 'partial' | 'not_synced' | 'error' | 'unknown'
+export type ApplicationCatalogCounts = Record<ApplicationCatalogState, number>
+export type ApplicationSyncCounts = Record<Exclude<ApplicationSyncState, 'partial'>, number>
+export interface ApplicationProduct {
+  id: string
+  name: string
+  publisher: string
+  versions: string[]
+  device_count: number
+  installation_count: number
+  catalog_status?: ApplicationCatalogState
+  catalog_counts?: ApplicationCatalogCounts
+  catalog_object_id?: string | null
+  catalog_checked_at?: string | null
+  sync_status?: ApplicationSyncState
+  sync_counts?: ApplicationSyncCounts
+}
+export interface ApplicationFilters {
+  search: string
+  device: string
+  application: string
+  publisher: string
+  version: string
+  architecture: string
+  device_class: string
+  source: string
+  catalog_status: ApplicationCatalogState | ''
+  sync_status: ApplicationSyncState | ''
+}
+export interface ApplicationDevice {
+  id: number
+  name: string
+  ip_address: string | null
+  device_class: string | null
+  product_count: number
+  installation_count: number
+  catalog_counts?: ApplicationCatalogCounts
+  sync_status?: ApplicationSyncState
+  sync_counts?: ApplicationSyncCounts
+}
+export interface ApplicationInventory {
+  devices: ApplicationDevice[]
+  installation_count: number
+  products: ApplicationProduct[]
+  installations: ApplicationInstallation[]
+  total: number
+  device_count: number
+  product_count: number
+  idoit_configured?: boolean
+  catalog_refreshed_at?: string | null
+}
+export interface ApplicationCatalogRefresh {
+  job_id: string
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed'
+  checked: number
+  counts: ApplicationCatalogCounts
+  checked_at: string | null
+}
+
+async function pollCatalogRefresh(signal?: AbortSignal): Promise<ApplicationCatalogRefresh> {
+  let result = (await apiClient.post<ApplicationCatalogRefresh>('/inventory/applications/refresh-catalog', undefined, { signal })).data
+  while (result.status === 'queued' || result.status === 'running') {
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => { window.clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')) }
+      const timer = window.setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, 1000)
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    result = (await apiClient.get<ApplicationCatalogRefresh>(`/inventory/applications/catalog-refresh/${encodeURIComponent(result.job_id)}`, { signal })).data
+  }
+  return result
+}
 export const inventoryApi = {
+  applications: (params: Partial<ApplicationFilters> & { offset?: number; limit?: number; application_id?: string; group_by?: 'application' | 'device'; selected_device_id?: number }) =>
+    apiClient.get<ApplicationInventory>('/inventory/applications', { params }).then((r) => r.data),
+  refreshApplicationCatalog: pollCatalogRefresh,
   topology: () => apiClient.get<TopologyResponse>('/inventory/topology').then((r) => r.data),
   changes: (params?: {
     event_type?: string
+    change_category?: 'inventory'
     device_id?: number
     source?: string
     since_hours?: number
@@ -83,6 +174,7 @@ export const inventoryApi = {
   changesAuditExportUrl: (params?: {
     format?: 'csv' | 'json'
     event_type?: string
+    change_category?: 'inventory'
     device_id?: number
     source?: string
     since_hours?: number

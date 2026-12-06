@@ -27,8 +27,10 @@ export default function Sidebar({ onClose }: Props) {
   const navigate = useNavigate()
   const advancedViewEnabled = useUiSettingsStore((state) => state.advancedViewEnabled)
   const showServicesNav = useUiSettingsStore((state) => state.showServicesNav)
+  const showApplicationsNav = useUiSettingsStore((state) => state.showApplicationsNav)
   const showDhcpMonitorNav = useUiSettingsStore((state) => state.showDhcpMonitorNav)
   const showNetworkTopologyNav = useUiSettingsStore((state) => state.showNetworkTopologyNav)
+  const showCustomDashboards = useUiSettingsStore((state) => state.showCustomDashboards)
   const showBuildInfo = useUiSettingsStore((state) => state.showBuildInfo)
   const appVersion = useUiSettingsStore((state) => state.appVersion)
   const buildCode = useUiSettingsStore((state) => state.buildCode)
@@ -82,6 +84,11 @@ export default function Sidebar({ onClose }: Props) {
         </svg>
       ),
     }] : []
+  const applicationItems: NavItem[] = advancedViewEnabled && showApplicationsNav ? [{
+    to: '/applications',
+    label: t('nav_applications'),
+    icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>,
+  }] : []
   const dhcpItems: NavItem[] = advancedViewEnabled && showDhcpMonitorNav ? [{
       to: '/dhcp-monitor',
       label: t('nav_dhcp_monitor'),
@@ -101,6 +108,11 @@ export default function Sidebar({ onClose }: Props) {
             d="M6 7a2 2 0 100-4 2 2 0 000 4zm12 0a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zm12 0a2 2 0 100-4 2 2 0 000 4zM8 5h8M6 7v10m12-10v10M8 19h8M8 6.5l8 11m0-11l-8 11" />
         </svg>
       ),
+  }] : []
+  const dashboardItems: NavItem[] = advancedViewEnabled && showCustomDashboards ? [{
+      to: '/dashboards',
+      label: 'Custom dashboards',
+      icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 5a2 2 0 012-2h4v6H4V5zm10-2h4a2 2 0 012 2v4h-6V3zM4 15a2 2 0 012-2h4v6H6a2 2 0 01-2-2v-2zm10-2h6v4a2 2 0 01-2 2h-4v-6z" /></svg>,
     }] : []
   const segmentsItem: NavItem = {
       to: '/segments',
@@ -136,8 +148,8 @@ export default function Sidebar({ onClose }: Props) {
 
   const navSections: Array<{ title: string; items: NavItem[] }> = [
     { title: t('nav_group_monitor'), items: [dashboardItem, notificationsItem] },
-    { title: t('nav_group_analyze'), items: [changesItem, ...dhcpItems, ...topologyItems] },
-    { title: t('nav_group_manage'), items: [...serviceItems, segmentsItem, deepScanItem] },
+    { title: t('nav_group_analyze'), items: [changesItem, ...dashboardItems, ...dhcpItems, ...topologyItems] },
+    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, segmentsItem, deepScanItem] },
     { title: t('nav_group_admin'), items: [settingsItem] },
   ]
 

@@ -8,7 +8,7 @@
 
 ### Self-hosted network inventory & documentation — from discovery to deep insight
 
-[![Version](https://img.shields.io/badge/version-1.6.1-6366f1)](https://github.com/AlexRosbach/LanLens)
+[![Version](https://img.shields.io/badge/version-1.7.0-6366f1)](https://github.com/AlexRosbach/LanLens)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 [![Docker Hub](https://img.shields.io/docker/pulls/alexrosbach/lanlens?color=0ea5e9)](https://hub.docker.com/r/alexrosbach/lanlens)
 [![Follow on X](https://img.shields.io/badge/X-@itneedtoknow-000000)](https://x.com/itneedtoknow)
@@ -32,12 +32,22 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 ### Get the context that matters
 
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
-- The optional Windows Agent reports inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM required.
+- Use the Applications inventory to filter software across devices and drill into versioned installations. Show whether applications exist in the i-doit catalog, separately from successful device synchronization, and use that catalog status in filters and Custom Dashboards.
+- Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Deep Scan → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
+- Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.
+- Optionally reconcile vCenter or standalone ESXi inventory with existing devices, inspect guest hardware, and map custom attributes and vCenter tag categories without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
+- Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
+- Generate named, revocable API tokens in Settings for inventory queries and n8n. Enable external access under Features and grant scan-start permission separately; see the [REST API guide](docs/rest-api.md) and [importable n8n examples](docs/n8n-examples.md).
+
+### Integrate without exposing inventory
+
+- The included MCP companion gives Claude Desktop, Claude Code, Codex, ChatGPT and compatible clients safe, read-only access to LanLens inventory.
+- Choose local stdio or authenticated Streamable HTTP; write access is disabled by default and limited to explicit metadata updates.
 
 ### Keep inventory useful beyond LanLens
 
-- Export and synchronize reviewed device, OS, drive and software data with CMDB/i-doit.
+- Export and synchronize reviewed device, OS, drive and software data with CMDB/i-doit over HTTPS. Certificate verification is on by default; an explicit i-doit-only exception exists for isolated installations with self-signed certificates.
 - Use local-first self-hosting with no cloud account and no product telemetry pipeline.
 
 <p align="center"><strong>From the first discovery to a useful, connected inventory.</strong></p>
@@ -107,6 +117,51 @@ The screenshots below use sanitized demo data with documentation IP ranges and e
 |---|---|
 | ![LanLens SNMP counter trends](docs/screenshots/lanlens-snmp-counter-trends.png) | ![LanLens feature controls](docs/screenshots/lanlens-settings-features.png) |
 
+| Applications inventory | Custom dashboards |
+|---|---|
+| ![LanLens applications inventory](docs/screenshots/lanlens-applications-inventory.png) | ![LanLens custom dashboards](docs/screenshots/lanlens-custom-dashboards.png) |
+
+For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](docs/vsphere-discovery.md). Agent installation, schedules, updates and local diagnostics are covered in the [Windows agent guide](docs/windows-agent-certificate-trust.md) and [Linux agent guide](docs/linux-agent.md).
+
+### Manage installed inventory agents
+
+Create the initial installation command under **Deep Scan → Windows Agent** or
+**Linux Agent**, then run it on the endpoint as administrator/root. The server
+must be reachable over HTTPS. Once installed:
+
+| Task | Windows | Linux |
+|---|---|---|
+| Check service, last/next sync and version | Open the LanLens tray icon → **Status** | `lanlens-agent status` |
+| Change server or reporting schedule | **Settings**; server changes request administrator elevation | `sudo lanlens-agent settings` |
+| Send inventory now | **Synchronize now** | `sudo lanlens-agent sync --wait` |
+| Read recent messages | **Logs**, with level filter and copy | `sudo lanlens-agent logs` |
+| Follow new messages | Keep the Logs tab open and refresh | `sudo lanlens-agent logs --follow` |
+| Update the installed agent | **Device → Deep Scan → Agent updates → Install update** in LanLens | The same LanLens action |
+
+Choose **local** scheduling to manage an interval of 5–1,440 minutes or selected
+weekdays and a local time on the endpoint. Choose **central** scheduling to use
+the device's schedule in LanLens. The device view shows the last reported owner
+and effective schedule; local ownership prevents ineffective central edits.
+Manual synchronization works independently of either schedule, without
+restarting the service. A recently accepted report may briefly delay another
+request to respect the server's reporting limit.
+
+Changing servers requires a fresh installation token from the new server. The
+existing registration remains in use until the replacement has been validated
+and safely saved. Tokens are entered through the protected settings flow and
+never appear in status or logs.
+
+For updates, first deploy the desired LanLens server version, then request the
+agent update in the device panel. Connected agents check for requests about
+every minute, including when inventory uses a weekly schedule. They verify the
+fixed package files against the server's manifest, retain registration and
+settings, and restart their service during installation. A failed installation
+attempts to restore the previous version and reports the result. Updates are
+explicitly requested; there is no silent automatic rollout to all endpoints.
+Agents installed before this management feature need **one local rerun of the
+current installation command** to enable subsequent central updates. See the
+[agent update guide](docs/agent-updates.md) for states, rollback and troubleshooting.
+
 ---
 
 ## Quick Start
@@ -151,8 +206,8 @@ Core runtime settings:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SECRET_KEY` | generated on first start | Encryption/signing key; set manually only when restoring/migrating encrypted credentials |
-| `LANLENS_API_TOKEN` | empty | Optional persistent Bearer token (minimum 32 characters) for REST integrations |
-| `LANLENS_API_TOKEN_READ_ONLY` | `true` | Restrict the persistent API token to GET/HEAD/OPTIONS requests |
+| `LANLENS_API_TOKEN` | empty | Legacy persistent Bearer token (minimum 32 characters); prefer individually revocable tokens in Settings for new integrations |
+| `LANLENS_API_TOKEN_READ_ONLY` | `true` | Restrict the legacy environment token to GET/HEAD/OPTIONS; managed tokens use their own scopes |
 | `DEFAULT_ADMIN_PASSWORD` | `admin` | Initial admin password when no user exists |
 | `LANLENS_PORT` | `7765` | HTTP port exposed by nginx |
 | `BACKEND_PORT` | `17765` | Internal FastAPI port behind nginx |
@@ -160,6 +215,38 @@ Core runtime settings:
 | `TZ` | `UTC` | Container timezone |
 
 For HTTPS, external databases, Scan Nodes, deep scan permissions, CMDB/i-doit, SNMP, backups, and troubleshooting, use the [LanLens Wiki](https://github.com/AlexRosbach/LanLens/wiki).
+
+### REST API and n8n
+
+Enable **Settings → System → Features & advanced → REST API**, save, then open
+**Settings → Inventory tools → API & integrations**.
+Create a named token, choose its expiry, and copy it when it is shown once.
+`inventory:read` reads supported inventory endpoints; add `scans:trigger` for
+integrations that should start existing scan workflows. Send
+`Authorization: Bearer <token>` over HTTPS. Turning off the feature blocks managed
+and legacy API tokens while the signed-in web interface continues to work.
+
+Existing `LANLENS_API_TOKEN` deployments remain enabled until an operator explicitly
+changes the switch. New installations default to disabled. The legacy token retains
+its older, broader endpoint permissions; use managed tokens for scoped access.
+
+- [REST API setup, permissions and handling](docs/rest-api.md)
+- [Complete integration call reference and JSON examples](docs/rest-api-reference.md)
+- [n8n workflows to import](docs/n8n-examples.md)
+- On your server: `/api/docs`, `/api/openapi.json`, and authenticated
+  `/api/integrations/capabilities` for the installed version's exact contract.
+
+### MCP Companion
+
+LanLens includes an official MCP companion for querying the safe device inventory, services, ports, topology, segments, notifications and network changes from compatible AI clients. It defaults to read-only access, excludes dedicated credential fields and private notes from responses (inventory may still contain sensitive user-entered data), and requires an explicit configuration gate for its limited metadata-write tool.
+
+Use the companion image alongside LanLens:
+
+```bash
+docker compose --profile mcp up -d
+```
+
+For Claude Desktop, Claude Code, Codex, ChatGPT and authenticated HTTP setup, see the [MCP companion guide](docs/mcp.md).
 
 ### ARM64
 
@@ -169,7 +256,7 @@ name as on AMD64; Docker selects the matching image platform automatically.
 Direct ARP discovery still requires Linux host networking plus `NET_ADMIN` and
 `NET_RAW`. A 32-bit ARM userspace is not supported.
 
-Maintainers can validate both supported platforms with `docker buildx bake`.
+Maintainers can validate both supported platforms with `docker buildx bake`. See the [automated Docker build and publication guide](docs/docker-publication.md) for CI/CD, security gates, version tags and maintainer setup.
 
 ---
 
@@ -177,6 +264,12 @@ Maintainers can validate both supported platforms with `docker buildx bake`.
 
 - [LanLens Wiki](https://github.com/AlexRosbach/LanLens/wiki): setup, configuration, scanning behavior, integrations, troubleshooting, and common workflows
 - [DNS names and AXFR](docs/dns-names-axfr.md): preferred names, alias inventory, read-only zone transfers, optional TSIG, and least-privilege setup
+- [Applications and i-doit catalog](docs/software-inventory.md): grouping, catalog membership, assignment status and filters
+- [i-doit HTTPS and matching](docs/idoit-https-and-matching.md): certificate verification, existing entries and application matching
+- [Linux Agent](docs/linux-agent.md), [Windows Agent certificate trust](docs/windows-agent-certificate-trust.md) and [central agent updates](docs/agent-updates.md): installation, management, updates and recovery
+- [VMware vSphere / ESXi discovery](docs/vsphere-discovery.md): vCenter and standalone ESXi, disks, custom attributes, tag categories and SYSID
+- [Custom Dashboards](docs/custom-dashboards.md): saved device filters, columns and API access
+- [REST API](docs/rest-api.md) and [n8n examples](docs/n8n-examples.md): token management, supported calls, response JSON, pagination and scan starts
 - [MCP companion](docs/mcp.md): install LanLens tools in Claude Desktop, Claude Code, Codex, ChatGPT, or another MCP client using stdio or authenticated Streamable HTTP
 - [Changelog](CHANGELOG.md): release history and migration notes
 - [Security Policy](SECURITY.md): vulnerability reporting and supported versions
