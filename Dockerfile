@@ -25,7 +25,7 @@ RUN printf "export const APP_VERSION = '%s'\nexport const GITHUB_REPO = 'AlexRos
 RUN npm run build
 
 # ─── Stage 2: Runtime image ───────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # System dependencies + Python build tools (gcc needed for netifaces C extension).
 # Build tools are removed after pip install to keep the image lean.
