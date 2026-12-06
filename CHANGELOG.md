@@ -3,7 +3,7 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## 1.7.0 — Build 20261206.0001
+## 1.7.0 — Build 20261206.0002
 
 ### New: Applications inventory and i-doit catalog visibility
 
@@ -75,8 +75,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   (insecure)**, which applies to the i-doit connection only.
 - Reconcile application assignments by application object and update the
   observed version instead of adding a duplicate assignment on every sync.
-- Optionally let LanLens update matching existing inventory rows, including
-  manually maintained ones, instead of creating another row.
+- Optionally let LanLens take over duplicate matching inventory rows, including
+  manually maintained ones, by updating one stable row instead of skipping the
+  entry as ambiguous. Other rows are kept.
 - Establish missing per-application evidence once for unchanged devices, so
   earlier successful syncs no longer leave catalog and assignment states
   permanently unknown.

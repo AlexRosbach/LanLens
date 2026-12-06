@@ -10,6 +10,18 @@ For an isolated installation using a self-signed or otherwise invalid certificat
 
 If a trusted internal CA is available, add its public CA certificate to the container/host trust bundle and keep verification on. Never use HTTP as a workaround.
 
+## Existing i-doit entries
+
+When LanLens reconciles a category such as application assignments, it looks for existing rows with the same inventory identity (for example, the same application object). Exactly one matching row is updated in place. If several rows match, LanLens cannot tell which one it owns, so by default it skips that entry and reports it as `ambiguous` with the matching entry IDs.
+
+**Settings → CMDB → i-doit → Allow LanLens to overwrite matching existing i-doit entries** (setting `idoit_overwrite_existing`, default off) resolves these duplicates, including manually maintained rows:
+
+- LanLens updates one stable existing row (the one with the lowest entry ID) instead of creating another row or skipping the entry.
+- The other duplicate rows are left untouched and are not deleted, because i-doit has no reliable marker for which rows LanLens owns.
+- The option affects category rows only. It does not change the create-missing policy for objects.
+
+Enable it when an i-doit tenant already contains duplicate, manually documented rows that LanLens should take over. Review manual notes in those rows first, because the observed values replace them.
+
 ## Application matching
 
 In **Settings → CMDB → i-doit**, save the connection settings and use **Test application matching** with a detected application title. This is read-only and reports title candidates, object IDs, the resolved type/catalog size, status filtering and incomplete pagination; it does not create any object. Compare with the existing Application object in i-doit. A non-empty matching result establishes lookup, not a write. After a manual sync, inspect `application_resolution_counts`, `application_lookup`, `application_save_counts` and any read-back warning. The application relation is written to `C__CATG__APPLICATION` on the target host with a numeric `application` object ID, per the [official category documentation](https://kb.i-doit.com/en/basics/categories/application.html). The catalog queries use the documented [`cmdb.objects.read`](https://knowledgebase.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.objects.html) and [`cmdb.object_types`](https://knowledgebase.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.object_types.html) methods. Match-only remains the default. Do not enable create-missing just to work around an incomplete lookup.

@@ -41,6 +41,7 @@ LanLens can:
 - Poll optional SNMP v1/v2c/v3 targets for IF-MIB inventory, common network-device identity, switch-port context and diagnostics
 - Perform per-device, selected-device or network-wide port scans using nmap
 - Bulk-edit common device documentation fields and retain manual manufacturer overrides
+- Mark several selected devices as no longer new in one step on the dashboard
 - Keep operator-defined connection links separate from automatically detected ports
 - Provide a React-based dark-themed web UI for management and documentation
 - Document device services and group them in the optional Services directory via drag-and-drop or explicit segment selection
@@ -329,6 +330,13 @@ Returns last 5 port scan results.
 Updates only the supplied `device_class`, `responsible`, `location` and
 `description` fields for up to 1000 selected device IDs. Supplying a field as
 `null` clears it; omitted fields remain unchanged.
+
+#### `POST /api/devices/bulk-mark-viewed`
+
+Marks up to 1000 selected device IDs as viewed for the signed-in user, so they
+no longer appear as new in that user's dashboard. Body:
+`{"device_ids": [1, 2, 3]}`. Unknown IDs are ignored and inventory data is not
+changed. The marker is per user; other users still see the devices as new.
 
 #### Network-wide port scan
 

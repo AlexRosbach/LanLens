@@ -47,7 +47,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 
 ### Keep inventory useful beyond LanLens
 
-- Export and synchronize reviewed device, OS, drive and software data with CMDB/i-doit.
+- Export and synchronize reviewed device, OS, drive and software data with CMDB/i-doit over HTTPS. Certificate verification is on by default; an explicit i-doit-only exception exists for isolated installations with self-signed certificates.
 - Use local-first self-hosting with no cloud account and no product telemetry pipeline.
 
 <p align="center"><strong>From the first discovery to a useful, connected inventory.</strong></p>
@@ -265,6 +265,10 @@ Maintainers can validate both supported platforms with `docker buildx bake`. See
 - [LanLens Wiki](https://github.com/AlexRosbach/LanLens/wiki): setup, configuration, scanning behavior, integrations, troubleshooting, and common workflows
 - [DNS names and AXFR](docs/dns-names-axfr.md): preferred names, alias inventory, read-only zone transfers, optional TSIG, and least-privilege setup
 - [Applications and i-doit catalog](docs/software-inventory.md): grouping, catalog membership, assignment status and filters
+- [i-doit HTTPS and matching](docs/idoit-https-and-matching.md): certificate verification, existing entries and application matching
+- [Linux Agent](docs/linux-agent.md), [Windows Agent certificate trust](docs/windows-agent-certificate-trust.md) and [central agent updates](docs/agent-updates.md): installation, management, updates and recovery
+- [VMware vSphere / ESXi discovery](docs/vsphere-discovery.md): vCenter and standalone ESXi, disks, custom attributes, tag categories and SYSID
+- [Custom Dashboards](docs/custom-dashboards.md): saved device filters, columns and API access
 - [REST API](docs/rest-api.md) and [n8n examples](docs/n8n-examples.md): token management, supported calls, response JSON, pagination and scan starts
 - [MCP companion](docs/mcp.md): install LanLens tools in Claude Desktop, Claude Code, Codex, ChatGPT, or another MCP client using stdio or authenticated Streamable HTTP
 - [Changelog](CHANGELOG.md): release history and migration notes
