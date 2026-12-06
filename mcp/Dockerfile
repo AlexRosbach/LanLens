@@ -1,4 +1,4 @@
-FROM node:22-alpine AS builder
+FROM node:25-alpine AS builder
 
 WORKDIR /app/mcp
 COPY mcp/package.json mcp/package-lock.json ./
@@ -7,7 +7,7 @@ COPY mcp/tsconfig.json ./
 COPY mcp/src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-alpine
+FROM node:25-alpine
 
 # Apply current Alpine security fixes before removing the builder-only npm tree.
 # The Node image tag may otherwise retain a vulnerable base-package revision.
