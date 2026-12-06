@@ -50,7 +50,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
   && pip install --no-cache-dir -r /tmp/requirements.txt \
   && python -m pip check \
   && python -m pip uninstall -y pip \
-  && rm -rf /usr/local/lib/python3.12/ensurepip \
+  && rm -rf "$(python -c "import sysconfig; print(sysconfig.get_path('stdlib'))")/ensurepip" \
   && apt-get purge -y --auto-remove gcc python3-dev \
   && rm -rf /var/lib/apt/lists/* /tmp/requirements.txt
 
