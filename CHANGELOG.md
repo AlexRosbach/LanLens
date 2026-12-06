@@ -1,49 +1,16 @@
 # Changelog
 
-## Unreleased
-
-- Reconcile i-doit application assignments by application object, updating the
-  observed version instead of adding duplicate assignments on every inventory
-  sync.
-- Added an explicit i-doit setting to let LanLens update matching existing
-  inventory rows, including manually maintained rows, without creating another
-  row; reorganized the i-doit and VMware settings into focused sections.
-
-- Added **Device → Deep Scan → Disable agent** for signed-in administrators,
-  retaining inventory and other fleet agents. Reusable tokens created before
-  revocation cannot restore the same device; deliberate recovery uses a fresh
-  installation token.
-- Require verified HTTPS for all i-doit API requests. Removed insecure HTTP and
-  certificate-verification bypasses, including legacy configuration values;
-  private CA deployments remain supported through the documented trust bundle.
-- Correct container application names for image references containing both a
-  tag and digest, preserve registry ports, and render single-container JSON
-  observations consistently with arrays and JSON Lines.
-- Added the explicit, per-origin self-signed-certificate option to the Linux
-  agent installation, reporting, settings polling and managed update path.
-- Made unchanged i-doit device syncs establish missing per-application evidence
-  once, so historical successful syncs no longer leave application catalog and
-  assignment states permanently unknown.
-- Expanded application rows inline to show the installed device, version,
-  architecture and i-doit outcome directly after selecting an application.
-- Added a dedicated **Inventory changes** category in Changes, including the
-  same filter in the audit export, for agent inventory reports and detailed
-  inventory findings.
-- Added reusable installation tokens for Windows and Linux fleet rollouts,
-  with one-year/no-expiry choices, usage counts and non-disruptive revocation.
-- Added Docker container-image discovery to Linux agent software inventory, so
-  containerized applications appear with their image names and tags in
-  Applications.
-
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## 1.7.0 — Unreleased
+## 1.7.0 — Build 20261206.0001
 
 ### New: Applications inventory and i-doit catalog visibility
 
 - Browse installed applications across the inventory, group them by application
   or device, and drill down to individual versions and installations.
+- Expand an application row inline to see the installed device, version,
+  architecture and i-doit outcome directly.
 - Combine application, publisher, version, architecture, device, device-class
   and collection-source filters.
 - See whether an application exists in the configured i-doit catalog, filter by
@@ -57,8 +24,19 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 
 - Install a Linux outbound inventory agent for software, operating system,
   hardware and supported container/virtualization inventory over HTTPS.
+- Discover Docker container images in Linux agent software inventory, so
+  containerized applications appear in Applications with image name and tag.
 - Manage Linux agent settings, server connection, synchronization and logs from
   the CLI; choose intervals or weekdays and a time.
+- Allow a self-signed LanLens certificate explicitly and per server origin for
+  Linux agent installation, reporting, settings polling and managed updates.
+- Roll out Windows and Linux agents with reusable installation tokens, choose a
+  one-year or no expiry, see usage counts and revoke tokens without disrupting
+  agents that are already enrolled.
+- Disable an individual Windows or Linux agent from **Device → Deep Scan →
+  Disable agent**. Stored inventory and other agents are kept; reusable tokens
+  created before the revocation cannot restore the same device, so recovery
+  uses a fresh installation token.
 - Request Windows and Linux agent updates per device from LanLens. View the
   installed/available version and update progress. Updates preserve registration
   and settings, verify package contents and support rollback after a failed
@@ -88,6 +66,22 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   Optionally import or write an i-doit SYSID through a selected custom attribute.
 - Schedule VMware discovery by interval or weekdays/time.
 
+### Improved: i-doit integration
+
+- Require HTTPS for every authenticated i-doit request; plain HTTP is rejected
+  before credentials are sent. Certificate and hostname verification is on by
+  default. Isolated installations with a self-signed certificate can opt in to
+  **Settings → CMDB → i-doit → Connection → Skip TLS certificate verification
+  (insecure)**, which applies to the i-doit connection only.
+- Reconcile application assignments by application object and update the
+  observed version instead of adding a duplicate assignment on every sync.
+- Optionally let LanLens update matching existing inventory rows, including
+  manually maintained ones, instead of creating another row.
+- Establish missing per-application evidence once for unchanged devices, so
+  earlier successful syncs no longer leave catalog and assignment states
+  permanently unknown.
+- Reorganize the i-doit and VMware settings into focused sections.
+
 ### New: saved Custom Dashboards
 
 - Create reusable device filters and saved dashboards with selected columns,
@@ -116,6 +110,21 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   skips have neutral styling, warnings are amber and actual errors remain red.
 - Keep VMware CPU assignments stable across virtual CPU changes, merge compatible
   software aliases and match container images without creating catalog objects.
+- Name container applications correctly when an image reference contains both a
+  tag and a digest, keep registry ports, and render single-container JSON
+  observations like arrays and JSON Lines.
+- Fix AXFR synchronization for devices with several DNS addresses. Each A, AAAA
+  or PTR address is kept as its own observation instead of failing the sync
+  with a database uniqueness error (#144).
+- Keep a device's displayed name stable when DNS returns several names. A
+  linked VMware VM name, an active inventory agent or a successful WinRM deep
+  scan takes precedence over reverse-DNS and scan names; DNS names remain
+  available as evidence.
+- Mark several selected dashboard devices as no longer new in one step.
+- Show agent inventory reports and detailed inventory findings in a dedicated
+  **Inventory changes** category in Changes and in the audit export filter.
+- Apply current operating-system security updates to the LanLens and MCP
+  container images during the build.
 - Apply agent schedule changes reliably, handle daylight-saving transitions,
   preserve enrollment identity and harden installation permissions and recovery.
 - Keep VMware schedules across restarts, retire obsolete automatically managed
@@ -130,7 +139,11 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 ### Upgrade notes
 
 - Keep the persistent data volume and back it up before replacing the container.
-  Database migrations run automatically on startup.
+  Database migrations run automatically on startup. On SQLite, the DNS-name
+  table is rebuilt once to support several addresses per AXFR name.
+- i-doit connections must use an `https://` URL. Prefer a trusted certificate;
+  use the i-doit-only option to skip certificate verification only for an
+  isolated installation with a self-signed certificate.
 - Windows agents installed from an older release need one local installer run
   before they can receive subsequent updates from LanLens. Active registration
   and inventory are retained. The Linux Agent is new in this release.
