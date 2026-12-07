@@ -569,6 +569,7 @@ class DeviceResponse(BaseModel):
     is_registered: bool
     is_new: bool = False
     is_online: bool
+    reachability_sources: List[str] = Field(default_factory=list)
     first_seen: datetime
     last_seen: datetime
     # Deep scan summary (populated when hardware finding available)

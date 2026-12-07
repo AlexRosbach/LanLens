@@ -142,6 +142,7 @@ export interface Device {
   is_registered: boolean
   is_new: boolean
   is_online: boolean
+  reachability_sources?: Array<'vmware' | 'agent' | 'network'>
   first_seen: string
   last_seen: string
   // Deep scan summary

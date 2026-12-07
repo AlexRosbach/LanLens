@@ -618,6 +618,7 @@ export default function DeviceDetail() {
               <InfoRow label={t('vendor')} value={device.vendor} />
               <InfoRow label={t('first_seen')} value={formatDateTime(device.first_seen)} />
               <InfoRow label={t('last_seen')} value={formatDateTime(device.last_seen)} />
+              <InfoRow label="Reachability" value={(device.reachability_sources || []).map((source) => ({ vmware: 'VMware', agent: 'Agent', network: 'Network scan' }[source] || source)).join(' · ') || 'No active source'} />
             </div>
           </div>
         </div>

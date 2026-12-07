@@ -5,6 +5,7 @@ Requires NET_RAW capability (Docker: cap_add: [NET_RAW, NET_ADMIN]).
 """
 import asyncio
 import hashlib
+import json
 import ipaddress
 import logging
 import re
@@ -19,7 +20,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import SessionLocal
-from ..models import Device, DeviceChangeEvent, DeviceIgnoreRule, DeviceIpHistory, DevicePingSample, Notification, ScanRun, Segment, Setting
+from ..models import Device, DeviceChangeEvent, DeviceIgnoreRule, DeviceIpHistory, DevicePingSample, Notification, ScanRun, Segment, Setting, VsphereConnection, VsphereInventoryObject
 from .device_classifier import classify_device
 from .mac_vendor import lookup_vendor, normalize_mac
 from .notification import send_smtp_for_notification, send_telegram_for_notification, send_webhook_for_notification
@@ -70,6 +71,44 @@ NETWORK_CHANGE_TYPE_CHANNEL_RULES = {
     "mac_drift_detected": ("notify_on_mac_drift", "notify_mac_drift"),
     "unknown_dhcp_server": ("notify_on_unknown_dhcp_server", "notify_unknown_dhcp_server"),
 }
+
+
+def _vmware_powered_on_device_ids(db: Session, device_ids) -> set[int]:
+    """Return uniquely linked, currently powered-on VMware VMs."""
+    ids = {device_id for device_id in device_ids if device_id is not None}
+    if not ids:
+        return set()
+    rows = (db.query(VsphereInventoryObject).join(VsphereConnection)
+            .filter(VsphereConnection.enabled.is_(True), VsphereInventoryObject.kind == "vm",
+                    VsphereInventoryObject.device_id.in_(ids),
+                    VsphereInventoryObject.match_status.in_(("existing", "created"))).all())
+    powered_on = set()
+    for row in rows:
+        try:
+            metadata = json.loads(row.metadata_json or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(metadata, dict) and metadata.get("power_state") == "POWERED_ON":
+            powered_on.add(row.device_id)
+    return powered_on
+
+
+def _record_vmware_network_discrepancy(db: Session, device_id: int, reachable: bool, observed_at: datetime) -> None:
+    """Keep one change-timeline entry per network reachability transition."""
+    value = "reachable" if reachable else "unreachable"
+    previous = (db.query(DeviceChangeEvent)
+                .filter(DeviceChangeEvent.device_id == device_id,
+                        DeviceChangeEvent.event_type == "network_reachability_discrepancy")
+                .order_by(DeviceChangeEvent.created_at.desc()).first())
+    if previous and previous.new_value == value:
+        return
+    db.add(DeviceChangeEvent(
+        device_id=device_id, event_type="network_reachability_discrepancy",
+        field_name="network_reachability", old_value=previous.new_value if previous else None,
+        new_value=value, source="scan", created_at=observed_at,
+        message=("VMware reports this VM powered on, but it is not reachable through the network scan."
+                 if not reachable else "Network reachability was restored while VMware reports this VM powered on."),
+    ))
 
 
 def _get_setting_row(db: Session, key: str) -> Optional[Setting]:
@@ -352,8 +391,11 @@ async def monitor_known_device_pings(source: str = "monitor") -> int:
         for device, value in zip(devices, values):
             latency = value if isinstance(value, (int, float)) else None
             success = latency is not None
+            vmware_powered_on = device.id in _vmware_powered_on_device_ids(db, [device.id])
             previous_online = device.is_online
-            device.is_online = success
+            device.is_online = success or vmware_powered_on
+            if vmware_powered_on:
+                _record_vmware_network_discrepancy(db, device.id, success, checked_at)
             if success:
                 device.last_seen = checked_at
                 record_device_ip_history(db, device, device.ip_address, checked_at)
@@ -969,6 +1011,8 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
                     _record_change(db, existing.id, "device_unarchived", "is_archived", True, False, "scan")
                 record_device_ip_history(db, existing, ip, seen_at)
                 record_ping_sample(db, existing.id, True, latency_by_ip.get(ip), "scan", seen_at)
+                if existing.id in _vmware_powered_on_device_ids(db, [existing.id]):
+                    _record_vmware_network_discrepancy(db, existing.id, True, seen_at)
                 if hostname:
                     hostname_changed = apply_hostname(db, existing, hostname, "dns")
                     if _setting_enabled(db, "dns_names_enabled"):
@@ -981,8 +1025,13 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
         devices_offline = 0
         scan_reference_time = scan_run.started_at or datetime.utcnow()
         offline_cutoff = scan_reference_time - _get_offline_grace_period(db)
+        vmware_powered_on_ids = _vmware_powered_on_device_ids(db, (device.id for device in existing_devices.values()))
         for mac_addr, device in existing_devices.items():
             if mac_addr in found_macs or not device.is_online:
+                continue
+            if device.id in vmware_powered_on_ids:
+                record_ping_sample(db, device.id, False, None, "scan", scan_reference_time)
+                _record_vmware_network_discrepancy(db, device.id, False, scan_reference_time)
                 continue
             if device.last_seen and device.last_seen > offline_cutoff:
                 continue

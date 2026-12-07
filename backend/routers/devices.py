@@ -368,6 +368,16 @@ def _device_to_response(
         os_inference = infer_os_family(device, open_ports)
 
     vmware = device_vsphere_inventory(db, device.id) if db is not None and is_advanced_view_enabled(db) else []
+    reachability_sources = []
+    if any(item.get("fields", {}).get("power_state") == "POWERED_ON" for item in vmware):
+        reachability_sources.append("vmware")
+    if db is not None:
+        latest_ping = (db.query(DevicePingSample).filter(DevicePingSample.device_id == device.id)
+                       .order_by(DevicePingSample.checked_at.desc()).first())
+        if latest_ping and latest_ping.success:
+            reachability_sources.append("network")
+    if device.is_registered:
+        reachability_sources.append("agent")
     if hardware_summaries is None and db is not None:
         guests = latest_hardware_by_device(db, [device.id])
         if is_advanced_view_enabled(db):
@@ -408,6 +418,7 @@ def _device_to_response(
         is_registered=device.is_registered,
         is_new=is_new,
         is_online=device.is_online,
+        reachability_sources=reachability_sources,
         first_seen=device.first_seen,
         last_seen=device.last_seen,
         hardware_summary=(hardware_summaries or {}).get(device.id),
