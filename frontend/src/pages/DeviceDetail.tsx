@@ -180,6 +180,12 @@ function passiveInferenceTone(confidence?: string | null) {
   return 'text-text-muted border-border bg-surface2/40'
 }
 
+const REACHABILITY_SOURCE_KEYS = {
+  vmware: 'reachability_source_vmware',
+  agent: 'reachability_source_agent',
+  network: 'reachability_source_network',
+} as const
+
 export default function DeviceDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -539,6 +545,11 @@ export default function DeviceDetail() {
   const showSectionNav = activeFeatureCount >= 2
   const sectionAnchorClass = showSectionNav ? 'scroll-mt-16' : undefined
   const openPortCount = device.latest_scan?.open_ports.length ?? 0
+  const reachabilitySources = device.reachability_sources ?? []
+  const reachabilityLabel = reachabilitySources.length > 0
+    ? reachabilitySources.map((source) => t(REACHABILITY_SOURCE_KEYS[source])).join(' · ')
+    : t('reachability_none')
+  const onlineViaVmwareOnly = device.is_online && reachabilitySources.includes('vmware') && !reachabilitySources.includes('network')
   const visibleSwitchPorts = switchPorts?.has_visualization ? switchPorts.ports : []
   const hasPassiveDiscoveryObservations = passiveObservations.length > 0
   const selectedPassiveMetadata = selectedPassiveObservation ? passiveMetadataEntries(selectedPassiveObservation) : []
@@ -595,6 +606,9 @@ export default function DeviceDetail() {
                 <Badge variant={device.is_online ? 'success' : 'danger'} dot>
                   {device.is_online ? t('badge_online') : t('badge_offline')}
                 </Badge>
+                {onlineViaVmwareOnly && (
+                  <span className="text-xs text-text-muted">{t('online_via_vmware')}</span>
+                )}
                 {!device.is_online && (
                   <Button variant="ghost" size="sm" loading={refreshStatusLoading} onClick={handleRefreshStatus}>
                     {t('refresh_status')}
@@ -618,7 +632,7 @@ export default function DeviceDetail() {
               <InfoRow label={t('vendor')} value={device.vendor} />
               <InfoRow label={t('first_seen')} value={formatDateTime(device.first_seen)} />
               <InfoRow label={t('last_seen')} value={formatDateTime(device.last_seen)} />
-              <InfoRow label="Reachability" value={(device.reachability_sources || []).map((source) => ({ vmware: 'VMware', agent: 'Agent', network: 'Network scan' }[source] || source)).join(' · ') || 'No active source'} />
+              <InfoRow label={t('reachability')} value={reachabilityLabel} />
             </div>
           </div>
         </div>

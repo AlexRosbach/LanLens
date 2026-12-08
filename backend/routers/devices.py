@@ -53,6 +53,7 @@ from ..services.snmp import bulk_identities_for_devices, identity_for_device
 from ..services.dns_names import device_display_name
 from ..services.hostname_authority import apply_hostname
 from ..services.vsphere import device_vsphere_inventory, vmware_dashboard_inventory
+from ..services.reachability import device_reachability_sources
 from ..services.hardware_inventory import hardware_summary, latest_hardware_by_device
 from .services import _apply_tls_result, _inspect_tls_certificate
 
@@ -368,16 +369,9 @@ def _device_to_response(
         os_inference = infer_os_family(device, open_ports)
 
     vmware = device_vsphere_inventory(db, device.id) if db is not None and is_advanced_view_enabled(db) else []
-    reachability_sources = []
-    if any(item.get("fields", {}).get("power_state") == "POWERED_ON" for item in vmware):
-        reachability_sources.append("vmware")
-    if db is not None:
-        latest_ping = (db.query(DevicePingSample).filter(DevicePingSample.device_id == device.id)
-                       .order_by(DevicePingSample.checked_at.desc()).first())
-        if latest_ping and latest_ping.success:
-            reachability_sources.append("network")
-    if device.is_registered:
-        reachability_sources.append("agent")
+    # Detail responses only; list responses leave this unset (null) instead of
+    # pretending a device has no active source.
+    reachability_sources = device_reachability_sources(db, device) if db is not None else None
     if hardware_summaries is None and db is not None:
         guests = latest_hardware_by_device(db, [device.id])
         if is_advanced_view_enabled(db):

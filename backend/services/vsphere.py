@@ -1397,9 +1397,9 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                 status = "created"
         if d:
             if item.get("power_state") == "POWERED_ON":
+                # last_seen stays network evidence; VMware only asserts power state.
                 previous_online = d.is_online
                 d.is_online = True
-                d.last_seen = now
                 _vmware_change(db, d.id, "is_online", previous_online, True, now,
                                "VMware reports this VM powered on")
             previous_hostname = d.hostname

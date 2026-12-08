@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
@@ -569,7 +569,8 @@ class DeviceResponse(BaseModel):
     is_registered: bool
     is_new: bool = False
     is_online: bool
-    reachability_sources: List[str] = Field(default_factory=list)
+    # Active reachability evidence (vmware, agent, network); null when not computed (list views).
+    reachability_sources: Optional[List[Literal["vmware", "agent", "network"]]] = None
     first_seen: datetime
     last_seen: datetime
     # Deep scan summary (populated when hardware finding available)
