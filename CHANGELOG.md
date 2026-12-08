@@ -20,6 +20,25 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Use application catalog status in saved Custom Dashboard filters and columns,
   and retrieve the same information through the REST API.
 
+### New: User management, LDAP and Microsoft Entra ID
+
+- Turn on user management, LDAP / Active Directory and Microsoft Entra ID
+  separately under Settings → Features. Each one only exposes its settings,
+  API routes and sign-in option while it is enabled.
+- Create, edit, deactivate and reactivate local accounts and assign the roles
+  administrator, operator or viewer. The backend enforces roles on every
+  request, so deactivation and role changes take effect immediately.
+- Sign in with directory credentials (LDAP/LDAPS/StartTLS, optional nested AD
+  groups) or with “Sign in with Microsoft” (OIDC with PKCE). Directory groups
+  or Entra app roles map to LanLens roles.
+- A successful connection or sign-in test is required before directory sign-in
+  can be switched on. Secrets are stored encrypted and never returned.
+- Local administrator sign-in always remains available. The last active local
+  administrator cannot be removed, and `reset-password` restores the `admin`
+  account in an emergency.
+- An access audit log records user lifecycle and sign-in configuration changes
+  without secret values.
+
 ### New: Linux Agent and central agent updates
 
 - Install a Linux outbound inventory agent for software, operating system,

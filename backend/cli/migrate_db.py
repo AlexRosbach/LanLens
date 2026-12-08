@@ -78,10 +78,29 @@ def migrate():
     from backend.models import RestApiToken
     RestApiToken.__table__.create(bind=engine, checkfirst=True)
     # New evidence tables use dialect-aware, idempotent DDL on every supported DB.
+    from backend.models import AuthAuditEvent
+    AuthAuditEvent.__table__.create(bind=engine, checkfirst=True)
     from backend.models import IdoitApplicationAssignment, IdoitApplicationCatalog
     IdoitApplicationCatalog.__table__.create(bind=engine, checkfirst=True)
     IdoitApplicationAssignment.__table__.create(bind=engine, checkfirst=True)
     with engine.connect() as conn:
+        # ── #166 ── user management, roles and external identities ────────────
+        if _table_exists(conn, "users"):
+            ts = _timestamp_type()
+            for column, ddl in (
+                ("role", "VARCHAR(16) NOT NULL DEFAULT 'admin'"),
+                ("is_active", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("auth_source", "VARCHAR(16) NOT NULL DEFAULT 'local'"),
+                ("external_id", "VARCHAR(512)"),
+                ("display_name", "VARCHAR(255)"),
+                ("email", "VARCHAR(255)"),
+                ("updated_at", ts),
+                ("deactivated_at", ts),
+            ):
+                if not _column_exists(conn, "users", column):
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
+                    conn.commit()
+                    print(f"Migration: added users.{column}")
         if _table_exists(conn, "vsphere_connections"):
             if not _column_exists(conn, "vsphere_connections", "verify_tls"):
                 conn.execute(text("ALTER TABLE vsphere_connections ADD COLUMN verify_tls BOOLEAN NOT NULL DEFAULT TRUE"))

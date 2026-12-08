@@ -11,7 +11,7 @@ from .database import SessionLocal
 from .models import TokenBlacklist
 from .routers import admin, agents, auth, auto_scan_rules, client_errors, cmdb, connect, credentials, dashboards, debug, deep_scan, devices, dhcp_monitor, dns_names, idoit, inventory, notifications, plugins, scan, scan_nodes, segments, services, snmp
 from .routers import settings as settings_router
-from .routers import api_tokens, vsphere
+from .routers import api_tokens, auth_providers, users, vsphere
 from .services import deep_scan_scheduler, dns_names_scheduler, idoit_scheduler, passive_discovery_scheduler, scheduler
 from .services.initial_discovery import prepare_initial_scan_bootstrap
 from .services.scanner import run_scan
@@ -127,6 +127,8 @@ if cors_origins:
 
 app.include_router(admin.router)
 app.include_router(auth.router)
+app.include_router(users.router)
+app.include_router(auth_providers.router)
 app.include_router(api_tokens.router)
 app.include_router(api_tokens.integration_router)
 app.include_router(client_errors.router)
