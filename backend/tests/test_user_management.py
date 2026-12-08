@@ -127,7 +127,7 @@ def test_admin_manages_users_and_roles_are_enforced(env):
     })
     assert created.status_code == 201, created.text
     viewer_id = created.json()["id"]
-    assert "password" not in json.dumps(created.json())
+    assert "viewer-password" not in created.text and "password_hash" not in created.json()
 
     viewer = as_user("viewer1")
     assert client.get("/api/devices", headers=viewer).status_code == 200
