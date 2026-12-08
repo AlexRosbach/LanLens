@@ -5,7 +5,7 @@ import os
 import time
 from urllib.parse import parse_qs, urlparse
 
-os.environ.setdefault("SECRET_KEY", "test-secret-key-for-user-management-1234567")
+os.environ.setdefault("SECRET_KEY", "user-management-tests-only-not-a-production-secret")
 
 import jwt
 import pytest

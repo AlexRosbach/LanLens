@@ -1,2 +1,4 @@
 # Verified false positive: empty shell variable initialization, not a credential.
 9fe85dd2f1a309038c79d7b54290f726fac1ce84:backend/assets/linux_agent/install.sh:generic-api-key:6
+# Verified false positive: test-only SECRET_KEY placeholder in a unit test, not a credential.
+26a359d7aa0abda4b75b67e2cdbf10ba53d6372b:backend/tests/test_vmware_reachability.py:generic-api-key:12

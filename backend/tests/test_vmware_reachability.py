@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-os.environ.setdefault("SECRET_KEY", "test-secret-key-for-vmware-reachability-1234")
+os.environ.setdefault("SECRET_KEY", "vmware-reachability-tests-only-not-a-production-secret")
 
 from backend.database import Base
 from backend.models import (

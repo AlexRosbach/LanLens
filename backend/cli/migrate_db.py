@@ -86,19 +86,23 @@ def migrate():
     with engine.connect() as conn:
         # ── #166 ── user management, roles and external identities ────────────
         if _table_exists(conn, "users"):
-            ts = _timestamp_type()
-            for column, ddl in (
-                ("role", "VARCHAR(16) NOT NULL DEFAULT 'admin'"),
-                ("is_active", "BOOLEAN NOT NULL DEFAULT TRUE"),
-                ("auth_source", "VARCHAR(16) NOT NULL DEFAULT 'local'"),
-                ("external_id", "VARCHAR(512)"),
-                ("display_name", "VARCHAR(255)"),
-                ("email", "VARCHAR(255)"),
-                ("updated_at", ts),
-                ("deactivated_at", ts),
-            ):
+            # Literal statements only (no interpolated SQL).
+            postgres = engine.dialect.name == "postgresql"
+            user_columns = {
+                "role": text("ALTER TABLE users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'admin'"),
+                "is_active": text("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"),
+                "auth_source": text("ALTER TABLE users ADD COLUMN auth_source VARCHAR(16) NOT NULL DEFAULT 'local'"),
+                "external_id": text("ALTER TABLE users ADD COLUMN external_id VARCHAR(512)"),
+                "display_name": text("ALTER TABLE users ADD COLUMN display_name VARCHAR(255)"),
+                "email": text("ALTER TABLE users ADD COLUMN email VARCHAR(255)"),
+                "updated_at": (text("ALTER TABLE users ADD COLUMN updated_at TIMESTAMP") if postgres
+                               else text("ALTER TABLE users ADD COLUMN updated_at DATETIME")),
+                "deactivated_at": (text("ALTER TABLE users ADD COLUMN deactivated_at TIMESTAMP") if postgres
+                                   else text("ALTER TABLE users ADD COLUMN deactivated_at DATETIME")),
+            }
+            for column, statement in user_columns.items():
                 if not _column_exists(conn, "users", column):
-                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
+                    conn.execute(statement)
                     conn.commit()
                     print(f"Migration: added users.{column}")
         if _table_exists(conn, "vsphere_connections"):
