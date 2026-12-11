@@ -81,6 +81,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Establish missing per-application evidence once for unchanged devices, so
   earlier successful syncs no longer leave catalog and assignment states
   permanently unknown.
+- Start several manual i-doit syncs at once: further device or bulk syncs now
+  wait their turn and run one after another instead of failing with "Another
+  manual i-doit sync is already running".
 - Reorganize the i-doit and VMware settings into focused sections.
 
 ### New: saved Custom Dashboards
