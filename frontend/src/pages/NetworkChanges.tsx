@@ -12,6 +12,7 @@ const EVENT_TYPES = [
   'device_discovered',
   'device_updated',
   'online_state_changed',
+  'network_reachability_discrepancy',
   'ip_changed',
   'hostname_changed',
   'device_archived',
@@ -24,7 +25,7 @@ const EVENT_TYPES = [
 function eventTone(eventType: string): 'success' | 'danger' | 'warning' | 'primary' | 'muted' {
   if (eventType === 'device_discovered' || eventType === 'device_unarchived') return 'success'
   if (eventType === 'device_archived') return 'danger'
-  if (eventType === 'online_state_changed' || eventType === 'ip_changed') return 'warning'
+  if (eventType === 'online_state_changed' || eventType === 'ip_changed' || eventType === 'network_reachability_discrepancy') return 'warning'
   if (eventType === 'device_updated' || eventType === 'maintenance_updated') return 'primary'
   return 'muted'
 }

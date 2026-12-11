@@ -22,6 +22,7 @@ from ..database import SessionLocal
 from ..models import Device, DeviceChangeEvent, DeviceIgnoreRule, DeviceIpHistory, DevicePingSample, Notification, ScanRun, Segment, Setting
 from .device_classifier import classify_device
 from .mac_vendor import lookup_vendor, normalize_mac
+from .reachability import vmware_powered_on_device_ids
 from .notification import send_smtp_for_notification, send_telegram_for_notification, send_webhook_for_notification
 from .scan_targets import parse_additional_scan_targets, routed_target_address_count
 from .settings_helpers import get_scan_interval_minutes
@@ -70,6 +71,33 @@ NETWORK_CHANGE_TYPE_CHANNEL_RULES = {
     "mac_drift_detected": ("notify_on_mac_drift", "notify_mac_drift"),
     "unknown_dhcp_server": ("notify_on_unknown_dhcp_server", "notify_unknown_dhcp_server"),
 }
+
+
+VMWARE_NETWORK_DISCREPANCY_EVENT = "network_reachability_discrepancy"
+
+
+def _record_vmware_network_discrepancy(db: Session, device_id: int, reachable: bool, observed_at: datetime) -> None:
+    """Record network reachability transitions of a VMware-powered-on VM once.
+
+    Only an actual discrepancy (unreachable) opens a timeline entry; a
+    "reachable" entry is written solely to close a previously open one, so
+    healthy VMs never add timeline noise.
+    """
+    value = "reachable" if reachable else "unreachable"
+    previous = (db.query(DeviceChangeEvent.new_value)
+                .filter(DeviceChangeEvent.device_id == device_id,
+                        DeviceChangeEvent.event_type == VMWARE_NETWORK_DISCREPANCY_EVENT)
+                .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()).first())
+    previous_value = previous.new_value if previous else None
+    if previous_value == value or (previous_value is None and reachable):
+        return
+    db.add(DeviceChangeEvent(
+        device_id=device_id, event_type=VMWARE_NETWORK_DISCREPANCY_EVENT,
+        field_name="network_reachability", old_value=previous_value,
+        new_value=value, source="scan", created_at=observed_at,
+        message=("VMware reports this VM powered on, but it is not reachable through the network scan."
+                 if not reachable else "Network reachability was restored while VMware reports this VM powered on."),
+    ))
 
 
 def _get_setting_row(db: Session, key: str) -> Optional[Setting]:
@@ -349,16 +377,22 @@ async def monitor_known_device_pings(source: str = "monitor") -> int:
         values = await asyncio.gather(*tasks, return_exceptions=True)
 
         recorded = 0
+        vmware_powered_on_ids = vmware_powered_on_device_ids(db, (device.id for device in devices))
         for device, value in zip(devices, values):
             latency = value if isinstance(value, (int, float)) else None
             success = latency is not None
+            vmware_powered_on = device.id in vmware_powered_on_ids
             previous_online = device.is_online
-            device.is_online = success
+            # VMware power state is authoritative for reachability; the ping
+            # result is still kept as network evidence below.
+            device.is_online = success or vmware_powered_on
+            if vmware_powered_on:
+                _record_vmware_network_discrepancy(db, device.id, success, checked_at)
             if success:
                 device.last_seen = checked_at
                 record_device_ip_history(db, device, device.ip_address, checked_at)
-            if previous_online != success:
-                _record_change(db, device.id, "online_state_changed", "is_online", previous_online, success, source)
+            if previous_online != device.is_online:
+                _record_change(db, device.id, "online_state_changed", "is_online", previous_online, device.is_online, source)
             record_ping_sample(db, device.id, success, latency, source, checked_at)
             recorded += 1
 
@@ -843,6 +877,7 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
         existing_devices_by_ip: Dict[str, Device] = {
             d.ip_address: d for d in all_devices if d.ip_address
         }
+        vmware_powered_on_ids = vmware_powered_on_device_ids(db, (d.id for d in all_devices))
 
         enabled_ignore_rules = db.query(DeviceIgnoreRule).filter(DeviceIgnoreRule.enabled == True).all()
         segment_rows = db.query(Segment).all()
@@ -969,6 +1004,8 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
                     _record_change(db, existing.id, "device_unarchived", "is_archived", True, False, "scan")
                 record_device_ip_history(db, existing, ip, seen_at)
                 record_ping_sample(db, existing.id, True, latency_by_ip.get(ip), "scan", seen_at)
+                if existing.id in vmware_powered_on_ids:
+                    _record_vmware_network_discrepancy(db, existing.id, True, seen_at)
                 if hostname:
                     hostname_changed = apply_hostname(db, existing, hostname, "dns")
                     if _setting_enabled(db, "dns_names_enabled"):
@@ -982,7 +1019,18 @@ async def run_scan(scan_type: str = "scheduled") -> Optional[ScanRun]:
         scan_reference_time = scan_run.started_at or datetime.utcnow()
         offline_cutoff = scan_reference_time - _get_offline_grace_period(db)
         for mac_addr, device in existing_devices.items():
-            if mac_addr in found_macs or not device.is_online:
+            if mac_addr in found_macs:
+                continue
+            if device.id in vmware_powered_on_ids:
+                # Not seen on the network, but VMware reports the VM powered
+                # on: keep it online and record the discrepancy once.
+                if not device.is_online:
+                    device.is_online = True
+                    _record_change(db, device.id, "online_state_changed", "is_online", False, True, "vsphere")
+                record_ping_sample(db, device.id, False, None, "scan", scan_reference_time)
+                _record_vmware_network_discrepancy(db, device.id, False, scan_reference_time)
+                continue
+            if not device.is_online:
                 continue
             if device.last_seen and device.last_seen > offline_cutoff:
                 continue
