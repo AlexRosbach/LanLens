@@ -3863,7 +3863,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             details["application_resolution_counts"] = counts
             details["application_lookup"] = {
                 "create_policy": config.create_policy,
-                "matching_revision": 3,
+                "matching_revision": APPLICATION_MATCHING_REVISION,
                 "build_commit": BUILD_COMMIT,
                 **getattr(client, "application_lookup_debug", {}),
                 "unmatched_examples": [{"title": title, "candidates": _application_title_candidates(title)}

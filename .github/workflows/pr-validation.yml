@@ -287,6 +287,23 @@ jobs:
         id: stage
         run: |
           set -euo pipefail
+          # The public Rekor transparency log occasionally answers HTTP 5xx and
+          # cosign gives up after two quick attempts. Retry with backoff so a
+          # short Sigstore outage does not fail an otherwise verified build.
+          cosign_retry() {
+            local attempt
+            for attempt in 1 2 3 4; do
+              if cosign "$@"; then
+                return 0
+              fi
+              if (( attempt < 4 )); then
+                echo "::warning::cosign $1 failed (attempt $attempt/4), retrying in $((attempt * 20))s"
+                sleep $((attempt * 20))
+              fi
+            done
+            echo "::error::cosign $1 failed after 4 attempts"
+            return 1
+          }
           for target in lanlens lanlens-mcp; do
             refs=()
             for arch in amd64 arm64; do
@@ -305,7 +322,7 @@ jobs:
               [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
               remote="$IMAGE@$digest"
               test "$(docker buildx imagetools inspect --raw "$remote" | jq -er '.config.digest')" = "$expected"
-              cosign attest --yes --type cyclonedx --predicate "$dir/sbom.json" "$remote"
+              cosign_retry attest --yes --type cyclonedx --predicate "$dir/sbom.json" "$remote"
               refs+=("$remote")
               docker image rm "$staging" "$local_image"
             done
@@ -320,7 +337,7 @@ jobs:
               '(.manifests | length) == 2 and
                any(.manifests[]; .digest == $amd and .platform.os == "linux" and .platform.architecture == "amd64") and
                any(.manifests[]; .digest == $arm and .platform.os == "linux" and .platform.architecture == "arm64")' >/dev/null
-            cosign sign --yes "$IMAGE@$digest"
+            cosign_retry sign --yes "$IMAGE@$digest"
             echo "$target=$digest" >> "$GITHUB_OUTPUT"
           done
       - name: Attest LanLens build provenance
