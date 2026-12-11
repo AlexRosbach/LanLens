@@ -37,6 +37,14 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
+function AdminRoute({ children }: { children: ReactNode }) {
+  // Non-administrators cannot change settings; the backend enforces this too.
+  const { user } = useAuthStore()
+  // A missing role means an older backend without roles: treat as administrator.
+  if (user && (user.role ?? 'admin') !== 'admin') return <Navigate to="/" replace />
+  return <>{children}</>
+}
+
 function AuthRoute({ children }: { children: ReactNode }) {
   const { authenticated, user } = useAuthStore()
 
@@ -103,8 +111,8 @@ export default function App() {
               <Route path="services" element={<Services />} />
               <Route path="applications" element={<Applications />} />
               <Route path="dhcp-monitor" element={<DhcpMonitor />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="deep-scan-settings" element={<DeepScanSettings />} />
+              <Route path="settings" element={<AdminRoute><Settings /></AdminRoute>} />
+              <Route path="deep-scan-settings" element={<AdminRoute><DeepScanSettings /></AdminRoute>} />
               <Route path="notifications" element={<Notifications />} />
               <Route path="changes" element={<NetworkChanges />} />
               <Route path="topology" element={<NetworkTopology />} />

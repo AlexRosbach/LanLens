@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
@@ -17,6 +17,7 @@ import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBac
 import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
+import AccessManagement from '../components/settings/AccessManagement'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
@@ -37,7 +38,7 @@ interface SnmpDiagnosticsSelection {
   isError: boolean
 }
 
-type SettingsSection = 'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
+type SettingsSection = 'system' | 'features' | 'access' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
 
 interface IdoitMapping {
   name?: string
@@ -455,6 +456,16 @@ export default function Settings() {
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
   const [activeSection, setActiveSection] = useState<SettingsSection>('system')
+  // Access sections follow the *saved* feature flags: the backend hides the
+  // corresponding routes until a flag is persisted.
+  const [savedAccess, setSavedAccess] = useState<{ user_management_enabled: boolean; ldap_enabled: boolean; entra_enabled: boolean } | null>(null)
+  const accessFeaturesSaved = !!savedAccess && (savedAccess.user_management_enabled || savedAccess.ldap_enabled || savedAccess.entra_enabled)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rememberAccess = (data: AllSettings) => setSavedAccess({
+    user_management_enabled: data.user_management_enabled,
+    ldap_enabled: data.ldap_enabled,
+    entra_enabled: data.entra_enabled,
+  })
   const setAdvancedViewEnabled = useUiSettingsStore((state) => state.setAdvancedViewEnabled)
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
@@ -480,6 +491,7 @@ export default function Settings() {
     // not re-fetch and overwrite form fields or the mapping editor mid-edit.
     settingsApi.get().then((data) => {
       setSettings(data)
+      rememberAccess(data)
       setAdvancedViewEnabled(data.advanced_view_enabled)
       setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
@@ -509,6 +521,24 @@ export default function Settings() {
       toast.error(t('settings_load_failed'))
     })
   }, [])
+
+  useEffect(() => {
+    // Returning from an Entra ID test sign-in (redirected by the backend).
+    const entraTest = searchParams.get('entra_test')
+    if (!entraTest) return
+    setActiveSection('access')
+    if (entraTest === 'ok') toast.success(t('entra_test_ok'))
+    else toast.error(t('entra_test_failed'))
+    const next = new URLSearchParams(searchParams)
+    next.delete('entra_test')
+    setSearchParams(next, { replace: true })
+  }, [searchParams])
+
+  useEffect(() => {
+    if (savedAccess && !accessFeaturesSaved && activeSection === 'access') {
+      setActiveSection('features')
+    }
+  }, [activeSection, savedAccess, accessFeaturesSaved])
 
   useEffect(() => {
     if (settings && !settings.advanced_view_enabled && ['automation', 'lifecycle', 'inventory', 'database', 'cmdb', 'debug'].includes(activeSection)) {
@@ -1375,6 +1405,7 @@ export default function Settings() {
       toast.success(result.data.message || t('settings_imported'))
       settingsApi.get().then((data) => {
         setSettings(data)
+        rememberAccess(data)
         setAdvancedViewEnabled(data.advanced_view_enabled)
         setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
@@ -1607,7 +1638,13 @@ export default function Settings() {
         current.show_applications_nav,
         current.show_vsphere,
         current.rest_api_enabled,
+        {
+          user_management_enabled: current.user_management_enabled,
+          ldap_enabled: current.ldap_enabled,
+          entra_enabled: current.entra_enabled,
+        },
       )
+      rememberAccess(current)
       setAdvancedViewEnabled(current.advanced_view_enabled)
       setShowCmdbIntegrations(current.advanced_view_enabled && current.show_cmdb_integrations)
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
@@ -1657,6 +1694,7 @@ export default function Settings() {
     { key: 'notifications' as const, label: t('notifications') },
     { key: 'backup' as const, label: t('backup_restore') },
     { key: 'features' as const, label: 'Features & advanced' },
+    ...(accessFeaturesSaved ? [{ key: 'access' as const, label: t('access_settings_tab') }] : []),
     ...(current.advanced_view_enabled || current.rest_api_enabled ? [{ key: 'api' as const, label: t('api_settings') }] : []),
     ...(current.advanced_view_enabled ? [
       { key: 'automation' as const, label: t('automation_settings_tab') },
@@ -1672,7 +1710,7 @@ export default function Settings() {
   // level surfaces related settings without making every technical section
   // compete for attention in one crowded strip.
   const settingsNavGroups: { key: string; label: string; sections: SettingsSection[] }[] = [
-    { key: 'general', label: t('system'), sections: ['system', 'features'] },
+    { key: 'general', label: t('system'), sections: ['system', 'features', 'access'] },
     { key: 'network', label: t('network_discovery'), sections: ['network'] },
     { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'lifecycle', 'notifications'] },
     { key: 'data', label: t('inventory_tools_title'), sections: ['inventory', 'api', 'backup', 'database', 'cmdb', 'debug'] },
@@ -1735,6 +1773,34 @@ export default function Settings() {
           label: 'Custom dashboards',
           description: 'Create reusable device filters and save them as dashboard views.',
           onChange: (checked: boolean) => setSettings({ ...current, show_custom_dashboards: checked }),
+        },
+      ],
+    },
+    {
+      id: 'access',
+      title: t('feature_category_access'),
+      description: t('feature_category_access_hint'),
+      items: [
+        {
+          key: 'user-management',
+          checked: current.user_management_enabled,
+          label: t('feature_user_management'),
+          description: t('feature_user_management_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, user_management_enabled: checked }),
+        },
+        {
+          key: 'ldap',
+          checked: current.ldap_enabled,
+          label: t('feature_ldap'),
+          description: t('feature_ldap_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, ldap_enabled: checked }),
+        },
+        {
+          key: 'entra',
+          checked: current.entra_enabled,
+          label: t('feature_entra'),
+          description: t('feature_entra_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, entra_enabled: checked }),
         },
       ],
     },
@@ -2107,6 +2173,14 @@ export default function Settings() {
           </div>
         </div>
       </div>
+      )}
+
+      {activeSection === 'access' && savedAccess && (
+        <AccessManagement
+          userManagement={savedAccess.user_management_enabled}
+          ldap={savedAccess.ldap_enabled}
+          entra={savedAccess.entra_enabled}
+        />
       )}
 
       {activeSection === 'api' && <ApiTokensCard onManageFeatures={() => setActiveSection('features')} />}
