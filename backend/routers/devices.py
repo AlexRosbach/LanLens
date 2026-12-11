@@ -53,6 +53,7 @@ from ..services.snmp import bulk_identities_for_devices, identity_for_device
 from ..services.dns_names import device_display_name
 from ..services.hostname_authority import apply_hostname
 from ..services.vsphere import device_vsphere_inventory, vmware_dashboard_inventory
+from ..services.reachability import device_reachability_sources
 from ..services.hardware_inventory import hardware_summary, latest_hardware_by_device
 from .services import _apply_tls_result, _inspect_tls_certificate
 
@@ -368,6 +369,9 @@ def _device_to_response(
         os_inference = infer_os_family(device, open_ports)
 
     vmware = device_vsphere_inventory(db, device.id) if db is not None and is_advanced_view_enabled(db) else []
+    # Detail responses only; list responses leave this unset (null) instead of
+    # pretending a device has no active source.
+    reachability_sources = device_reachability_sources(db, device) if db is not None else None
     if hardware_summaries is None and db is not None:
         guests = latest_hardware_by_device(db, [device.id])
         if is_advanced_view_enabled(db):
@@ -408,6 +412,7 @@ def _device_to_response(
         is_registered=device.is_registered,
         is_new=is_new,
         is_online=device.is_online,
+        reachability_sources=reachability_sources,
         first_seen=device.first_seen,
         last_seen=device.last_seen,
         hardware_summary=(hardware_summaries or {}).get(device.id),

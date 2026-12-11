@@ -142,6 +142,8 @@ export interface Device {
   is_registered: boolean
   is_new: boolean
   is_online: boolean
+  /** Active reachability evidence; null in list responses where it is not computed. */
+  reachability_sources?: Array<'vmware' | 'agent' | 'network'> | null
   first_seen: string
   last_seen: string
   // Deep scan summary

@@ -65,6 +65,10 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Map selected custom attributes and tag categories into documentation fields.
   Optionally import or write an i-doit SYSID through a selected custom attribute.
 - Schedule VMware discovery by interval or weekdays/time.
+- Treat a uniquely matched VM that VMware reports as powered on as online, even
+  when the network scan cannot reach it. The gap is recorded once in the device
+  timeline, and Connection Info shows whether VMware, an inventory agent or the
+  network scan currently confirms reachability.
 
 ### Improved: i-doit integration
 

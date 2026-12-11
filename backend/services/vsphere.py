@@ -1396,6 +1396,12 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                     ip_index[ip].append(d)
                 status = "created"
         if d:
+            if item.get("power_state") == "POWERED_ON":
+                # last_seen stays network evidence; VMware only asserts power state.
+                previous_online = d.is_online
+                d.is_online = True
+                _vmware_change(db, d.id, "is_online", previous_online, True, now,
+                               "VMware reports this VM powered on")
             previous_hostname = d.hostname
             if apply_hostname(db, d, item["name"], "vsphere"):
                 _vmware_change(db, d.id, "hostname", previous_hostname, d.hostname, now, "VMware inventory hostname is authoritative")
