@@ -20,8 +20,9 @@ from backend.models import (DeepScanFinding, DeepScanRun, Device, IdoitApplicati
                             IdoitApplicationCatalog, IdoitDeviceSync, Setting, User)
 from backend.routers import inventory
 from backend.services.idoit import sync_device_to_idoit, update_config
+from backend.services import idoit_application_status
 from backend.services.idoit_application_status import (
-    refresh_application_catalog,
+    refresh_application_catalog, source_fingerprint,
 )
 from backend.services.software_inventory import application_catalog_rows, list_software_inventory
 from backend.tests.test_idoit_reconciliation_regressions import SnapshotClient
@@ -167,6 +168,19 @@ class ApplicationIdoitStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["counts"]["unknown"], 3)
         self.assertEqual({row["catalog_status"] for row in list_software_inventory(self.db)["products"]}, {"unknown"})
+
+    async def test_matching_revision_invalidates_stale_catalog_evidence(self):
+        """An improved resolver must not leave older missing results visible."""
+        self.observation([{"name": "7-Zip 21.07 (x64)"}])
+        with patch("backend.services.idoit.IdoitClient", return_value=CatalogClient()):
+            await refresh_application_catalog(self.db)
+        self.assertEqual(list_software_inventory(self.db)["products"][0]["catalog_status"], "missing")
+        old_revision = idoit_application_status.APPLICATION_MATCHING_REVISION
+        try:
+            idoit_application_status.APPLICATION_MATCHING_REVISION = old_revision + 1
+            self.assertEqual(list_software_inventory(self.db)["products"][0]["catalog_status"], "unknown")
+        finally:
+            idoit_application_status.APPLICATION_MATCHING_REVISION = old_revision
 
     async def test_incomplete_catalog_cannot_claim_missing_and_target_change_invalidates(self):
         self.observation([{"name": "Example Runtime"}])
