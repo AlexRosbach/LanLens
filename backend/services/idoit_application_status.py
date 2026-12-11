@@ -15,7 +15,7 @@ SYNC_STATES = ("synced", "not_synced", "error", "unknown")
 
 # Bump whenever application-title normalization changes. Cached catalog evidence
 # must never claim a stale match after the resolver has become more capable.
-APPLICATION_MATCHING_REVISION = 4
+APPLICATION_MATCHING_REVISION = 5
 
 
 def _digest(value):
