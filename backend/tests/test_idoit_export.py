@@ -1805,6 +1805,72 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.calls, 1)
         self.assertEqual(client.assert_method, "cmdb.dialog.read")
 
+    async def test_model_manufacturer_dialog_accepts_keyed_and_nested_results(self):
+        from backend.services.idoit import _dialog_rows
+        self.assertEqual(_dialog_rows([{"id": "1", "title": "Dell"}]), [{"id": "1", "title": "Dell"}])
+        self.assertEqual(_dialog_rows({"14": {"title": "HPE"}}), [{"id": "14", "title": "HPE"}])
+        self.assertEqual(_dialog_rows([[{"id": "3", "title": "Lenovo"}]]), [{"id": "3", "title": "Lenovo"}])
+        self.assertEqual(_dialog_rows([]), [])
+        self.assertIsNone(_dialog_rows({"success": False, "message": "error"}))
+        self.assertIsNone(_dialog_rows("Dell"))
+
+        class Client(IdoitClient):
+            async def call(self, method, params=None):
+                return {"14": {"id": "14", "title": "Example manufacturer"}}
+        client = Client(get_config(self.Session()))
+        self.assertEqual(await client.resolve_model_manufacturer("Example manufacturer", {}), {"status": "matched", "id": 14})
+
+    def test_model_title_is_left_unchanged_without_a_manufacturer(self):
+        from backend.services.idoit import _drop_dependent_model_title
+        model = {"title": "PowerEdge R750", "serial": "ABC123"}
+        self.assertEqual(_drop_dependent_model_title(model), "; model title not modified")
+        self.assertEqual(model, {"serial": "ABC123"})
+        self.assertEqual(_drop_dependent_model_title(model), "")
+
+    async def test_model_title_change_is_saved_together_with_its_manufacturer(self):
+        class Client(IdoitClient):
+            saved = []
+
+            async def read_category(self, object_id, category):
+                return [{"id": "5", "manufacturer": {"id": "14", "title": "Dell"}, "title": {"id": "2", "title": "R740"}, "serial": "ABC123"}]
+
+            async def save_category(self, object_id, category, data, entry_id=None):
+                self.saved.append((category, data, entry_id))
+                return {"success": True}
+
+        client = Client(get_config(self.Session()))
+        results = await client.reconcile_category("42", "C__CATG__MODEL", [{"manufacturer": 14, "title": "R750", "serial": "ABC123"}])
+        self.assertEqual(results[0]["status"], "updated")
+        self.assertEqual(client.saved, [("C__CATG__MODEL", {"title": "R750", "manufacturer": 14}, "5")])
+
+    async def test_application_catalog_accepts_a_technical_role_descriptor(self):
+        def client_for(titles):
+            class Client(IdoitClient):
+                async def read_objects(self, params):
+                    if params["filter"].get("title") is not None:
+                        return []
+                    return [{"id": str(index), "title": title, "type_const": "C__OBJTYPE__APPLICATION"}
+                            for index, title in enumerate(titles, 1)]
+
+                async def create_object(self, title, object_type):
+                    raise AssertionError("matching must not create " + title)
+            return Client(get_config(self.Session()))
+
+        result = await client_for(["Openfire XMPP-Server"]).resolve_application("Openfire 4.7.5")
+        self.assertEqual((result["object_id"], result["lookup"]), ("1", "descriptor_catalog"))
+        self.assertEqual(result["matched_title"], "Openfire XMPP-Server")
+        # An exact product object always wins over a descriptor title.
+        self.assertEqual((await client_for(["Openfire XMPP-Server", "Openfire"]).resolve_application("Openfire 4.7.5"))["object_id"], "2")
+        # Several descriptor candidates are reported, never guessed.
+        self.assertEqual((await client_for(["Postfix Mail Server", "Postfix Mail Client"]).resolve_application("Postfix 3.7"))["action"], "ambiguous_match")
+        # A bare role, another product word, an edition or another release is a different product.
+        for installed, catalog in (("FileZilla 3.66.4", "FileZilla Server"), ("FileZilla Server 1.8.0", "FileZilla"),
+                                   ("Microsoft", "Microsoft Teams Client"), ("Docker 24.0.7", "Docker Desktop Server"),
+                                   ("Openfire 4.7.5", "Openfire 5 XMPP Server"), ("Openfire 4.7.5", "Openfire XMPP-Server Enterprise"),
+                                   ("Git 2.43.0", "Git Web Server")):
+            result = await client_for([catalog]).resolve_application(installed)
+            self.assertIsNone(result["object_id"], (installed, catalog, result))
+
     def test_certificate_export_ignores_failed_checks_without_identity(self):
         from backend.services.idoit import _tls_certificate_entries
         from backend.models import Service
@@ -1990,23 +2056,87 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
 
     def test_windows_os_edition_is_separate_from_product_and_build(self):
         from backend.services.idoit import _operating_system_assignment
-        for edition in ("Datacenter", "Essentials"):
+        for edition in ("Standard", "Datacenter", "Essentials"):
             result = _operating_system_assignment("Microsoft Windows Server 2025 " + edition + " 10.0.26100")
             self.assertEqual(result["title"], "Windows Server 2025")
             self.assertEqual(result["assigned_variant"], edition)
             self.assertEqual(result["assigned_version"], "10.0.26100")
         self.assertEqual(_operating_system_assignment("Red Hat Enterprise Linux 9.4")["title"], "Red Hat Enterprise Linux 9.4")
 
-    def test_windows_standard_remains_an_os_title_without_variant(self):
+    def test_windows_server_standard_is_split_into_product_and_variant(self):
         from backend.services.idoit import _operating_system_assignment
-        result = _operating_system_assignment("Microsoft Windows Server 2025 Standard 10.0.26100")
-        self.assertEqual(result["title"], "Microsoft Windows Server 2025 Standard 10.0.26100")
-        self.assertNotIn("assigned_variant", result)
+        result = _operating_system_assignment("Microsoft Windows Server 2019 Standard 10.0.17763")
+        self.assertEqual(result, {
+            "title": "Windows Server 2019",
+            "assigned_variant": "Standard",
+            "detected_title": "Microsoft Windows Server 2019 Standard 10.0.17763",
+            "assigned_version": "10.0.17763",
+        })
 
-    def test_windows_server_standard_caption_without_nt_build_has_no_variant(self):
+    def test_windows_server_standard_caption_without_nt_build_uses_release_year(self):
         from backend.services.idoit import _operating_system_assignment
         result = _operating_system_assignment("Microsoft Windows Server 2022 Standard")
-        self.assertEqual(result, {"title": "Microsoft Windows Server 2022 Standard", "assigned_version": "2022"})
+        self.assertEqual(result, {
+            "title": "Windows Server 2022",
+            "assigned_variant": "Standard",
+            "detected_title": "Microsoft Windows Server 2022 Standard",
+            "assigned_version": "2022",
+        })
+
+    async def test_os_entry_links_canonical_product_and_standard_variant(self):
+        from backend.services.idoit import _operating_system_assignment, _resolve_operating_system_entry
+
+        class Client(IdoitClient):
+            variant_calls = []
+
+            async def read_objects(self, params):
+                return [{"id": "100", "title": "Windows Server 2019", "type_const": "C__OBJTYPE__OPERATING_SYSTEM"}]
+
+            async def resolve_os_variant(self, object_id, variant):
+                self.variant_calls.append((object_id, variant))
+                return {"status": "created", "entry_id": "7"}
+
+        client = Client(get_config(self.Session()))
+        operating_system = _operating_system_assignment("Microsoft Windows Server 2019 Standard 10.0.17763")
+        entry, details, warnings = await _resolve_operating_system_entry(client, operating_system, False, {})
+        self.assertEqual(entry, {"application": 100, "assigned_version": "10.0.17763", "assigned_variant": 7})
+        self.assertEqual(client.variant_calls, [("100", "Standard")])
+        self.assertEqual(warnings, [])
+        self.assertEqual(details["operating_system"]["object_id"], "100")
+
+    async def test_os_entry_uses_edition_object_without_adding_a_variant(self):
+        from backend.services.idoit import _operating_system_assignment, _resolve_operating_system_entry
+
+        class Client(IdoitClient):
+            async def read_objects(self, params):
+                return [{"id": "99", "title": "Windows Server 2019 Standard", "type_const": "C__OBJTYPE__OPERATING_SYSTEM"}]
+
+            async def resolve_os_variant(self, object_id, variant):
+                raise AssertionError("an edition-specific object already carries the edition")
+
+            async def create_object(self, title, object_type):
+                raise AssertionError("an existing edition object must not be duplicated")
+
+        client = Client(get_config(self.Session()))
+        operating_system = _operating_system_assignment("Microsoft Windows Server 2019 Standard 10.0.17763")
+        entry, details, warnings = await _resolve_operating_system_entry(client, operating_system, False, {})
+        self.assertEqual(entry, {"application": 99, "assigned_version": "10.0.17763"})
+        self.assertEqual(details["operating_system"]["action"], "matched_edition_specific_fallback")
+        self.assertEqual(details["operating_system_variant"]["reason"], "edition_in_object_title")
+        self.assertEqual(warnings, [])
+
+    async def test_os_entry_reports_missing_os_object(self):
+        from backend.services.idoit import _operating_system_assignment, _resolve_operating_system_entry
+
+        class Client(IdoitClient):
+            async def read_objects(self, params):
+                return []
+
+        client = Client(get_config(self.Session()))
+        operating_system = _operating_system_assignment("Microsoft Windows Server 2019 Datacenter 10.0.17763")
+        entry, _, warnings = await _resolve_operating_system_entry(client, operating_system, False, {})
+        self.assertIsNone(entry)
+        self.assertIn("no unique Operating System object match", warnings[0])
 
     async def test_canonical_os_resolver_excludes_edition_objects(self):
         class Client(IdoitClient):

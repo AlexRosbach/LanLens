@@ -1151,11 +1151,10 @@ def _split_windows_os_edition(title: str) -> tuple[str, str | None]:
     if match.group("n"):
         variant += " N"
     variant = {"Professional": "Pro"}.get(variant, variant)
-    # i-doit installations commonly expose Windows Server Standard as a full
-    # Operating System object, not as an Application Variant. Keep that edition
-    # in the object title so the OS category's Variant field remains empty.
-    if variant == "Standard":
-        return title, None
+    # Standard is an edition like Datacenter: resolve the canonical product
+    # (e.g. "Windows Server 2019") and record the edition as its variant.
+    # Catalogs that model "Windows Server 2019 Standard" as an object of its
+    # own are still matched by the edition-specific fallback during sync.
     return re.sub(r"\s+", " ", match.group("product")).strip(), variant
 
 
@@ -2093,6 +2092,26 @@ def log_sync(db: Session, device_id: Optional[int], mode: str, result: str, mess
     return row
 
 
+def _dialog_rows(raw: Any) -> Optional[list[dict[str, Any]]]:
+    """Normalize a cmdb.dialog.read result into a list of {id, title} rows.
+
+    The documented shape is a JSON array. Some i-doit versions serialize the
+    same entries as an object keyed by entry ID, or wrap them one level deeper
+    (a known API issue for several dialog properties). An empty dialog is a
+    valid, empty list. Anything else is rejected so a broken read never looks
+    like "manufacturer not found".
+    """
+    if isinstance(raw, dict) and raw and all(isinstance(value, dict) for value in raw.values()):
+        raw = [{"id": value.get("id", key), **value} for key, value in raw.items()]
+    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
+        raw = raw[0]
+    if raw in ({}, []):
+        return []
+    if not isinstance(raw, list) or any(not isinstance(row, dict) for row in raw):
+        return None
+    return raw
+
+
 def _plain_category_value(value: Any) -> Any:
     if isinstance(value, dict):
         for key in ("value", "title", "name", "const", "id"):
@@ -2303,6 +2322,39 @@ def _application_match_key(value: str) -> str:
     text = re.sub(r"(?<=\d)(?=[a-z])", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
+
+# A hand-maintained i-doit application title may describe the product's role
+# ("Openfire XMPP-Server" for the installed "Openfire"). Only a technical
+# qualifier from this list followed by a role word counts as a descriptor; a
+# bare role ("FileZilla Server" vs. the "FileZilla" client) or any other word
+# ("Microsoft Teams Client") denotes a different product.
+_APPLICATION_ROLE_WORDS = {"server", "client", "service", "daemon", "agent"}
+_APPLICATION_ROLE_QUALIFIERS = {
+    "xmpp", "jabber", "web", "http", "https", "mail", "smtp", "imap", "ftp", "sftp", "ssh",
+    "dns", "dhcp", "ldap", "sql", "database", "db", "file", "print", "proxy", "vpn", "sip",
+    "voip", "chat", "messaging", "application", "backup", "monitoring", "media", "streaming",
+    "license", "licence", "terminal", "remote", "ntp", "syslog", "radius", "tftp", "snmp",
+}
+
+
+def _application_descriptor_match(product_key: str, catalog_key: str) -> bool:
+    """True if one key is the other plus "<qualifier...> <role>".
+
+    "openfire" ~ "openfire xmpp server" and the reverse. The shorter key must
+    be a distinctive product name (at least four letters); the extra words are
+    one or two qualifiers from _APPLICATION_ROLE_QUALIFIERS followed by one
+    role word, so no version, edition or other product name can slip in.
+    Uniqueness is enforced by the caller.
+    """
+    short, long_ = sorted((product_key, catalog_key), key=len)
+    if short == long_ or not long_.startswith(short + " "):
+        return False
+    if sum(char.isalpha() for char in short) < 4:
+        return False
+    extra = long_[len(short) + 1:].split()
+    if not 2 <= len(extra) <= 3 or extra[-1] not in _APPLICATION_ROLE_WORDS:
+        return False
+    return all(word in _APPLICATION_ROLE_QUALIFIERS for word in extra[:-1])
 
 def _application_catalog_aliases(title: str) -> set[str]:
     # Architecture is not a product edition. Keep explicit catalog versions
@@ -2724,6 +2776,22 @@ class IdoitClient:
                 return {**direct, "title": wanted,
                         "action": "matched" if candidate == wanted else "matched_normalized",
                         "matched_title": candidate, "lookup": "direct_fallback"}
+        # Hand-maintained catalogs often add a role to the product name
+        # ("Openfire XMPP-Server" for the installed "Openfire 4.7.5"). Accept
+        # that only for the version-free product title and only when exactly
+        # one catalog object qualifies; otherwise report the ambiguity.
+        product_key = _application_match_key(candidates[-1])
+        descriptor_matches = {oid: name for entries in self._application_catalog.values()
+                              for oid, name in entries.items()
+                              if any(_application_descriptor_match(product_key, alias)
+                                     for alias in _application_catalog_aliases(name))}
+        if len(descriptor_matches) > 1:
+            return {"object_id": None, "action": "ambiguous_match", "title": wanted,
+                    "candidates": list(descriptor_matches.values()), "lookup": "descriptor_catalog"}
+        if len(descriptor_matches) == 1:
+            object_id, matched_title = next(iter(descriptor_matches.items()))
+            return {"object_id": object_id, "action": "matched_normalized", "title": wanted,
+                    "matched_title": matched_title, "lookup": "descriptor_catalog"}
         if not create_missing:
             return {"object_id": None, "action": "match_required", "title": wanted, "lookup": "typed_catalog"}
         object_id = await self.create_object(wanted, object_type)
@@ -3220,9 +3288,11 @@ class IdoitClient:
         category, prop = "C__CATG__MODEL", "manufacturer"
         if "model_manufacturers" not in cache:
             raw = await self.call("cmdb.dialog.read", {"category": category, "property": prop})
-            if not isinstance(raw, list) or any(not isinstance(row, dict) for row in raw):
-                raise IdoitConnectionError("Invalid manufacturer dialog response", stage="dialog_read")
-            cache["model_manufacturers"] = raw
+            rows = _dialog_rows(raw)
+            if rows is None:
+                raise IdoitConnectionError(
+                    f"Invalid manufacturer dialog response ({type(raw).__name__})", stage="dialog_read")
+            cache["model_manufacturers"] = rows
         matches = {oid for row in cache["model_manufacturers"]
                    if _normalized_match_text(row.get("title")) == _normalized_match_text(title)
                    if (oid := _object_reference_id(row.get("id")))}
@@ -3328,6 +3398,10 @@ class IdoitClient:
                 continue
             changes = {field: value for field, value in data.items()
                        if row is None or not _category_value_equal(field, row.get(field), value)}
+            if category == "C__CATG__MODEL" and "title" in changes and data.get("manufacturer") not in (None, ""):
+                # The model title Dialog+ depends on the manufacturer; send
+                # both together so i-doit resolves the title under it.
+                changes.setdefault("manufacturer", data["manufacturer"])
             if not changes:
                 results.append({"status": "unchanged", "entry_id": entry_id})
                 continue
@@ -3598,6 +3672,81 @@ def _category_payloads(fields: dict[str, Any]) -> tuple[dict[str, Any], dict[str
     return categories, direct
 
 
+def _drop_dependent_model_title(model_data: dict[str, Any]) -> str:
+    """C__CATG__MODEL.title is a Dialog+ whose parent is the manufacturer.
+
+    Saving a model title without a resolvable manufacturer makes i-doit reject
+    the whole entry, including unrelated fields such as the serial number.
+    Leave the model title unchanged in that case so the rest still saves.
+    """
+    if model_data.pop("title", None) in (None, ""):
+        return ""
+    return "; model title not modified"
+
+
+async def _resolve_operating_system_entry(client, operating_system: dict[str, Any], create_missing: bool,
+                                          application_run: dict) -> tuple[Optional[dict[str, Any]], dict[str, Any], list[str]]:
+    """Resolve the OS object (and edition variant) for C__CATG__OPERATING_SYSTEM.
+
+    Returns the category entry (or None), sync details and warnings. A
+    canonical product object plus an Application Variant is preferred. When
+    the catalog has no canonical object, an exactly matching edition-specific
+    object (e.g. "Windows Server 2019 Standard") is used instead; the edition
+    is then already part of that object, so no variant is added to it.
+    """
+    details: dict[str, Any] = {}
+    warnings: list[str] = []
+    variant = operating_system.get("assigned_variant")
+    os_cache = application_run.setdefault("os_resolutions", {})
+    detected_os_title = str(operating_system.get("detected_title") or operating_system["title"])
+    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, create_missing)
+    if os_key not in os_cache:
+        resolver = client.resolve_canonical_operating_system if variant else client.resolve_operating_system
+        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=create_missing)
+    os_resolution = os_cache[os_key]
+    edition_specific = False
+    # A number of established i-doit catalogs model each Windows edition as
+    # its own OS object instead of using one canonical product plus
+    # Application Variant rows. A precisely detected edition is safe to reuse
+    # when no canonical product exists; do not broaden this fallback to a
+    # fuzzy edition search.
+    if variant and not os_resolution.get("object_id"):
+        specific_resolution = await client.resolve_operating_system(detected_os_title, create_missing=create_missing)
+        if specific_resolution.get("object_id"):
+            edition_specific = True
+            os_resolution = {
+                **specific_resolution,
+                "action": "matched_edition_specific_fallback",
+                "canonical_resolution": os_cache[os_key],
+            }
+    details["operating_system"] = os_resolution
+    os_object_id = os_resolution.get("object_id")
+    if not os_object_id:
+        warnings.append(
+            "C__CATG__OPERATING_SYSTEM: no unique Operating System object match; "
+            "enable create-missing or create the OS object in i-doit"
+        )
+        return None, details, warnings
+    os_entry: dict[str, Any] = {"application": _object_id_as_int(os_object_id)}
+    for field in ("assigned_version", "description"):
+        if operating_system.get(field) not in (None, ""):
+            os_entry[field] = operating_system[field]
+    if variant and edition_specific:
+        details["operating_system_variant"] = {"status": "skipped", "reason": "edition_in_object_title"}
+    elif variant:
+        variant_result = await client.resolve_os_variant(str(os_object_id), str(variant))
+        details["operating_system_variant"] = variant_result
+        variant_id = variant_result.get("entry_id") if variant_result.get("status") in ("created", "updated", "unchanged") else None
+        if variant_id:
+            os_entry["assigned_variant"] = _object_id_as_int(variant_id)
+        else:
+            # Do not discard an otherwise exact OS link and its version merely
+            # because an older i-doit installation cannot expose Application
+            # Variant entries.
+            warnings.append("C__CATG__OPERATING_SYSTEM: variant " + str(variant) + " could not be resolved safely; OS and version were synchronized without a variant")
+    return os_entry, details, warnings
+
+
 async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual", skip_unchanged: bool = False, _stale_retry: bool = False, _application_run: Optional[dict] = None) -> dict[str, Any]:
     config = get_config(db)
     if not config.enabled:
@@ -3750,56 +3899,13 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         log_only_warnings: list[str] = []
         operating_system = payload.get("operatingSystem") if isinstance(payload.get("operatingSystem"), dict) else None
         if operating_system and operating_system.get("title"):
-            variant = operating_system.get("assigned_variant")
-            os_cache = application_run.setdefault("os_resolutions", {})
-            detected_os_title = str(operating_system.get("detected_title") or operating_system["title"])
-            os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, config.create_policy)
-            if os_key not in os_cache:
-                resolver = client.resolve_canonical_operating_system if variant else client.resolve_operating_system
-                os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=config.create_policy == "create_missing")
-            os_resolution = os_cache[os_key]
-            # A number of established i-doit catalogs model each Windows
-            # edition as its own OS object instead of using one canonical
-            # product plus Application Variant rows. A precisely detected
-            # edition is safe to reuse when no canonical product exists; do
-            # not broaden this fallback to a fuzzy edition search.
-            if variant and not os_resolution.get("object_id"):
-                specific_resolution = await client.resolve_operating_system(
-                    detected_os_title, create_missing=config.create_policy == "create_missing",
-                )
-                if specific_resolution.get("object_id"):
-                    os_resolution = {
-                        **specific_resolution,
-                        "action": "matched_edition_specific_fallback",
-                        "canonical_resolution": os_cache[os_key],
-                    }
-            details["operating_system"] = os_resolution
-            os_object_id = os_resolution.get("object_id")
-            if os_object_id:
-                os_entry: dict[str, Any] = {"application": _object_id_as_int(os_object_id)}
-                for field in ("assigned_version", "description"):
-                    if operating_system.get(field) not in (None, ""):
-                        os_entry[field] = operating_system[field]
-                if variant:
-                    variant_result = await client.resolve_os_variant(str(os_object_id), str(variant))
-                    details["operating_system_variant"] = variant_result
-                    variant_id = variant_result.get("entry_id") if variant_result.get("status") in ("created", "updated", "unchanged") else None
-                    if variant_id:
-                        os_entry["assigned_variant"] = _object_id_as_int(variant_id)
-                        categories["C__CATG__OPERATING_SYSTEM"] = [os_entry]
-                    else:
-                        # Do not discard an otherwise exact OS link and its
-                        # version merely because an older i-doit installation
-                        # cannot expose Application Variant entries.
-                        categories["C__CATG__OPERATING_SYSTEM"] = [os_entry]
-                        sync_warnings.append("C__CATG__OPERATING_SYSTEM: variant " + str(variant) + " could not be resolved safely; OS and version were synchronized without a variant")
-                else:
-                    categories["C__CATG__OPERATING_SYSTEM"] = [os_entry]
-            else:
-                sync_warnings.append(
-                    "C__CATG__OPERATING_SYSTEM: no unique Operating System object match; "
-                    "enable create-missing or create the OS object in i-doit"
-                )
+            os_entry, os_details, os_warnings = await _resolve_operating_system_entry(
+                client, operating_system, config.create_policy == "create_missing", application_run,
+            )
+            details.update(os_details)
+            sync_warnings.extend(os_warnings)
+            if os_entry:
+                categories["C__CATG__OPERATING_SYSTEM"] = [os_entry]
         applications = list(payload.get("applications") or []) if isinstance(payload.get("applications"), list) else []
         # Container summaries are not assignments. Resolve titles before including them.
         mapped_apps = categories.pop("C__CATG__APPLICATION", [])
@@ -3902,12 +4008,14 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     model_data["manufacturer"] = manufacturer["id"]
                 elif manufacturer["status"] == "ambiguous":
                     model_data.pop("manufacturer")
-                    sync_warnings.append("C__CATG__MODEL: manufacturer dialog match ambiguous; manufacturer not modified")
+                    sync_warnings.append("C__CATG__MODEL: manufacturer dialog match ambiguous; manufacturer not modified"
+                                         + _drop_dependent_model_title(model_data))
                 # Dialog+ supports a new title as a string when no value exists.
             except IdoitConnectionError as exc:
                 details["model_manufacturer_resolution"] = {"status": "read_failed", "error": exc.to_detail()}
                 model_data.pop("manufacturer")
-                sync_warnings.append("C__CATG__MODEL: manufacturer dialog lookup failed; manufacturer not modified")
+                sync_warnings.append(f"C__CATG__MODEL: manufacturer dialog lookup failed ({exc}); manufacturer not modified"
+                                     + _drop_dependent_model_title(model_data))
         for category, data in categories.items():
             entries = data if isinstance(data, list) else [data]
             valid_entries = [entry for entry in entries if isinstance(entry, dict) and entry]
@@ -3940,7 +4048,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     rejected = ", ".join(sorted(failed.keys())) if failed else ", ".join(result.get("attempted_fields", [])) or "category payload"
                     error = result.get("error") or {}
                     reason = error.get("message") if isinstance(error, dict) else None
-                    sync_warnings.append(f"{category}: {result.get('reason', 'save rejected by i-doit')}; rejected fields: {rejected}" + (f"; {reason}" if category == "C__CATG__DRIVE" and reason else ""))
+                    sync_warnings.append(f"{category}: {result.get('reason', 'save rejected by i-doit')}; rejected fields: {rejected}" + (f"; {reason}" if category in ("C__CATG__DRIVE", "C__CATG__MODEL") and reason else ""))
             details["category_results"][category] = category_results if isinstance(data, list) else (category_results[0] if category_results else {"status": "skipped_empty"})
             counts = Counter(str(result.get("status", "failed")) for result in category_results)
             details["category_save_counts"][category] = {key: counts[key] for key in ("created", "updated", "unchanged", "ambiguous", "failed")}

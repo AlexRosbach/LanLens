@@ -85,6 +85,16 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Establish missing per-application evidence once for unchanged devices, so
   earlier successful syncs no longer leave catalog and assignment states
   permanently unknown.
+- Match installed applications to i-doit application objects whose title adds
+  a technical role to the product name, such as “Openfire 4.7.5” to
+  “Openfire XMPP-Server”. Only a unique match with a protocol or service
+  qualifier counts; exact titles still take precedence.
+- Assign Windows Server Standard like the other editions: the agent caption
+  “Microsoft Windows Server 2019 Standard” links the “Windows Server 2019”
+  operating-system object and records “Standard” in its variant field. Catalogs
+  with a separate “… Standard” object keep matching that object.
+- Keep saving the remaining model fields, such as the serial number, when the
+  model manufacturer cannot be looked up in i-doit, and show the reason.
 - Start several manual i-doit syncs at once: further device or bulk syncs now
   wait their turn and run one after another instead of failing with "Another
   manual i-doit sync is already running".
