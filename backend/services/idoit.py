@@ -3699,10 +3699,14 @@ async def _resolve_operating_system_entry(client, operating_system: dict[str, An
     variant = operating_system.get("assigned_variant")
     os_cache = application_run.setdefault("os_resolutions", {})
     detected_os_title = str(operating_system.get("detected_title") or operating_system["title"])
-    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, create_missing)
+    # Never create the canonical object before checking for an established
+    # edition-specific object. Some i-doit catalogs have only e.g. "Windows
+    # Server 2019 Standard"; creating the base object first would duplicate
+    # that catalog even though a safe existing match is available.
+    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, False)
     if os_key not in os_cache:
         resolver = client.resolve_canonical_operating_system if variant else client.resolve_operating_system
-        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=create_missing)
+        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=False)
     os_resolution = os_cache[os_key]
     edition_specific = False
     # A number of established i-doit catalogs model each Windows edition as
@@ -3719,6 +3723,13 @@ async def _resolve_operating_system_entry(client, operating_system: dict[str, An
                 "action": "matched_edition_specific_fallback",
                 "canonical_resolution": os_cache[os_key],
             }
+        elif create_missing:
+            create_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, True)
+            if create_key not in os_cache:
+                os_cache[create_key] = await client.resolve_canonical_operating_system(
+                    str(operating_system["title"]), create_missing=True,
+                )
+            os_resolution = os_cache[create_key]
     details["operating_system"] = os_resolution
     os_object_id = os_resolution.get("object_id")
     if not os_object_id:

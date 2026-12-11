@@ -2119,7 +2119,9 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
 
         client = Client(get_config(self.Session()))
         operating_system = _operating_system_assignment("Microsoft Windows Server 2019 Standard 10.0.17763")
-        entry, details, warnings = await _resolve_operating_system_entry(client, operating_system, False, {})
+        # Even with create-missing enabled, an established edition-specific
+        # object wins before a canonical base object can be created.
+        entry, details, warnings = await _resolve_operating_system_entry(client, operating_system, True, {})
         self.assertEqual(entry, {"application": 99, "assigned_version": "10.0.17763"})
         self.assertEqual(details["operating_system"]["action"], "matched_edition_specific_fallback")
         self.assertEqual(details["operating_system_variant"]["reason"], "edition_in_object_title")
