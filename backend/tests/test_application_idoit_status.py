@@ -19,9 +19,10 @@ from backend.database import Base, get_db
 from backend.models import (DeepScanFinding, DeepScanRun, Device, IdoitApplicationAssignment,
                             IdoitApplicationCatalog, IdoitDeviceSync, Setting, User)
 from backend.routers import inventory
-from backend.services.idoit import sync_device_to_idoit, update_config
+from backend.services.idoit import IdoitClient, get_config, sync_device_to_idoit, update_config
+from backend.services import idoit_application_status
 from backend.services.idoit_application_status import (
-    refresh_application_catalog,
+    refresh_application_catalog, source_fingerprint,
 )
 from backend.services.software_inventory import application_catalog_rows, list_software_inventory
 from backend.tests.test_idoit_reconciliation_regressions import SnapshotClient
@@ -54,6 +55,29 @@ class CatalogClient:
 
     async def logout_best_effort(self):
         pass
+
+
+class UppercaseSevenZipCatalogClient(IdoitClient):
+    """Real resolver against a typed catalog that spells the product ``7-ZIP``."""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.created = []
+
+    async def login(self):
+        pass
+
+    async def logout_best_effort(self):
+        pass
+
+    async def read_objects(self, params):
+        if params["filter"].get("title") is not None:
+            return []
+        return [{"id": "702", "title": "7-ZIP", "type_const": "C__OBJTYPE__APPLICATION"}]
+
+    async def create_object(self, title, object_type):
+        self.created.append(title)
+        raise AssertionError("an existing 7-ZIP object must never be duplicated")
 
 
 class ApplicationIdoitStatusTests(unittest.IsolatedAsyncioTestCase):
@@ -167,6 +191,39 @@ class ApplicationIdoitStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["counts"]["unknown"], 3)
         self.assertEqual({row["catalog_status"] for row in list_software_inventory(self.db)["products"]}, {"unknown"})
+
+    async def test_matching_revision_invalidates_stale_catalog_evidence(self):
+        """An improved resolver must not leave older missing results visible."""
+        self.observation([{"name": "7-Zip 21.07 (x64)"}])
+        with patch("backend.services.idoit.IdoitClient", return_value=CatalogClient()):
+            await refresh_application_catalog(self.db)
+        self.assertEqual(list_software_inventory(self.db)["products"][0]["catalog_status"], "missing")
+        old_revision = idoit_application_status.APPLICATION_MATCHING_REVISION
+        try:
+            idoit_application_status.APPLICATION_MATCHING_REVISION = old_revision + 1
+            self.assertEqual(list_software_inventory(self.db)["products"][0]["catalog_status"], "unknown")
+            # A refresh with the real resolver must now find the existing
+            # upper-case catalog object instead of reporting it missing.
+            client = UppercaseSevenZipCatalogClient(get_config(self.db))
+            with patch("backend.services.idoit.IdoitClient", return_value=client):
+                result = await refresh_application_catalog(self.db)
+            self.assertEqual(result["counts"]["present"], 1, result)
+            product = list_software_inventory(self.db)["products"][0]
+            self.assertEqual(product["catalog_status"], "present")
+            self.assertEqual(product["catalog_object_id"], "702")
+        finally:
+            idoit_application_status.APPLICATION_MATCHING_REVISION = old_revision
+
+    async def test_installed_seven_zip_title_resolves_to_existing_uppercase_object(self):
+        client = UppercaseSevenZipCatalogClient(get_config(self.db))
+        await client._load_application_catalog()
+        for title in ("7-Zip 21.07 (x64)", "7-Zip 21.07 x64", "7-Zip 21.07", "7-zip"):
+            result = await client.resolve_application(title, create_missing=True)
+            self.assertEqual(result["object_id"], "702", (title, result))
+            self.assertNotEqual(result["action"], "created", title)
+        self.assertEqual(client.created, [])
+        diagnosis = await client.diagnose_application("7-Zip 21.07 (x64)")
+        self.assertEqual(diagnosis["matching_revision"], idoit_application_status.APPLICATION_MATCHING_REVISION)
 
     async def test_incomplete_catalog_cannot_claim_missing_and_target_change_invalidates(self):
         self.observation([{"name": "Example Runtime"}])

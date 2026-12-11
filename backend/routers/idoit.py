@@ -473,14 +473,30 @@ async def _run_sync_job(job_id, device_id):
         job.update(status="failed", error={"message": "i-doit sync failed; see sync logs", "stage": "sync"})
 
 
+_ACTIVE_SYNC_JOB_STATES = ("queued", "running")
+# Upper bound for waiting + running manual jobs; finished jobs beyond the
+# history limit are dropped oldest first, active jobs never are.
+_MAX_ACTIVE_SYNC_JOBS = 32
+_SYNC_JOB_HISTORY_LIMIT = 32
+
+
 def _start_sync_job(device_id):
-    for job in _sync_jobs.values():
-        if job["status"] in ("queued", "running"):
-            if job["device_id"] == device_id:
-                return {"job_id": job["job_id"], "status": job["status"]}
-            raise HTTPException(409, "Another manual i-doit sync is already running")
-    while len(_sync_jobs) >= 32:
-        _sync_jobs.pop(next(iter(_sync_jobs)))
+    """Queue a manual sync; jobs run one after another behind idoit_sync_lock.
+
+    asyncio.Lock wakes waiters in FIFO order, so several manual requests for
+    different devices (or a bulk sync) simply wait for their turn instead of
+    being rejected. A second request for a target that is already queued or
+    running reuses that job rather than syncing the same device twice.
+    """
+    active = [job for job in _sync_jobs.values() if job["status"] in _ACTIVE_SYNC_JOB_STATES]
+    for job in active:
+        if job["device_id"] == device_id:
+            return {"job_id": job["job_id"], "status": job["status"]}
+    if len(active) >= _MAX_ACTIVE_SYNC_JOBS:
+        raise HTTPException(429, "Too many manual i-doit syncs are waiting; please try again shortly")
+    finished = [job_id for job_id, job in _sync_jobs.items() if job["status"] not in _ACTIVE_SYNC_JOB_STATES]
+    while len(_sync_jobs) >= _SYNC_JOB_HISTORY_LIMIT and finished:
+        _sync_jobs.pop(finished.pop(0))
     job_id = uuid4().hex
     _sync_jobs[job_id] = {"job_id": job_id, "device_id": device_id, "status": "queued",
                           "progress": None, "result": None, "error": None}
@@ -510,7 +526,14 @@ def sync_job_status(job_id: str, db: Session = Depends(get_db), _: User = Depend
     job = _sync_jobs.get(job_id)
     if not job:
         raise HTTPException(404, "Sync job not found or backend restarted")
-    return dict(job)
+    response = dict(job)
+    if job["status"] == "queued":
+        # Manual jobs (queued or running) that were requested before this one.
+        waiting = [entry for entry in _sync_jobs.values() if entry["status"] in _ACTIVE_SYNC_JOB_STATES]
+        response["jobs_ahead"] = next(
+            (index for index, entry in enumerate(waiting) if entry["job_id"] == job_id), 0
+        )
+    return response
 
 
 @router.post("/devices/enable-sync-all")
