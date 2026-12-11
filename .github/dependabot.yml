@@ -3,24 +3,54 @@ updates:
   - package-ecosystem: pip
     directory: /backend
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: npm
     directory: /mcp
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: docker
     directory: /mcp
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      monthly-dependencies:
+        patterns:
+          - "*"
