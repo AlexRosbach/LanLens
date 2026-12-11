@@ -1,11 +1,19 @@
-import { FormEvent, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { FormEvent, useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '../store/authStore'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import { withBasePath } from '../utils/basePath'
 import { useI18n } from '../i18n'
+import { authApi, type AuthProviders } from '../api/auth'
+
+const SSO_ERROR_KEYS = {
+  no_role: 'sso_error_no_role',
+  group_overage: 'sso_error_no_role',
+  inactive: 'sso_error_inactive',
+  username_conflict: 'sso_error_username_conflict',
+} as const
 
 export default function Login() {
   const [username, setUsername] = useState('')
@@ -14,6 +22,22 @@ export default function Login() {
   const { login } = useAuthStore()
   const navigate = useNavigate()
   const { t } = useI18n()
+  const [providers, setProviders] = useState<AuthProviders>({ local: true, ldap: false, entra: false })
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  useEffect(() => {
+    authApi.providers().then(setProviders).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const ssoError = searchParams.get('sso_error')
+    if (!ssoError) return
+    const key = SSO_ERROR_KEYS[ssoError as keyof typeof SSO_ERROR_KEYS] ?? 'sso_error_generic'
+    toast.error(t(key), { id: 'sso-error' })
+    const next = new URLSearchParams(searchParams)
+    next.delete('sso_error')
+    setSearchParams(next, { replace: true })
+  }, [searchParams])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -78,7 +102,25 @@ export default function Login() {
             <Button type="submit" loading={loading} className="w-full justify-center mt-1">
               {t('sign_in')}
             </Button>
+            {providers.ldap && <p className="text-xs text-text-subtle">{t('login_ldap_hint')}</p>}
           </form>
+          {providers.entra && (
+            <>
+              <div className="my-4 flex items-center gap-3 text-xs text-text-subtle">
+                <span className="h-px flex-1 bg-border" />{t('login_or')}<span className="h-px flex-1 bg-border" />
+              </div>
+              <a
+                href={withBasePath('/api/auth/entra/start')}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface2 px-4 py-2 text-sm font-medium text-text-base transition-colors hover:border-primary/50"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 21 21" aria-hidden="true">
+                  <rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                  <rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+                </svg>
+                {t('sign_in_with_microsoft')}
+              </a>
+            </>
+          )}
         </div>
 
         <p className="text-center text-xs text-text-subtle mt-4">

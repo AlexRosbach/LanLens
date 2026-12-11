@@ -23,14 +23,153 @@ class TokenResponse(BaseModel):
     force_password_change: bool
 
 
+RoleName = Literal["admin", "operator", "viewer"]
+
+
 class UserResponse(BaseModel):
     id: int
     username: str
     force_password_change: bool
     last_login: Optional[datetime]
+    role: RoleName = "admin"
+    auth_source: str = "local"
+    display_name: Optional[str] = None
+    email: Optional[str] = None
 
     class Config:
         from_attributes = True
+
+
+class AuthProvidersResponse(BaseModel):
+    local: bool = True
+    ldap: bool = False
+    entra: bool = False
+
+
+class ManagedUserResponse(BaseModel):
+    id: int
+    username: str
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+    role: RoleName
+    is_active: bool
+    auth_source: str
+    force_password_change: bool
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    last_login: Optional[datetime] = None
+    deactivated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ManagedUserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=8, max_length=256)
+    role: RoleName = "viewer"
+    display_name: Optional[str] = Field(default=None, max_length=255)
+    email: Optional[str] = Field(default=None, max_length=255)
+    force_password_change: bool = True
+
+
+class ManagedUserUpdate(BaseModel):
+    role: Optional[RoleName] = None
+    display_name: Optional[str] = Field(default=None, max_length=255)
+    email: Optional[str] = Field(default=None, max_length=255)
+
+
+class UserPasswordReset(BaseModel):
+    new_password: str = Field(min_length=8, max_length=256)
+    force_password_change: bool = True
+
+
+class AuthAuditEventResponse(BaseModel):
+    id: int
+    created_at: datetime
+    actor_username: Optional[str] = None
+    action: str
+    target_type: Optional[str] = None
+    target: Optional[str] = None
+    details: Optional[dict[str, Any]] = None
+    ip_address: Optional[str] = None
+
+
+class RoleMapping(BaseModel):
+    group: str = Field(min_length=1, max_length=512)
+    role: RoleName
+
+
+class ProviderTestState(BaseModel):
+    ok: Optional[bool] = None
+    message: Optional[str] = None
+    tested_user: Optional[str] = None
+    mapped_role: Optional[str] = None
+    tested_at: Optional[str] = None
+    current: bool = False
+
+
+class LdapConfigBase(BaseModel):
+    enabled: bool = False
+    server_url: str = Field(default="", max_length=512)
+    start_tls: bool = False
+    verify_tls: bool = True
+    ca_certificate: str = Field(default="", max_length=20000)
+    bind_dn: str = Field(default="", max_length=512)
+    user_base_dn: str = Field(default="", max_length=512)
+    user_filter: str = Field(default="(&(objectClass=person)(sAMAccountName={username}))", max_length=1024)
+    display_name_attribute: str = Field(default="displayName", max_length=64)
+    email_attribute: str = Field(default="mail", max_length=64)
+    group_attribute: str = Field(default="memberOf", max_length=64)
+    nested_groups: bool = False
+    role_mappings: List[RoleMapping] = Field(default_factory=list)
+    default_role: Literal["", "admin", "operator", "viewer"] = ""
+    timeout_seconds: int = Field(default=10, ge=1, le=60)
+
+
+class LdapConfigUpdate(LdapConfigBase):
+    # None keeps the stored password, "" clears it. Never returned.
+    bind_password: Optional[str] = Field(default=None, max_length=1024)
+
+
+class LdapTestRequest(LdapConfigUpdate):
+    test_username: Optional[str] = Field(default=None, max_length=256)
+    test_password: Optional[str] = Field(default=None, max_length=1024)
+
+
+class LdapConfigResponse(LdapConfigBase):
+    bind_password_configured: bool = False
+    active: bool = False
+    last_test: ProviderTestState = Field(default_factory=ProviderTestState)
+
+
+class LdapTestResponse(BaseModel):
+    ok: bool
+    message: Optional[str] = None
+    steps: List[dict[str, Any]] = Field(default_factory=list)
+    tested_user: Optional[str] = None
+    mapped_role: Optional[str] = None
+    group_count: Optional[int] = None
+
+
+class EntraConfigBase(BaseModel):
+    enabled: bool = False
+    tenant_id: str = Field(default="", max_length=253)
+    client_id: str = Field(default="", max_length=64)
+    redirect_uri: str = Field(default="", max_length=1024)
+    role_mappings: List[RoleMapping] = Field(default_factory=list)
+    default_role: Literal["", "admin", "operator", "viewer"] = ""
+
+
+class EntraConfigUpdate(EntraConfigBase):
+    client_secret: Optional[str] = Field(default=None, max_length=1024)
+
+
+class EntraConfigResponse(EntraConfigBase):
+    client_secret_configured: bool = False
+    active: bool = False
+    callback_path: str = "/api/auth/entra/callback"
+    last_test: ProviderTestState = Field(default_factory=ProviderTestState)
 
 
 # ── Services ──────────────────────────────────────────────────────────────────
@@ -839,6 +978,9 @@ class ServerUrlSettings(BaseModel):
 
 class UiSettings(BaseModel):
     rest_api_enabled: Optional[bool] = None
+    user_management_enabled: Optional[bool] = None
+    ldap_enabled: Optional[bool] = None
+    entra_enabled: Optional[bool] = None
     show_vsphere: Optional[bool] = None
     show_applications_nav: Optional[bool] = None
     advanced_view_enabled: bool = False
@@ -880,6 +1022,9 @@ class PortRangeScanRequest(BaseModel):
 
 class AllSettings(BaseModel):
     rest_api_enabled: bool = False
+    user_management_enabled: bool = False
+    ldap_enabled: bool = False
+    entra_enabled: bool = False
     show_vsphere: bool = False
     show_applications_nav: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"

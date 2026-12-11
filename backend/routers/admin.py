@@ -1,8 +1,8 @@
 """Admin endpoints: settings export/import, database export.
 
-Authorization: LanLens is a single-user application — only one account can
-be created. All endpoints require a valid session (`get_current_user`) AND
-that the user has completed initial setup (`force_password_change=False`).
+Authorization: administrators only (enforced centrally by the role policy in
+`get_current_user`). All endpoints also require that the user has completed
+initial setup (`force_password_change=False`).
 This prevents a freshly-created account that hasn't changed its default
 password from exporting secrets or downloading the database.
 """
