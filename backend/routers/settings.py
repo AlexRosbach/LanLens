@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -37,6 +37,9 @@ from ..services.scanner import _detect_host_network, _network_host_bounds
 from ..services.scan_targets import parse_additional_scan_targets
 from ..services.settings_helpers import get_scan_interval_minutes
 from ..services.api_tokens import rest_api_enabled
+from ..services.access_control import (
+    FEATURE_ENTRA, FEATURE_LDAP, FEATURE_USER_MANAGEMENT, audit, feature_enabled, is_admin, set_feature,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -268,7 +271,8 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
         smtp_host=_get(db, "smtp_host", ""),
         smtp_port=int(_get(db, "smtp_port", "587") or "587"),
         smtp_username=_get(db, "smtp_username", ""),
-        smtp_password=_get(db, "smtp_password", ""),
+        # Only administrators edit (and therefore see) the stored SMTP password.
+        smtp_password=_get(db, "smtp_password", "") if is_admin(_) else _mask_secret(_get(db, "smtp_password", "")),
         smtp_from_email=_get(db, "smtp_from_email", ""),
         smtp_to_email=_get(db, "smtp_to_email", ""),
         smtp_enabled=_get(db, "smtp_enabled", "false") == "true",
@@ -283,6 +287,9 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
         show_services_nav=_get(db, "show_services_nav", "false") == "true",
         show_applications_nav=_get(db, "show_applications_nav", "false") == "true",
         rest_api_enabled=rest_api_enabled(db),
+        user_management_enabled=feature_enabled(db, FEATURE_USER_MANAGEMENT),
+        ldap_enabled=feature_enabled(db, FEATURE_LDAP),
+        entra_enabled=feature_enabled(db, FEATURE_ENTRA),
         show_vsphere=bool((vsphere := db.get(VsphereConnection, 1)) and vsphere.enabled),
         show_dhcp_monitor_nav=_get(db, "show_dhcp_monitor_nav", "false") == "true",
         show_network_topology_nav=_get(db, "show_network_topology_nav", "false") == "true",
@@ -576,6 +583,7 @@ def update_notification_rules(
 @router.put("/ui", response_model=MessageResponse)
 async def update_ui_settings(
     data: UiSettings,
+    request: Request = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -592,6 +600,11 @@ async def update_ui_settings(
         _set(db, "show_applications_nav", "true" if data.show_applications_nav else "false")
     if data.rest_api_enabled is not None:
         _set(db, "rest_api_enabled", "true" if data.rest_api_enabled else "false")
+    for feature in (FEATURE_USER_MANAGEMENT, FEATURE_LDAP, FEATURE_ENTRA):
+        requested = getattr(data, feature)
+        if requested is not None and set_feature(db, feature, requested):
+            audit(db, "feature.enabled" if requested else "feature.disabled", actor=_,
+                  target_type="feature", target=feature, request=request)
     _set(db, "show_dhcp_monitor_nav", "true" if data.show_dhcp_monitor_nav else "false")
     _set(db, "show_network_topology_nav", "true" if data.show_network_topology_nav else "false")
     _set(db, "show_plugin_api", "true" if data.show_plugin_api else "false")

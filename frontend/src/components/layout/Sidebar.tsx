@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n'
 import { APP_VERSION, GITHUB_REPO } from '../../version'
 import { dismissUpdate, useUpdateCheck } from '../../hooks/useUpdateCheck'
 import { useUiSettingsStore } from '../../store/uiSettingsStore'
+import { useAuthStore } from '../../store/authStore'
 
 interface Props {
   onClose?: () => void
@@ -26,6 +27,7 @@ export default function Sidebar({ onClose }: Props) {
   const update = useUpdateCheck()
   const navigate = useNavigate()
   const advancedViewEnabled = useUiSettingsStore((state) => state.advancedViewEnabled)
+  const isAdmin = useAuthStore((state) => state.user?.role ?? 'admin') === 'admin'
   const showServicesNav = useUiSettingsStore((state) => state.showServicesNav)
   const showApplicationsNav = useUiSettingsStore((state) => state.showApplicationsNav)
   const showDhcpMonitorNav = useUiSettingsStore((state) => state.showDhcpMonitorNav)
@@ -149,8 +151,8 @@ export default function Sidebar({ onClose }: Props) {
   const navSections: Array<{ title: string; items: NavItem[] }> = [
     { title: t('nav_group_monitor'), items: [dashboardItem, notificationsItem] },
     { title: t('nav_group_analyze'), items: [changesItem, ...dashboardItems, ...dhcpItems, ...topologyItems] },
-    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, segmentsItem, deepScanItem] },
-    { title: t('nav_group_admin'), items: [settingsItem] },
+    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, segmentsItem, ...(isAdmin ? [deepScanItem] : [])] },
+    ...(isAdmin ? [{ title: t('nav_group_admin'), items: [settingsItem] }] : []),
   ]
 
   return (

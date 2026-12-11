@@ -189,7 +189,12 @@ export default function TopBar({ onMenuToggle }: { onMenuToggle?: () => void }) 
             <div className="w-7 h-7 rounded-full bg-primary-dim border border-primary/30 flex items-center justify-center text-primary text-xs font-bold">
               {user?.username?.[0]?.toUpperCase() ?? 'A'}
             </div>
-            <span className="hidden sm:block">{user?.username}</span>
+            <span className="hidden sm:block">{user?.display_name || user?.username}</span>
+            {user && (user.role ?? 'admin') !== 'admin' && (
+              <span className="hidden rounded-full bg-surface2 px-2 py-0.5 text-[10px] uppercase tracking-wide text-text-subtle sm:block">
+                {t(user.role === 'operator' ? 'role_operator' : 'role_viewer')}
+              </span>
+            )}
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
             </svg>

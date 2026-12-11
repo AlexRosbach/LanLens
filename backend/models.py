@@ -25,8 +25,36 @@ class User(Base):
     force_password_change = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)
+    # Access control (#166). Existing single-user installations migrate to an
+    # active local administrator.
+    role = Column(String(16), nullable=False, default="admin", server_default="admin")
+    is_active = Column(Boolean, nullable=False, default=True, server_default="1")
+    auth_source = Column(String(16), nullable=False, default="local", server_default="local")
+    external_id = Column(String(512), nullable=True, index=True)
+    display_name = Column(String(255), nullable=True)
+    email = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+    deactivated_at = Column(DateTime, nullable=True)
 
     device_views = relationship("DeviceView", back_populates="user", cascade="all, delete-orphan")
+
+
+class AuthAuditEvent(Base):
+    """User lifecycle and authentication-configuration audit trail.
+
+    details_json never contains secrets; secret changes are recorded as flags.
+    """
+    __tablename__ = "auth_audit_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    actor_username = Column(String(64), nullable=True)
+    action = Column(String(64), nullable=False, index=True)
+    target_type = Column(String(32), nullable=True)
+    target = Column(String(255), nullable=True)
+    details_json = Column(Text, nullable=True)
+    ip_address = Column(String(64), nullable=True)
 
 
 class RestApiToken(Base):

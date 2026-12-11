@@ -49,6 +49,14 @@ def reset_password(new_password: str):
             "UPDATE users SET password_hash=?, force_password_change=1 WHERE username='admin'",
             (password_hash,),
         )
+        columns = {item[1] for item in conn.execute("PRAGMA table_info(users)")}
+        if {"role", "is_active", "auth_source"} <= columns:
+            # Emergency recovery also restores the local administrator account
+            # if it was deactivated or demoted through user management.
+            conn.execute(
+                "UPDATE users SET role='admin', is_active=1, auth_source='local', deactivated_at=NULL "
+                "WHERE username='admin'"
+            )
         conn.commit()
         print("Password reset successfully.")
         print("The admin user will be prompted to change it on next login.")
