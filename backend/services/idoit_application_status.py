@@ -13,6 +13,10 @@ from ..models import IdoitApplicationAssignment, IdoitApplicationCatalog, IdoitD
 CATALOG_STATES = ("present", "missing", "ambiguous", "unknown")
 SYNC_STATES = ("synced", "not_synced", "error", "unknown")
 
+# Bump whenever application-title normalization changes. Cached catalog evidence
+# must never claim a stale match after the resolver has become more capable.
+APPLICATION_MATCHING_REVISION = 4
+
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
@@ -37,7 +41,8 @@ def source_fingerprint(config):
     # Keep evidence from verified HTTPS compatible, while invalidating evidence
     # gathered with either of the retired transport bypasses enabled.
     return _digest([config.base_url.rstrip("/"), config.jsonrpc_path,
-                    config.api_key, config.basic_username, config.basic_password, False, False])
+                    config.api_key, config.basic_username, config.basic_password, False, False,
+                    APPLICATION_MATCHING_REVISION])
 
 
 def configured(config):

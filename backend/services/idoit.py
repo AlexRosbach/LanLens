@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
 from .mac_vendor import normalize_mac
+from .idoit_application_status import APPLICATION_MATCHING_REVISION
 from .notification import request_json_via_validated_url
 from .passive_discovery import deduplicate_observations
 from .snmp import bulk_identities_for_devices, identity_for_device
@@ -2845,7 +2846,7 @@ class IdoitClient:
                 "normalized_match_count": len(normalized),
             })
         return {"resolution": resolution, "candidates": candidate_matches,
-                "matching_revision": 3, "build_commit": BUILD_COMMIT,
+                "matching_revision": APPLICATION_MATCHING_REVISION, "build_commit": BUILD_COMMIT,
                 "catalog": self.application_lookup_debug, "create_policy": self.config.create_policy,
                 "upstream_write_performed": False}
 
@@ -3862,7 +3863,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             details["application_resolution_counts"] = counts
             details["application_lookup"] = {
                 "create_policy": config.create_policy,
-                "matching_revision": 3,
+                "matching_revision": APPLICATION_MATCHING_REVISION,
                 "build_commit": BUILD_COMMIT,
                 **getattr(client, "application_lookup_debug", {}),
                 "unmatched_examples": [{"title": title, "candidates": _application_title_candidates(title)}

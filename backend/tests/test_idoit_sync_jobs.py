@@ -163,6 +163,94 @@ class IdoitSyncJobHttpTests(unittest.IsolatedAsyncioTestCase):
         job = await self.run_job({"status": "unexpected", "upstream_write_performed": False})
         self.assertEqual(job["status"], "failed")
 
+    async def wait_for_jobs(self, job_ids):
+        jobs = {}
+        for _ in range(50):
+            await asyncio.sleep(0)
+            for job_id in job_ids:
+                response = await self.http.get("/api/idoit/sync-jobs/" + job_id)
+                self.assertEqual(response.status_code, 200, response.text)
+                jobs[job_id] = response.json()
+            if all(job["status"] not in {"queued", "running"} for job in jobs.values()):
+                return jobs
+        self.fail(f"Queued jobs did not finish: {jobs}")
+
+    async def test_manual_syncs_for_other_devices_queue_and_run_in_order(self):
+        with self.Session() as db:
+            db.add_all([
+                Device(id=2, mac_address="00:11:22:33:44:56", hostname="job-test-2", is_registered=True),
+                Device(id=3, mac_address="00:11:22:33:44:57", hostname="job-test-3", is_registered=True),
+            ])
+            db.commit()
+        order = []
+        running = 0
+        max_running = 0
+
+        async def fake_sync(db, device, mode):
+            nonlocal running, max_running
+            running += 1
+            max_running = max(max_running, running)
+            order.append(device.id)
+            await asyncio.sleep(0)
+            running -= 1
+            return {"status": "synced", "upstream_write_performed": True}
+
+        bulk_result = {"total": 0, "success": 0, "failure": 0, "skipped": 0, "results": []}
+        with patch.object(idoit, "sync_device_to_idoit", new=fake_sync), \
+                patch.object(idoit, "sync_all_registered_devices_to_idoit", new=AsyncMock(return_value=bulk_result)):
+            # Hold the lock like a running sync (e.g. the scheduler) would.
+            await idoit.idoit_sync_lock.acquire()
+            try:
+                job_ids = []
+                for path in ("/api/idoit/devices/1/sync", "/api/idoit/devices/2/sync",
+                             "/api/idoit/devices/3/sync", "/api/idoit/sync-all"):
+                    response = await self.http.post(path)
+                    self.assertEqual(response.status_code, 202, response.text)
+                    self.assertEqual(response.json()["status"], "queued")
+                    job_ids.append(response.json()["job_id"])
+                self.assertEqual(len(set(job_ids)), 4)
+                # A repeated click for a device that is already waiting reuses its job.
+                again = await self.http.post("/api/idoit/devices/2/sync")
+                self.assertEqual(again.status_code, 202, again.text)
+                self.assertEqual(again.json()["job_id"], job_ids[1])
+                await asyncio.sleep(0)
+                status = (await self.http.get("/api/idoit/sync-jobs/" + job_ids[2])).json()
+                self.assertEqual(status["status"], "queued")
+                self.assertEqual(status["jobs_ahead"], 2)
+            finally:
+                idoit.idoit_sync_lock.release()
+            jobs = await self.wait_for_jobs(job_ids)
+        self.assertEqual([jobs[job_id]["status"] for job_id in job_ids], ["completed"] * 4)
+        self.assertEqual(order, [1, 2, 3])
+        self.assertEqual(max_running, 1)
+
+    async def test_queue_limit_rejects_only_when_full_and_never_drops_active_jobs(self):
+        with self.Session() as db:
+            db.add(Device(id=2, mac_address="00:11:22:33:44:56", hostname="job-test-2", is_registered=True))
+            db.commit()
+        finished = {f"old{index}": {"job_id": f"old{index}", "device_id": 1, "status": "completed",
+                                    "progress": None, "result": None, "error": None} for index in range(3)}
+        idoit._sync_jobs.update(finished)
+        with patch.object(idoit, "_MAX_ACTIVE_SYNC_JOBS", 2), patch.object(idoit, "_SYNC_JOB_HISTORY_LIMIT", 2), \
+                patch.object(idoit, "sync_device_to_idoit",
+                             new=AsyncMock(return_value={"status": "synced", "upstream_write_performed": True})), \
+                patch.object(idoit, "sync_all_registered_devices_to_idoit",
+                             new=AsyncMock(return_value={"total": 0, "success": 0, "failure": 0, "skipped": 0, "results": []})):
+            await idoit.idoit_sync_lock.acquire()
+            try:
+                first = await self.http.post("/api/idoit/devices/1/sync")
+                second = await self.http.post("/api/idoit/devices/2/sync")
+                self.assertEqual((first.status_code, second.status_code), (202, 202))
+                full = await self.http.post("/api/idoit/sync-all")
+                self.assertEqual(full.status_code, 429, full.text)
+                active_ids = {first.json()["job_id"], second.json()["job_id"]}
+                self.assertTrue(active_ids <= set(idoit._sync_jobs))
+                self.assertFalse(set(finished) <= set(idoit._sync_jobs))
+            finally:
+                idoit.idoit_sync_lock.release()
+            jobs = await self.wait_for_jobs(sorted(active_ids))
+        self.assertTrue(all(job["status"] == "completed" for job in jobs.values()))
+
     async def test_http_missing_device_does_not_create_job(self):
         response = await self.http.post("/api/idoit/devices/999/sync")
         self.assertEqual(response.status_code, 404)
