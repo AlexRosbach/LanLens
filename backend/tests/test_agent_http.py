@@ -1,4 +1,5 @@
 """Exercise the real agent HTTP boundary, including response validation."""
+import json
 import os
 from datetime import datetime, timedelta
 
@@ -234,3 +235,30 @@ def test_legacy_report_clears_obsolete_schedule_ownership(agent_api):
         assert agent.schedule_owner is None
         assert agent.effective_report_interval_minutes is None
         assert agent.desired_report_interval_minutes == 60
+
+
+@pytest.mark.parametrize("platform,raw,expected_format", [
+    ("linux", "#lanlens-patch-format:apt-history\nStart-Date: 2026-12-01  06:25:13\n"
+              "Upgrade: openssl:amd64 (3.0.1, 3.0.2)\nEnd-Date: 2026-12-01  06:25:20\n", "apt"),
+    ("windows", [{"Id": "KB5048667", "Title": "2024-12 Cumulative Update (KB5048667)",
+                  "InstalledOn": "2024-12-11T03:14:00Z", "Operation": 1, "Result": 2, "Source": "windows_update"}], "windows"),
+])
+def test_agent_patch_history_is_normalized_and_unusable_output_keeps_previous(agent_api, platform, raw, expected_format):
+    client, sessions = agent_api
+    _, headers = enroll(client, sessions, platform)
+    payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "platform": platform, "sequence": 1,
+               "findings": [{"finding_type": "patch", "key": "patch_history", "value": raw},
+                            {"finding_type": "patch", "key": "unexpected", "value": raw}]}
+    assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
+    with sessions() as db:
+        stored = db.query(DeepScanFinding).filter_by(finding_type="patch").all()
+        assert [finding.key for finding in stored] == ["patch_history"]
+        value = json.loads(stored[0].value_json)
+        assert value["format"] == expected_format
+        assert len(value["entries"]) == 1
+        db.query(WindowsAgent).one().last_seen_at = datetime.utcnow() - timedelta(minutes=1)
+        db.commit()
+    payload.update(sequence=2, findings=[{"finding_type": "patch", "key": "patch_history", "value": "no package manager"}])
+    assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
+    with sessions() as db:
+        assert db.query(DeepScanFinding).filter_by(finding_type="patch").count() == 1

@@ -23,6 +23,7 @@ from contextlib import contextmanager
 import shlex
 import shutil
 import glob
+import gzip
 import ipaddress
 import logging
 from logging.handlers import TimedRotatingFileHandler
@@ -160,7 +161,7 @@ def request_json(url, *, credential=None, payload=None, trust_untrusted_certific
         return result
 
 
-def run(command, timeout=30):
+def run(command, timeout=30, limit=MAX_OUTPUT):
     """Bound execution time and bytes before buffering collector output."""
     process = None
     completed = False
@@ -177,12 +178,12 @@ def run(command, timeout=30):
                     LOGGER.warning("Collector timed out: %s", os.path.basename(command[0]))
                     return ""
                 for key, _ in selector.select(remaining):
-                    chunk = os.read(key.fileobj.fileno(), min(8192, MAX_OUTPUT - size + 1))
+                    chunk = os.read(key.fileobj.fileno(), min(8192, limit - size + 1))
                     if not chunk:
                         selector.unregister(key.fileobj)
                         break
                     size += len(chunk)
-                    if size > MAX_OUTPUT:
+                    if size > limit:
                         LOGGER.warning("Collector output limit exceeded: %s", os.path.basename(command[0]))
                         return ""
                     chunks.append(chunk)
@@ -352,6 +353,53 @@ def software():
     return result
 
 
+APT_HISTORY = "/var/log/apt/history.log"
+PATCH_HISTORY_BYTES = 140000
+PATCH_RPM_RECORDS = 2500
+
+
+def patch_history():
+    """Raw apt history or rpm install times for the server-side patch history.
+
+    The newest data is kept within the finding size limit. ``None`` means no
+    supported source, so the server keeps the previous observation.
+    """
+    reboot = "\n#lanlens-reboot-required:yes" if os.path.exists("/var/run/reboot-required") else ""
+    if os.access(APT_HISTORY, os.R_OK):
+        chunks, size = [], 0
+        paths = sorted(glob.glob(APT_HISTORY + "*"), key=lambda path: os.stat(path).st_mtime, reverse=True)
+        for path in paths:
+            try:
+                if path.endswith(".gz"):
+                    with gzip.open(path, "rb") as handle:
+                        data = handle.read(4 * PATCH_HISTORY_BYTES)
+                else:
+                    with open(path, "rb") as handle:
+                        handle.seek(max(0, os.fstat(handle.fileno()).st_size - 4 * PATCH_HISTORY_BYTES))
+                        data = handle.read()
+            except (OSError, EOFError, ValueError):
+                continue
+            chunks.append(data)
+            size += len(data)
+            if size >= PATCH_HISTORY_BYTES:
+                break
+        text = b"".join(reversed(chunks))[-PATCH_HISTORY_BYTES:].decode("utf-8", errors="replace")
+        return "#lanlens-patch-format:apt-history\n" + text + reboot
+    if shutil.which("rpm"):
+        output = run(["rpm", "-qa", "--qf", "%{INSTALLTIME}\t%{NAME}\t%{VERSION}-%{RELEASE}\t%{ARCH}\n"],
+                     limit=4 * MAX_OUTPUT)
+        if not output:
+            return None
+        lines = [line for line in output.splitlines() if line.split("\t", 1)[0].isdigit()]
+        lines.sort(key=lambda line: int(line.split("\t", 1)[0]))
+        text = "\n".join(lines[-PATCH_RPM_RECORDS:])
+        if len(text) > PATCH_HISTORY_BYTES:
+            # Drop the partial first record rather than send a corrupt time.
+            text = text[-PATCH_HISTORY_BYTES:].split("\n", 1)[-1]
+        return "#lanlens-patch-format:rpm-installtime\n" + text + reboot
+    return None
+
+
 def proxmox_configs(kind):
     """Preserve useful inventory without uploading credentials or raw configs."""
     folder, marker, name_field = ("qemu-server", "VMID", "name") if kind == "qemu" else ("lxc", "CTID", "hostname")
@@ -484,6 +532,12 @@ def findings():
         pods = kubernetes_pods()
         if pods:
             result.append({"finding_type": "container", "key": "k3s_pods", "value": pods})
+    # Last, so the other findings take precedence over the output limits.
+    if time.monotonic() < deadline:
+        patches = patch_history()
+        if patches:
+            result.append({"finding_type": "patch", "key": "patch_history", "value": patches,
+                           "source": "lanlens_linux_agent"})
     bounded = []
     total = 0
     for finding in result:

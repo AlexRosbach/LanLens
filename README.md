@@ -32,6 +32,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 ### Get the context that matters
 
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
+- See the patch history of Linux (apt/rpm) and Windows (Windows Update) devices, including the last patch, failed updates and pending reboots, and transfer it to the i-doit logbook or to custom category fields.
 - Use the Applications inventory to filter software across devices and drill into versioned installations. Show whether applications exist in the i-doit catalog, separately from successful device synchronization, and use that catalog status in filters and Custom Dashboards.
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Deep Scan → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
 - Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.
@@ -266,6 +267,7 @@ Maintainers can validate both supported platforms with `docker buildx bake`. See
 - [DNS names and AXFR](docs/dns-names-axfr.md): preferred names, alias inventory, read-only zone transfers, optional TSIG, and least-privilege setup
 - [Applications and i-doit catalog](docs/software-inventory.md): grouping, catalog membership, assignment status and filters
 - [i-doit HTTPS and matching](docs/idoit-https-and-matching.md): certificate verification, existing entries and application matching
+- [Patch history](docs/patch-history.md): Linux and Windows update history, i-doit logbook and custom category fields
 - [Linux Agent](docs/linux-agent.md), [Windows Agent certificate trust](docs/windows-agent-certificate-trust.md) and [central agent updates](docs/agent-updates.md): installation, management, updates and recovery
 - [VMware vSphere / ESXi discovery](docs/vsphere-discovery.md): vCenter and standalone ESXi, disks, custom attributes, tag categories and SYSID
 - [Custom Dashboards](docs/custom-dashboards.md): saved device filters, columns and API access

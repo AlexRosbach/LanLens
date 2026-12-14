@@ -3,6 +3,29 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
+## 1.7.1 — unreleased
+
+### New: Patch history for Linux and Windows
+
+- See which updates were installed on a device, and when, under **Device → Deep
+  Scan → Patches**: Debian/Ubuntu apt history (including rotated logs), rpm
+  installation times on RHEL-family and SUSE systems, and the Windows Update
+  history with `Get-HotFix` as a fallback. The view shows the last patch, patches
+  in the last 30 and 90 days, failed installations and whether a reboot is
+  required.
+- Collected by SSH and WinRM Deep Scans and by the Linux and Windows Agents
+  without new permissions. Defender signature updates are left out. A collector
+  that is unavailable never deletes the existing history.
+- New patches appear in the device change timeline.
+- Optionally write each new patch to the logbook of the linked i-doit object
+  (**Settings → CMDB → i-doit**). Entries are transferred once; when the option is first
+  enabled, only the 25 most recent entries per object are transferred.
+- Map the new *Patch status (summary)* and *Last patch date* sources to fields of
+  an i-doit custom category. LanLens keeps one row of a custom category up to
+  date.
+- Upgrade note: agents pick up the new collector with their next update. The
+  database migration adds `idoit_device_sync.patch_logbook_state`.
+
 ## 1.7.0 — Build 20261206.0002
 
 ### New: Applications inventory and i-doit catalog visibility

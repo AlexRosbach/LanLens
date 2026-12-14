@@ -38,6 +38,13 @@ from .dns_names import device_display_name
 from .vsphere import IDOIT_VSPHERE_FIELDS, idoit_vsphere_values, writeback_idoit_sysid, vmware_hardware_inventory
 from .hardware_inventory import hardware_summary
 from .software_inventory import parse_software
+from .patch_history import (
+    PATCH_FINDING_KEY,
+    PATCH_FINDING_TYPE,
+    last_patch_date,
+    patch_summary_text,
+    pending_logbook_entries,
+)
 from ..version import BUILD_COMMIT
 from .diagnostic_notifications import queue_diagnostic, application_failure_message
 
@@ -121,7 +128,12 @@ DEFAULT_MAPPING = {
         "licenses": "",
         "relationships": "",
         "lanlens_inventory": "",
-        "hardware_summary": ""
+        "hardware_summary": "",
+        # Patch history (Linux apt/rpm, Windows Update). Unmapped by default;
+        # map to e.g. a custom category text/date field. The per-patch history
+        # goes to the i-doit logbook via idoit_patch_logbook_enabled instead.
+        "patch_summary": "",
+        "last_patch_at": ""
     },
 }
 
@@ -143,6 +155,7 @@ SETTING_DEFAULTS = {
     "idoit_sync_interval_minutes": "60",
     "idoit_offline_retire_days": "7",
     "idoit_sync_status_field": "",
+    "idoit_patch_logbook_enabled": "false",
     "idoit_mapping_json": json.dumps(DEFAULT_MAPPING, indent=2),
 }
 
@@ -199,6 +212,7 @@ class IdoitConfig:
     mapping: dict[str, Any]
     mapping_error: Optional[str] = None
     mapping_raw: str = ""
+    patch_logbook_enabled: bool = False
 
 
 def _normalized_sync_scope(value: Any) -> str:
@@ -301,6 +315,7 @@ def get_config(db: Session) -> IdoitConfig:
         mapping=mapping,
         mapping_error=mapping_error,
         mapping_raw=raw_mapping,
+        patch_logbook_enabled=_get_setting(db, "idoit_patch_logbook_enabled") == "true",
     )
 
 
@@ -401,6 +416,8 @@ def _allowed_device_mapping_fields() -> set[str]:
         "licenses",
         "relationships",
         "lanlens_inventory",
+        "patch_summary",
+        "last_patch_at",
     } | IDOIT_VSPHERE_FIELDS
 
 
@@ -1765,6 +1782,55 @@ def _append_field(fields: dict[str, Any], target: str, value: Any) -> None:
         fields[target] = value
 
 
+def _patch_history_value(findings: dict[str, dict[str, Any]]) -> Any:
+    entry = findings.get(PATCH_FINDING_TYPE, {}).get(PATCH_FINDING_KEY)
+    return entry.get("value") if isinstance(entry, dict) else None
+
+
+def _patch_logbook_cursor(state: Optional[IdoitDeviceSync], object_id: Any) -> Optional[list[str]]:
+    """Newest patch already written to the logbook of exactly this object."""
+    raw = getattr(state, "patch_logbook_state", None) if state is not None else None
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not object_id or str(data.get("object_id") or "") != str(object_id):
+        return None
+    cursor = data.get("cursor")
+    return [str(cursor[0]), str(cursor[1])] if isinstance(cursor, list) and len(cursor) == 2 else None
+
+
+async def _write_patch_logbook(client: Any, db: Session, device: Device, state: IdoitDeviceSync, object_id: str) -> dict[str, Any]:
+    """Write new patch history entries to the object's i-doit logbook.
+
+    The cursor advances after every confirmed entry, so an interrupted run
+    neither loses nor duplicates entries. The cursor is bound to the object id:
+    a relinked or recreated object receives a fresh, bounded backfill.
+    """
+    value = _patch_history_value(_latest_findings(db, device))
+    pending = pending_logbook_entries(value, _patch_logbook_cursor(state, object_id))
+    result: dict[str, Any] = {"pending": len(pending), "written": 0}
+    create = getattr(client, "create_logbook_entry", None)
+    if pending and create is None:
+        result["skipped"] = "client does not support logbook entries"
+        return result
+    for entry in pending:
+        try:
+            await create(object_id, entry["message"], entry["description"])
+        except IdoitConnectionError as exc:
+            result["failed"] = exc.message
+            result["failed_entry"] = entry["id"]
+            break
+        result["written"] += 1
+        state.patch_logbook_state = json.dumps({
+            "object_id": str(object_id), "cursor": [entry["installed_at"], entry["id"]],
+            "updated_at": datetime.utcnow().isoformat(),
+        })
+        db.commit()
+    result["remaining"] = pending_logbook_entries(value, _patch_logbook_cursor(state, object_id))
+    return result
+
+
 def _offline_retirement_due(device: Device, config: IdoitConfig) -> bool:
     if device.is_online or not device.last_seen:
         return False
@@ -1830,6 +1896,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         ] if text
     ) or None
     licenses = _finding_text(findings, "audit", "licensing", 2500)
+    patch_history = _patch_history_value(findings)
     passive_discovery = _passive_discovery_summaries(db, device)
     source = {
         "label": label,
@@ -1864,6 +1931,8 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "relationships": _relationships_summary(db, device),
         "lanlens_inventory": _lanlens_inventory_summary(device, findings, db),
         "hardware_summary": hardware_summary(hw, vmware) if vmware else _hardware_summary(hw),
+        "patch_summary": patch_summary_text(patch_history) if patch_history is not None else None,
+        "last_patch_at": last_patch_date(patch_history) if patch_history is not None else None,
     }
     if IDOIT_VSPHERE_FIELDS.intersection(_mapping_fields(config)):
         source.update(idoit_vsphere_values(db, device))
@@ -1892,6 +1961,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         fields[external_id_field] = external_id_value
 
     idoit_sysid = None
+    state = None
     if db is not None:
         state = db.query(IdoitDeviceSync).filter(IdoitDeviceSync.device_id == device.id).first()
         if state and state.idoit_sysid:
@@ -1919,6 +1989,11 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         payload["operatingSystem"] = operating_system
     if applications := _software_assignments(findings):
         payload["applications"] = applications
+    if config.patch_logbook_enabled:
+        # Part of the payload (and hash) so new patches are not hidden by the
+        # unchanged-payload shortcut and are visible in the dry run.
+        payload["patchLogbook"] = pending_logbook_entries(
+            patch_history, _patch_logbook_cursor(state, state.idoit_object_id if state else None))
     return payload
 
 
@@ -2015,7 +2090,7 @@ def _safe_log_details(details: dict[str, Any]) -> str:
             summary["application_lookup"] = details["application_lookup"]
         if "application_resolution_counts" in details:
             summary["application_resolution_counts"] = details["application_resolution_counts"]
-        for key in ("application_save_counts", "drive_save_counts", "category_save_counts"):
+        for key in ("application_save_counts", "drive_save_counts", "category_save_counts", "patch_logbook"):
             if key in details:
                 summary[key] = details[key]
         if "applications" in details:
@@ -3500,6 +3575,19 @@ class IdoitClient:
             self.category_snapshot[(str(object_id), "C__CATG__GLOBAL")] = [{**entries[0], "description": cleaned}]
         return cleaned
 
+    async def create_logbook_entry(self, object_id: str, message: str, description: str = "",
+                                   comment: str = "LanLens patch history") -> Any:
+        # Source as constant and alert level as integer: i-doit's API rejects
+        # an integer source and ignores a string alert level.
+        return await self.call("cmdb.logbook.create", {
+            "object_id": _object_id_as_int(object_id),
+            "message": message,
+            "description": description,
+            "comment": comment,
+            "source": "C__LOGBOOK_SOURCE__EXTERNAL",
+            "alert_level": 1,
+        })
+
     async def object_sysid(self, object_id: str) -> Optional[str]:
         result = await self.read_object(object_id)
         if isinstance(result, dict):
@@ -3579,6 +3667,11 @@ def _category_identity_key(category, data):
     if category == "C__CATG__IP":
         return ("ip", text("ipv4_address")) if text("ipv4_address") else ("hostname", text("hostname")) if text("hostname") else None
     if category in _SINGLE_VALUE_CATEGORIES:
+        return ("singleton",)
+    if category.startswith("C__CATG__CUSTOM_FIELDS_") and not text("title"):
+        # Custom categories have no natural row identity. LanLens maintains
+        # one row (for example patch status fields); several existing rows
+        # stay ambiguous and are not overwritten.
         return ("singleton",)
     return ("title", text("title")) if text("title") else None
 
@@ -4162,6 +4255,16 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 db.rollback()
                 sync_warnings.append("VMware SYSID custom attribute writeback failed; check VM identity, selected attribute, existing value and permissions")
                 details["vsphere_sysid_writeback"] = "failed"
+
+        if config.patch_logbook_enabled:
+            patch_logbook = await _write_patch_logbook(client, db, device, state, object_id)
+            details["patch_logbook"] = {key: value for key, value in patch_logbook.items() if key != "remaining"}
+            if patch_logbook.get("failed"):
+                sync_warnings.append(f"Patch logbook: {patch_logbook['failed']}; {patch_logbook['written']} of "
+                                     f"{patch_logbook['pending']} entries written, the rest is retried on the next sync")
+            # The next payload no longer lists the transferred entries. Store
+            # that hash so the unchanged-payload shortcut keeps working.
+            state.payload_hash = payload_hash({**payload, "patchLogbook": patch_logbook.get("remaining", [])})
 
         now = datetime.utcnow()
         state.status = "synced_with_warnings" if sync_warnings or log_only_warnings else "synced"

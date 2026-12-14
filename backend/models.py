@@ -516,6 +516,9 @@ class IdoitDeviceSync(Base):
     last_error = Column(Text, nullable=True)
     last_mode = Column(String(16), nullable=True)
     payload_hash = Column(String(64), nullable=True)
+    # JSON {"object_id", "cursor": [installed_at, entry_id]} of the newest patch
+    # history entry written to this object's i-doit logbook.
+    patch_logbook_state = Column(Text, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     device = relationship("Device", back_populates="idoit_sync")

@@ -251,6 +251,10 @@ public class LanLensAgent : ServiceBase
         return result;
     }
 
+    // Windows Update history plus Get-HotFix fallback. The server normalizes
+    // the JSON; keep this string identical to the WinRM Deep Scan command.
+    public const string PatchHistoryCommand = "$ProgressPreference='SilentlyContinue'; $r=New-Object System.Collections.ArrayList; try { $q=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $n=$q.GetTotalHistoryCount(); if ($n -gt 0) { foreach ($h in $q.QueryHistory(0, [Math]::Min($n, 1000))) { if ($h.Operation -ne 1 -and $h.Operation -ne 2) { continue }; if ($h.Title -match 'KB2267602|KB4052623|KB2461484|Security Intelligence Update|Definition Update') { continue }; $kb=''; if ($h.Title -match 'KB\\d{6,8}') { $kb=$Matches[0] }; [void]$r.Add([pscustomobject]@{Id=$kb; Title=$h.Title; InstalledOn=$h.Date.ToString('s')+'Z'; Operation=[int]$h.Operation; Result=[int]$h.ResultCode; Source='windows_update'}); if ($r.Count -ge 200) { break } } } } catch { }; try { foreach ($f in (Get-HotFix -ErrorAction Stop | Sort-Object InstalledOn -Descending | Select-Object -First 150)) { $d=''; if ($f.InstalledOn) { $d=([datetime]$f.InstalledOn).ToString('yyyy-MM-dd') }; [void]$r.Add([pscustomobject]@{Id=$f.HotFixID; Title=$f.Description; InstalledOn=$d; Operation=1; Result=2; Source='hotfix'}) } } catch { }; ConvertTo-Json -InputObject @($r) -Compress -Depth 3";
+
     // Use the same read-only local PowerShell collectors as WinRM Deep Scan.
     // Failures (for example an absent IIS or Hyper-V module) are omitted rather
     // than making the agent report fail.
@@ -270,6 +274,8 @@ public class LanLensAgent : ServiceBase
             new [] { "audit", "sql_instances", "Get-Service|?{$_.Name -like 'MSSQL*'}|Select Name,DisplayName,Status|ConvertTo-Json -Compress" },
             new [] { "audit", "ad_domain", "if(Get-Command Get-ADDomain -EA SilentlyContinue){(Get-ADDomain).DNSRoot|ConvertTo-Json -Compress}" },
             new [] { "audit", "dhcp_scopes", "if(Get-Command Get-DhcpServerv4Scope -EA SilentlyContinue){Get-DhcpServerv4Scope|Select ScopeId,Name,State|ConvertTo-Json -Compress}" },
+            // Patch history: identical to WINDOWS_PATCH_COMMAND in backend/services/patch_history.py.
+            new [] { "patch", "patch_history", PatchHistoryCommand },
         };
         var result = new List<Dictionary<string, object>>();
         foreach (var command in commands)

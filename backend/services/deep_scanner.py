@@ -33,6 +33,13 @@ from ..models import (
 )
 from .crypto import decrypt_secret
 from .inventory_timeline import record_inventory_changes
+from .patch_history import (
+    LINUX_PATCH_COMMAND,
+    PATCH_FINDING_KEY,
+    PATCH_FINDING_TYPE,
+    WINDOWS_PATCH_COMMAND,
+    normalize_patch_history,
+)
 from .hostname_authority import apply_hostname
 from .ssh_security import create_verified_ssh_client
 
@@ -74,6 +81,12 @@ _LINUX_SOFTWARE = [
      "apk info -v 2>/dev/null | head -n 2000; fi"),
 ]
 
+# Patch history: apt history (Debian/Ubuntu) or rpm install times (RHEL family,
+# SUSE). Read-only; normalized before it is stored.
+_LINUX_PATCHES = [
+    (PATCH_FINDING_TYPE, PATCH_FINDING_KEY, LINUX_PATCH_COMMAND),
+]
+
 _LINUX_CONTAINERS = [
     ("container", "docker_containers",
      "docker ps --format '{{json .}}' 2>/dev/null || true"),
@@ -113,12 +126,14 @@ _LINUX_HYPERVISOR = [
 ]
 
 LINUX_PROFILE_COMMANDS: Dict[str, List[Tuple[str, str, str]]] = {
-    "hardware_only":        _LINUX_HARDWARE + _LINUX_OS[:2] + _LINUX_SOFTWARE,
-    "os_services":          _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE,
-    "linux_container_host": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_CONTAINERS,
-    "hypervisor_inventory": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_HYPERVISOR,
+    "hardware_only":        _LINUX_HARDWARE + _LINUX_OS[:2] + _LINUX_SOFTWARE + _LINUX_PATCHES,
+    "os_services":          _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES,
+    "linux_container_host": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES
+                            + _LINUX_CONTAINERS,
+    "hypervisor_inventory": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES
+                            + _LINUX_HYPERVISOR,
     "full":                 _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES
-                            + _LINUX_SOFTWARE + _LINUX_CONTAINERS + _LINUX_HYPERVISOR,
+                            + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CONTAINERS + _LINUX_HYPERVISOR,
 }
 LINUX_PROFILE_COMMANDS["windows_audit"] = []  # not applicable for Linux
 
@@ -159,6 +174,11 @@ _WIN_SOFTWARE = [
      "$apps | Sort-Object Name,Version -Unique | Select-Object -First 2000 | ConvertTo-Json -Compress"),
 ]
 
+# Windows Update history plus Get-HotFix fallback (see patch_history).
+_WIN_PATCHES = [
+    (PATCH_FINDING_TYPE, PATCH_FINDING_KEY, WINDOWS_PATCH_COMMAND),
+]
+
 _WIN_AUDIT = [
     ("audit", "windows_features",
      "$ProgressPreference='SilentlyContinue'; Get-WindowsFeature | Where-Object {$_.InstallState -eq 'Installed'} | Select-Object Name,DisplayName | ConvertTo-Json -Compress"),
@@ -177,13 +197,14 @@ _WIN_AUDIT = [
 ]
 
 WIN_PROFILE_COMMANDS: Dict[str, List[Tuple[str, str, str]]] = {
-    "hardware_only":  _WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE,
-    "os_services":    _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE,
-    "windows_audit":  _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_AUDIT,
-    "full":           _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_AUDIT,
+    "hardware_only":  _WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES,
+    "os_services":    _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES,
+    "windows_audit":  _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_AUDIT,
+    "full":           _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_AUDIT,
 }
 WIN_PROFILE_COMMANDS["linux_container_host"] = []
-WIN_PROFILE_COMMANDS["hypervisor_inventory"] = _WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_AUDIT[3:4]  # Hyper-V
+WIN_PROFILE_COMMANDS["hypervisor_inventory"] = (_WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES
+                                                + _WIN_AUDIT[3:4])  # Hyper-V
 
 
 # ── Main entry point ──────────────────────────────────────────────────────────
@@ -333,6 +354,14 @@ def _run_linux_scan(
                 # Commands come only from the fixed profile bundles above.
                 _, stdout, stderr = client.exec_command(cmd, timeout=cmd_timeout)  # nosec B601
                 output = stdout.read().decode(errors="replace").strip()
+                if finding_type == PATCH_FINDING_TYPE:
+                    # Store the normalized history. No usable output (for
+                    # example no apt/rpm) keeps the previous observation.
+                    patches = normalize_patch_history(output)
+                    if patches is not None:
+                        _save_finding(db, device.id, run.id, finding_type, key, patches, source="ssh")
+                        finding_count += 1
+                    continue
                 if not output:
                     output = stderr.read().decode(errors="replace").strip()
                 if output:
@@ -552,7 +581,7 @@ def _run_windows_scan(
                 # Windows PowerShell can otherwise emit text using a legacy
                 # console code page, losing non-ASCII inventory characters.
                 utf8_prefix = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                if key == "installed_software":
+                if key in ("installed_software", PATCH_FINDING_KEY):
                     # Transfer the Unicode JSON as ASCII Base64, avoiding the
                     # WinRM/PowerShell console code page entirely.
                     result = session.run_ps(
@@ -563,6 +592,12 @@ def _run_windows_scan(
                     if result.status_code != 0 or not result.std_out.strip():
                         continue
                     output = _decode_software_transport(result.std_out)
+                    if finding_type == PATCH_FINDING_TYPE:
+                        patches = normalize_patch_history(output)
+                        if patches is not None:
+                            _save_finding(db, device.id, run.id, finding_type, key, patches, source="winrm/ps")
+                            finding_count += 1
+                        continue
                 else:
                     result = session.run_ps(utf8_prefix + ps_cmd)
                     output = result.std_out.decode("utf-8-sig", errors="replace").strip()
