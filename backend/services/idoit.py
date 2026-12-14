@@ -808,6 +808,13 @@ def _first_documented_os_value(findings: dict[str, dict[str, Any]]) -> Any:
     return None
 
 
+# Collectors report clock speeds in MHz; LanLens exports them in GHz. The
+# C__CATG__CPU.frequency_unit dialog IDs are tenant data (in a default i-doit
+# 4 is THz, not GHz), so the unit is carried by title and resolved to the
+# tenant's dialog ID during synchronization.
+CPU_FREQUENCY_UNIT_TITLE = "GHz"
+
+
 def _cpu_title(cpu_raw: Optional[str]) -> Optional[str]:
     if not cpu_raw:
         return None
@@ -854,7 +861,7 @@ def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
         try:
             if mhz:
                 details["frequency"] = round(float(str(mhz).replace(",", ".")) / 1000, 2)
-                details["frequency_unit"] = 4
+                details["frequency_unit"] = CPU_FREQUENCY_UNIT_TITLE
         except ValueError:
             pass
     for line in raw.splitlines():
@@ -871,7 +878,7 @@ def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
                 mhz = float(value.replace(",", "."))
                 if mhz > 0:
                     details.setdefault("frequency", round(mhz / 1000, 2))
-                    details.setdefault("frequency_unit", 4)  # GHz in i-doit dialog defaults
+                    details.setdefault("frequency_unit", CPU_FREQUENCY_UNIT_TITLE)
             except ValueError:
                 pass
     description = []
@@ -3300,6 +3307,29 @@ class IdoitClient:
             return {"status": "ambiguous"}
         return {"status": "matched", "id": _object_id_as_int(next(iter(matches)))} if matches else {"status": "unmatched"}
 
+    async def resolve_dialog_id(self, category: str, prop: str, title: str, cache: dict) -> dict[str, Any]:
+        """Resolve a plain dialog title to the tenant's existing entry ID.
+
+        The dialog is read once per synchronization run. Plain dialogs cannot
+        be extended through the API, so an unknown title is reported instead
+        of being written as a guessed ID.
+        """
+        cache_key = f"dialog:{category}.{prop}"
+        if cache_key not in cache:
+            raw = await self.call("cmdb.dialog.read", {"category": category, "property": prop})
+            rows = _dialog_rows(raw)
+            if rows is None:
+                raise IdoitConnectionError(
+                    f"Invalid {category}.{prop} dialog response ({type(raw).__name__})", stage="dialog_read")
+            cache[cache_key] = rows
+        wanted = _normalized_match_text(title)
+        matches = {oid for row in cache[cache_key]
+                   if _normalized_match_text(row.get("title")) == wanted
+                   if (oid := _object_reference_id(row.get("id")))}
+        if len(matches) > 1:
+            return {"status": "ambiguous"}
+        return {"status": "matched", "id": _object_id_as_int(next(iter(matches)))} if matches else {"status": "unmatched"}
+
     async def save_category(self, object_id: str, category: str, data: dict[str, Any], entry_id: Optional[str] = None) -> Any:
         object_int = _object_id_as_int(object_id)
         params: dict[str, Any] = {"object": object_int, "objID": object_int, "category": category, "data": data}
@@ -3405,6 +3435,13 @@ class IdoitClient:
             if not changes:
                 results.append({"status": "unchanged", "entry_id": entry_id})
                 continue
+            if row is None and category == "C__CATG__OPERATING_SYSTEM" and "installDate" not in data:
+                # LanLens observes the running OS, not when it was installed.
+                # Send the installation date explicitly empty so a new
+                # assignment does not receive the sync date as a default.
+                # Existing assignments are never touched: their date may have
+                # been documented manually.
+                changes["installDate"] = None
             try:
                 result = await self.save_category(object_id, category, changes, entry_id)
             except IdoitConnectionError as exc:
@@ -3670,6 +3707,41 @@ def _category_payloads(fields: dict[str, Any]) -> tuple[dict[str, Any], dict[str
                 continue
             categories.setdefault(category, {})[prop] = value
     return categories, direct
+
+
+async def _resolve_cpu_frequency_units(client: Any, cpu_data: Any, cache: dict, details: dict[str, Any]) -> Optional[str]:
+    """Replace symbolic CPU frequency units with the tenant's dialog IDs.
+
+    When a unit cannot be resolved, neither the frequency nor its unit is
+    written, so i-doit keeps its existing values instead of receiving a
+    guessed dialog ID or a clock speed paired with the wrong unit.
+    """
+    entries = [cpu_data] if isinstance(cpu_data, dict) else [entry for entry in cpu_data if isinstance(entry, dict)] if isinstance(cpu_data, list) else []
+    pending = [entry for entry in entries
+               if isinstance(entry.get("frequency_unit"), str) and not entry["frequency_unit"].strip().isdigit()]
+    if not pending or not hasattr(client, "resolve_dialog_id"):
+        return None
+    resolutions: dict[str, dict[str, Any]] = {}
+    for entry in pending:
+        title = entry["frequency_unit"].strip()
+        if title not in resolutions:
+            try:
+                resolutions[title] = await client.resolve_dialog_id("C__CATG__CPU", "frequency_unit", title, cache)
+            except IdoitConnectionError as exc:
+                resolutions[title] = {"status": "read_failed", "error": exc.to_detail()}
+        resolution = resolutions[title]
+        if resolution.get("status") == "matched":
+            entry["frequency_unit"] = resolution["id"]
+        else:
+            # A clock value is only meaningful with its unit; keep both as-is.
+            entry.pop("frequency_unit")
+            entry.pop("frequency", None)
+    details["cpu_frequency_unit_resolution"] = resolutions
+    unresolved = sorted(title for title, resolution in resolutions.items() if resolution.get("status") != "matched")
+    if unresolved:
+        return ("C__CATG__CPU: frequency unit " + ", ".join(unresolved)
+                + " not found unambiguously in the i-doit dialog; clock speed not modified")
+    return None
 
 
 def _drop_dependent_model_title(model_data: dict[str, Any]) -> str:
@@ -4027,6 +4099,9 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 model_data.pop("manufacturer")
                 sync_warnings.append(f"C__CATG__MODEL: manufacturer dialog lookup failed ({exc}); manufacturer not modified"
                                      + _drop_dependent_model_title(model_data))
+        cpu_warning = await _resolve_cpu_frequency_units(client, categories.get("C__CATG__CPU"), application_run, details)
+        if cpu_warning:
+            sync_warnings.append(cpu_warning)
         for category, data in categories.items():
             entries = data if isinstance(data, list) else [data]
             valid_entries = [entry for entry in entries if isinstance(entry, dict) and entry]
