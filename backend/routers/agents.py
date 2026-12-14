@@ -28,6 +28,7 @@ from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, A
 from ..services.inventory_timeline import record_inventory_changes
 from ..services.agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
 from ..services.hostname_authority import apply_hostname
+from ..services.patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, normalize_patch_history
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "windows_agent"
@@ -159,7 +160,7 @@ class AgentEnrollRequest(BaseModel):
 
 
 class AgentFinding(BaseModel):
-    finding_type: Literal["hardware", "os", "software", "service", "container", "audit", "hypervisor"]
+    finding_type: Literal["hardware", "os", "software", "service", "container", "audit", "hypervisor", "patch"]
     key: str = Field(min_length=1, max_length=256)
     value: Any = None
     source: Optional[str] = Field(default=None, max_length=64)
@@ -578,10 +579,20 @@ def report_agent_inventory(
         identity = (finding.finding_type, finding.key)
         if identity in seen:
             continue
+        value = finding.value
+        if finding.finding_type == PATCH_FINDING_TYPE:
+            # Agents send raw apt/rpm text or Windows Update JSON. Only the
+            # known key is accepted, and only once it parses; otherwise the
+            # previous patch history is retained.
+            if finding.key != PATCH_FINDING_KEY:
+                continue
+            value = normalize_patch_history(value)
+            if value is None:
+                continue
         seen.add(identity)
         findings.append(DeepScanFinding(
             device_id=device.id, run_id=run.id, finding_type=finding.finding_type,
-            key=finding.key, value_json=json.dumps(finding.value), source=source,
+            key=finding.key, value_json=json.dumps(value), source=source,
         ))
     db.add_all(findings)
     # Outbound hypervisor observations use the same reconciliation contract as

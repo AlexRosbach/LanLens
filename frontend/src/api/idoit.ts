@@ -18,6 +18,7 @@ export interface IdoitConfig {
   idoit_sync_interval_minutes: number
   idoit_offline_retire_days: number
   idoit_sync_status_field: string
+  idoit_patch_logbook_enabled?: boolean
   idoit_mapping_json: string
   idoit_mapping_raw: string
   idoit_mapping_parsed?: Record<string, unknown>
@@ -47,6 +48,7 @@ export interface IdoitConfigUpdate {
   idoit_sync_interval_minutes: number
   idoit_offline_retire_days: number
   idoit_sync_status_field: string
+  idoit_patch_logbook_enabled?: boolean
   idoit_mapping_json: string
 }
 

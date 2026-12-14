@@ -32,12 +32,13 @@ function preserveRevocation(previous: AgentStatus | null, incoming: AgentStatus 
     ? { ...incoming, revoked: true } : incoming
 }
 
-type Tab = 'hardware' | 'os' | 'applications' | 'service' | 'container' | 'audit' | 'hypervisor' | 'host_guest' | 'vsphere'
+type Tab = 'hardware' | 'os' | 'applications' | 'patch' | 'service' | 'container' | 'audit' | 'hypervisor' | 'host_guest' | 'vsphere'
 
 const TABS: { key: Tab; labelKey: string }[] = [
   { key: 'hardware',    labelKey: 'tab_hardware' },
   { key: 'os',         labelKey: 'tab_os' },
   { key: 'applications', labelKey: 'tab_applications' },
+  { key: 'patch',      labelKey: 'tab_patches' },
   { key: 'service',    labelKey: 'tab_services' },
   { key: 'container',  labelKey: 'tab_containers' },
   { key: 'audit',      labelKey: 'tab_audit' },

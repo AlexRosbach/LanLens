@@ -158,6 +158,133 @@ function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[]
   return rows.length > 0 ? { headers: ['Name', 'Version', 'Publisher', 'Architecture'], rows } : null
 }
 
+// ── Patch history ─────────────────────────────────────────────────────────────
+
+interface PatchEntry {
+  id: string
+  installed_at?: string
+  title?: string
+  kb?: string
+  category?: string
+  result?: string
+  operation?: string
+  packages?: string[]
+  package_count?: number
+  command?: string
+  source?: string
+}
+
+interface PatchHistory {
+  format?: string
+  entries: PatchEntry[]
+  reboot_required?: boolean | null
+  total_entries?: number
+  truncated?: boolean
+}
+
+const PATCH_CATEGORIES = new Set([
+  'upgrade', 'update', 'security_update', 'cumulative_update',
+  'servicing_stack_update', 'hotfix', 'driver_update', 'feature_update',
+])
+
+function asPatchHistory(raw: unknown): PatchHistory | null {
+  const value = normalizeStructuredValue(raw)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const entries = (value as { entries?: unknown }).entries
+  if (!Array.isArray(entries)) return null
+  return {
+    ...(value as Omit<PatchHistory, 'entries'>),
+    entries: entries.filter((entry): entry is PatchEntry => !!entry && typeof entry === 'object' && typeof (entry as PatchEntry).id === 'string'),
+  }
+}
+
+function isPatch(entry: PatchEntry): boolean {
+  return PATCH_CATEGORIES.has(entry.category || '')
+    && (entry.operation || 'install') === 'install'
+    && ['succeeded', 'succeeded_with_errors', undefined].includes(entry.result)
+}
+
+function patchDate(value?: string): string {
+  if (!value) return '—'
+  const text = value.replace('T', ' ').replace(/Z$/, '')
+  return text.length >= 16 ? text.slice(0, 16) : text
+}
+
+function patchCountWithin(entries: PatchEntry[], days: number): number {
+  const border = Date.now() - days * 24 * 60 * 60 * 1000
+  return entries.filter((entry) => {
+    const time = Date.parse((entry.installed_at || '').replace(/Z$/, ''))
+    return Number.isFinite(time) && time >= border
+  }).length
+}
+
+function patchCompact(raw: unknown, t: ReturnType<typeof useI18n>['t']): string | null {
+  const history = asPatchHistory(raw)
+  if (!history) return null
+  const patches = history.entries.filter(isPatch)
+  const parts = [
+    patches.length > 0
+      ? t('patch_last', { date: patchDate(patches[0].installed_at).slice(0, 10) })
+      : t('patch_none_recorded'),
+    t('patch_count_30d', { count: patchCountWithin(patches, 30) }),
+  ]
+  if (history.reboot_required) parts.push(t('patch_reboot_required'))
+  return parts.join(' · ')
+}
+
+function PatchHistoryView({ history, label, source }: { history: PatchHistory; label: string; source: string | null }) {
+  const { t } = useI18n()
+  const [showAll, setShowAll] = useState(false)
+  const patches = history.entries.filter(isPatch)
+  const failed = history.entries.filter((entry) => entry.result === 'failed' || entry.result === 'aborted').length
+  const visible = showAll ? history.entries : history.entries.slice(0, 25)
+  const rows = visible.map((entry) => {
+    const packages = entry.packages || []
+    const remaining = (entry.package_count || packages.length) - Math.min(3, packages.length)
+    const detail = entry.kb && !packages.length
+      ? entry.kb
+      : packages.slice(0, 3).join(', ') + (remaining > 0 ? ` (+${remaining})` : '')
+    return [
+      patchDate(entry.installed_at),
+      entry.title || entry.id,
+      t(`patch_category_${entry.category || 'update'}` as Parameters<typeof t>[0]),
+      t(`patch_result_${entry.result || 'unknown'}` as Parameters<typeof t>[0]),
+      detail || '—',
+    ]
+  })
+  return (
+    <div className="py-3 border-b border-border last:border-0 space-y-2">
+      <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-base">
+        <span>{patches.length > 0 ? t('patch_last', { date: patchDate(patches[0].installed_at) }) : t('patch_none_recorded')}</span>
+        <span>{t('patch_count_30d', { count: patchCountWithin(patches, 30) })}</span>
+        <span>{t('patch_count_90d', { count: patchCountWithin(patches, 90) })}</span>
+        {failed > 0 && <span className="text-danger">{t('patch_failed_count', { count: failed })}</span>}
+        {history.reboot_required === true && <span className="text-warning font-medium">{t('patch_reboot_required')}</span>}
+      </div>
+      {rows.length > 0 ? (
+        <DataTable
+          headers={[t('patch_col_date'), t('patch_col_change'), t('patch_col_type'), t('patch_col_result'), t('patch_col_details')]}
+          rows={rows}
+        />
+      ) : (
+        <p className="text-xs text-text-subtle">{t('patch_none_recorded')}</p>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {source && <span className="text-xs text-text-subtle">{t('source_label', { source })}</span>}
+        {history.entries.length > 25 && (
+          <button onClick={() => setShowAll(!showAll)} className="text-xs text-primary hover:underline">
+            {showAll ? `▲ ${t('collapse')}` : `▼ ${t('finding_show_all_lines', { count: history.entries.length })}`}
+          </button>
+        )}
+      </div>
+      {history.truncated && (
+        <p className="text-xs text-text-subtle">{t('patch_truncated', { count: history.entries.length, total: history.total_entries ?? history.entries.length })}</p>
+      )}
+    </div>
+  )
+}
+
 /** Try to parse a key=value or KEY=VALUE block (for example /etc/os-release) into pairs. */
 function parseKvBlock(text: string): { key: string; value: string }[] | null {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
@@ -194,6 +321,8 @@ function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>[
 
   // Already a short single-line → always show
   if (!raw.includes('\n') && raw.length < 100 && raw !== '—') return raw
+
+  if (key === 'patch_history') return patchCompact(finding.value, t)
 
   switch (key) {
     case 'cpu': {
@@ -517,6 +646,7 @@ const KEY_LABEL_KEYS: Record<string, string> = {
   sql_instances: 'finding_sql_instances',
   ad_domain: 'finding_ad_domain',
   dhcp_scopes: 'finding_dhcp_scopes',
+  patch_history: 'finding_patch_history',
 }
 
 function getFindingLabel(key: string, t: ReturnType<typeof useI18n>['t']) {
@@ -543,6 +673,11 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
         </div>
       )
     }
+  }
+
+  if (finding.key === 'patch_history') {
+    const history = asPatchHistory(normalizedValue)
+    if (history) return <PatchHistoryView history={history} label={label} source={normalizeSource(finding.source)} />
   }
 
   if (finding.key === 'installed_software') {

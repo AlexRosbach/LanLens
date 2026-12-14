@@ -122,6 +122,8 @@ const IDOIT_MAPPING_FIELDS = [
   { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
   { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
   { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
+  { key: 'patch_summary', labelKey: 'idoit_field_patch_summary', placeholder: '' },
+  { key: 'last_patch_at', labelKey: 'idoit_field_last_patch_at', placeholder: '' },
   { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
   { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
   { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
@@ -1458,6 +1460,7 @@ export default function Settings() {
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
         idoit_sync_status_field: idoitConfig.idoit_sync_status_field,
+        idoit_patch_logbook_enabled: Boolean(idoitConfig.idoit_patch_logbook_enabled),
         idoit_mapping_json: idoitConfig.idoit_mapping_raw,
         // Do not send an empty API key: the backend interprets omitted as
         // "keep existing secret", while an explicit non-empty value rotates it.
@@ -3718,6 +3721,21 @@ export default function Settings() {
                       <span>
                         <span className="font-medium">{t('idoit_overwrite_existing')}</span>
                         <span className="mt-1 block text-xs text-text-subtle">{t('idoit_overwrite_existing_hint')}</span>
+                      </span>
+                    </label>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface2/30 p-3 max-w-2xl">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input
+                        className="mt-0.5"
+                        type="checkbox"
+                        data-testid="idoit-patch-logbook"
+                        checked={Boolean(idoitConfig.idoit_patch_logbook_enabled)}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_patch_logbook_enabled: e.target.checked })}
+                      />
+                      <span>
+                        <span className="font-medium">{t('idoit_patch_logbook_enabled')}</span>
+                        <span className="mt-1 block text-xs text-text-subtle">{t('idoit_patch_logbook_enabled_hint')}</span>
                       </span>
                     </label>
                   </div>

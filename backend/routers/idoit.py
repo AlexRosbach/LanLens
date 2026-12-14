@@ -70,6 +70,7 @@ class IdoitConfigPayload(BaseModel):
     idoit_sync_interval_minutes: Optional[int] = None
     idoit_offline_retire_days: Optional[int] = None
     idoit_sync_status_field: Optional[str] = None
+    idoit_patch_logbook_enabled: Optional[bool] = None
     idoit_mapping_json: Optional[Any] = None
 
 
@@ -125,6 +126,7 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_sync_interval_minutes": cfg.sync_interval_minutes,
         "idoit_offline_retire_days": cfg.offline_retire_days,
         "idoit_sync_status_field": cfg.sync_status_field,
+        "idoit_patch_logbook_enabled": cfg.patch_logbook_enabled,
         # Keep the editable setting as a string and expose the parsed object
         # separately. That avoids clients guessing whether idoit_mapping_json is
         # raw JSON text or already-decoded data.
@@ -177,6 +179,7 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         mapping=cfg.mapping,
         mapping_error=cfg.mapping_error,
         mapping_raw=cfg.mapping_raw,
+        patch_logbook_enabled=bool(data.get("idoit_patch_logbook_enabled", cfg.patch_logbook_enabled)),
     )
 
 
