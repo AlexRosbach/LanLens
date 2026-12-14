@@ -95,6 +95,15 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   with a separate “… Standard” object keep matching that object.
 - Keep saving the remaining model fields, such as the serial number, when the
   model manufacturer cannot be looked up in i-doit, and show the reason.
+- Export CPU clock speeds in GHz again. LanLens now resolves the GHz entry of
+  the i-doit frequency-unit dialog instead of sending a fixed ID, which some
+  i-doit installations displayed as THz. Existing CPU entries are corrected on
+  the next sync; if the unit cannot be resolved, the clock speed is left
+  unchanged and the sync log explains why.
+- Leave the installation date of new operating-system assignments empty.
+  LanLens does not know when an operating system was installed, so new
+  assignments no longer receive the sync date. Existing assignments keep their
+  installation date.
 - Start several manual i-doit syncs at once: further device or bulk syncs now
   wait their turn and run one after another instead of failing with "Another
   manual i-doit sync is already running".

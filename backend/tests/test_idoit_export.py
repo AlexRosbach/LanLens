@@ -85,7 +85,7 @@ class IdoitExportCsvTest(unittest.TestCase):
         self.assertEqual(details["title"], "Intel(R) Example CPU")
         self.assertEqual(details["cores"], 4)
         self.assertEqual(details["frequency"], 3.2)
-        self.assertEqual(details["frequency_unit"], 4)
+        self.assertEqual(details["frequency_unit"], "GHz")
         self.assertEqual(details["description"],
                          "Processor: Intel Example CPU\nCores: 4\nClock speed: 3.2 GHz\nLogical processors: 8")
 
@@ -1819,6 +1819,77 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
                 return {"14": {"id": "14", "title": "Example manufacturer"}}
         client = Client(get_config(self.Session()))
         self.assertEqual(await client.resolve_model_manufacturer("Example manufacturer", {}), {"status": "matched", "id": 14})
+
+    async def test_cpu_frequency_unit_uses_the_tenant_ghz_dialog_id(self):
+        from backend.services.idoit import _resolve_cpu_frequency_units
+
+        class Client(IdoitClient):
+            calls = 0
+
+            async def call(self, method, params=None):
+                self.calls += 1
+                self.last = (method, params)
+                # Default i-doit dialog: 4 is THz, which LanLens used to send.
+                return [{"id": "1", "title": "KHz"}, {"id": "2", "title": "MHz"},
+                        {"id": "3", "title": "GHz"}, {"id": "4", "title": "THz"}]
+
+        client = Client(get_config(self.Session()))
+        cache, details = {}, {}
+        cpu = [{"title": "CPU A", "frequency": 3.2, "frequency_unit": "GHz"},
+               {"title": "CPU B", "frequency": 2.4, "frequency_unit": "GHz"}]
+        self.assertIsNone(await _resolve_cpu_frequency_units(client, cpu, cache, details))
+        self.assertEqual([entry["frequency_unit"] for entry in cpu], [3, 3])
+        self.assertEqual([entry["frequency"] for entry in cpu], [3.2, 2.4])
+        self.assertEqual(client.calls, 1)
+        self.assertEqual(client.last, ("cmdb.dialog.read", {"category": "C__CATG__CPU", "property": "frequency_unit"}))
+        # Already resolved IDs and a cached dialog are not read again.
+        self.assertIsNone(await _resolve_cpu_frequency_units(client, {"frequency_unit": 3}, cache, {}))
+        self.assertEqual(client.calls, 1)
+
+    async def test_unresolved_cpu_frequency_unit_leaves_clock_speed_unchanged(self):
+        from backend.services.idoit import _resolve_cpu_frequency_units
+
+        class MissingUnitClient(IdoitClient):
+            async def call(self, method, params=None):
+                return [{"id": "1", "title": "MHz"}]
+
+        class BrokenClient(IdoitClient):
+            async def call(self, method, params=None):
+                raise IdoitConnectionError("dialog unavailable", stage="dialog_read")
+
+        for client_class in (MissingUnitClient, BrokenClient):
+            cpu = {"title": "CPU A", "cores": 4, "frequency": 3.2, "frequency_unit": "GHz"}
+            warning = await _resolve_cpu_frequency_units(client_class(get_config(self.Session())), cpu, {}, {})
+            self.assertIn("clock speed not modified", warning)
+            self.assertEqual(cpu, {"title": "CPU A", "cores": 4})
+
+    async def test_new_operating_system_assignment_has_no_install_date(self):
+        class Client(IdoitClient):
+            def __init__(self, config):
+                super().__init__(config)
+                self.rows = []
+                self.saved = []
+
+            async def read_category(self, object_id, category):
+                return [dict(row) for row in self.rows]
+
+            async def save_category(self, object_id, category, data, entry_id=None):
+                self.saved.append((category, dict(data), entry_id))
+                if entry_id:
+                    return {"success": True, "entry": int(entry_id)}
+                self.rows.append({"id": "5", "status": "2", **data, "installDate": "2026-12-14"})
+                return {"success": True, "entry": 5}
+
+        client = Client(get_config(self.Session()))
+        category = "C__CATG__OPERATING_SYSTEM"
+        result = await client.reconcile_category("42", category, [{"application": 99, "assigned_version": "24.04"}])
+        self.assertEqual(result[0]["status"], "created")
+        self.assertEqual(client.saved[-1], (category, {"application": 99, "assigned_version": "24.04", "installDate": None}, None))
+        # An existing assignment keeps its (possibly manually documented) date.
+        client.category_snapshot = None
+        result = await client.reconcile_category("42", category, [{"application": 99, "assigned_version": "24.10"}])
+        self.assertEqual(result[0]["status"], "updated")
+        self.assertEqual(client.saved[-1], (category, {"assigned_version": "24.10"}, "5"))
 
     def test_model_title_is_left_unchanged_without_a_manufacturer(self):
         from backend.services.idoit import _drop_dependent_model_title
