@@ -263,11 +263,24 @@ def _set_setting(db: Session, key: str, value: str) -> None:
         db.add(Setting(key=key, value=value))
 
 
+def _settings_snapshot(db: Session) -> dict[str, str]:
+    """All i-doit settings in one query (the device list reads this config)."""
+    values = dict(SETTING_DEFAULTS)
+    rows = db.query(Setting.key, Setting.value).filter(Setting.key.in_(list(SETTING_DEFAULTS))).all()
+    values.update({key: value for key, value in rows if value is not None})
+    return values
+
+
 def get_config(db: Session) -> IdoitConfig:
+    settings = _settings_snapshot(db)
+
+    def setting(key: str) -> str:
+        return settings.get(key, "")
+
     # Keep both the raw mapping text and parsed representation. The UI must be
     # able to show malformed JSON back to the operator so it can be corrected
     # without direct DB access.
-    raw_mapping = _get_setting(db, "idoit_mapping_json") or SETTING_DEFAULTS["idoit_mapping_json"]
+    raw_mapping = setting("idoit_mapping_json") or SETTING_DEFAULTS["idoit_mapping_json"]
     mapping_error = None
     try:
         mapping = json.loads(raw_mapping)
@@ -283,39 +296,39 @@ def get_config(db: Session) -> IdoitConfig:
         mapping = upgraded_mapping
         raw_mapping = json.dumps(upgraded_mapping, indent=2)
     try:
-        timeout = max(3, min(120, int(_get_setting(db, "idoit_timeout_seconds") or "15")))
+        timeout = max(3, min(120, int(setting("idoit_timeout_seconds") or "15")))
     except ValueError:
         timeout = 15
     try:
-        sync_interval = max(5, min(1440, int(_get_setting(db, "idoit_sync_interval_minutes") or "60")))
+        sync_interval = max(5, min(1440, int(setting("idoit_sync_interval_minutes") or "60")))
     except ValueError:
         sync_interval = 60
     try:
-        offline_retire_days = max(1, min(3650, int(_get_setting(db, "idoit_offline_retire_days") or "7")))
+        offline_retire_days = max(1, min(3650, int(setting("idoit_offline_retire_days") or "7")))
     except ValueError:
         offline_retire_days = 7
     return IdoitConfig(
-        enabled=_get_setting(db, "idoit_enabled") == "true",
-        base_url=(_get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
-        jsonrpc_path=(_get_setting(db, "idoit_jsonrpc_path") or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
-        portal_url=(_get_setting(db, "idoit_portal_url") or _get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
-        api_key=_get_setting(db, "idoit_api_key"),
-        basic_username=_get_setting(db, "idoit_basic_username"),
-        basic_password=_get_setting(db, "idoit_basic_password"),
+        enabled=setting("idoit_enabled") == "true",
+        base_url=(setting("idoit_base_url") or "").strip().rstrip("/"),
+        jsonrpc_path=(setting("idoit_jsonrpc_path") or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
+        portal_url=(setting("idoit_portal_url") or setting("idoit_base_url") or "").strip().rstrip("/"),
+        api_key=setting("idoit_api_key"),
+        basic_username=setting("idoit_basic_username"),
+        basic_password=setting("idoit_basic_password"),
         timeout_seconds=timeout,
-        verify_tls=_get_setting(db, "idoit_verify_tls") != "false",
-        default_object_type=_normalized_default_object_type(_get_setting(db, "idoit_default_object_type")),
-        auto_sync_enabled=_get_setting(db, "idoit_auto_sync_enabled") == "true",
-        sync_scope=_normalized_sync_scope(_get_setting(db, "idoit_sync_scope")),
-        create_policy="create_missing" if _get_setting(db, "idoit_create_policy") == "create_missing" else "match_only",
-        overwrite_existing=_get_setting(db, "idoit_overwrite_existing") == "true",
+        verify_tls=setting("idoit_verify_tls") != "false",
+        default_object_type=_normalized_default_object_type(setting("idoit_default_object_type")),
+        auto_sync_enabled=setting("idoit_auto_sync_enabled") == "true",
+        sync_scope=_normalized_sync_scope(setting("idoit_sync_scope")),
+        create_policy="create_missing" if setting("idoit_create_policy") == "create_missing" else "match_only",
+        overwrite_existing=setting("idoit_overwrite_existing") == "true",
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
-        sync_status_field=_normalized_sync_status_field(_get_setting(db, "idoit_sync_status_field")),
+        sync_status_field=_normalized_sync_status_field(setting("idoit_sync_status_field")),
         mapping=mapping,
         mapping_error=mapping_error,
         mapping_raw=raw_mapping,
-        patch_logbook_enabled=_get_setting(db, "idoit_patch_logbook_enabled") == "true",
+        patch_logbook_enabled=setting("idoit_patch_logbook_enabled") == "true",
     )
 
 

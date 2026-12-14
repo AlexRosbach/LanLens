@@ -161,8 +161,9 @@ def request_json(url, *, credential=None, payload=None, trust_untrusted_certific
         return result
 
 
-def run(command, timeout=30, limit=MAX_OUTPUT):
+def run(command, timeout=30, limit=None):
     """Bound execution time and bytes before buffering collector output."""
+    limit = MAX_OUTPUT if limit is None else limit
     process = None
     completed = False
     try:
