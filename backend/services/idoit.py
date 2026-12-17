@@ -942,7 +942,7 @@ def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
         description.append(f"Cores: {details['cores']}")
     if "frequency" in details:
         description.append(f"Clock speed: {details['frequency']:g} GHz")
-    if logical_processors:
+    if logical_processors and "cores" not in details:
         description.append(f"Logical processors: {logical_processors}")
     # Keep useful supplementary inventory without serializing JSON into i-doit.
     if isinstance(decoded, dict):

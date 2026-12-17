@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
-os.environ.setdefault("SECRET_KEY", "idoit-accuracy-tests-1234567890123456")
+os.environ.setdefault("SECRET_KEY", "idoit-accuracy-tests-only-not-a-production-secret")
 
 import httpx
 from fastapi import FastAPI
