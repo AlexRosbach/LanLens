@@ -150,7 +150,7 @@ def test_connection_probe_and_authenticated_settings_do_not_change_inventory(age
     settings = client.get("/api/agents/settings", headers=headers)
     assert settings.status_code == 200
     assert settings.json() == {"report_interval_minutes": 45, "schedule_mode": "weekly",
-                               "schedule_days": [0, 4], "schedule_time": "08:15", "update": None}
+                               "schedule_days": [0, 4], "schedule_time": "08:15", "reporting": {"start_delay_seconds": 30, "max_retry_seconds": 1800}, "update": None}
     with sessions() as db:
         agent = db.query(WindowsAgent).one()
         assert agent.last_sequence == 0

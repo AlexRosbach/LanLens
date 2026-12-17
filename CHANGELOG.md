@@ -67,6 +67,24 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - The database migration adds the table `agent_report_slots`, the column
   `segments.agent_report_limit` and five columns in `windows_agents`.
 
+### Fixed: PostgreSQL and MariaDB
+
+- The Docker image now includes the drivers for PostgreSQL, MariaDB and MySQL.
+  They were missing although the documentation described both databases.
+- Upgrades of an existing PostgreSQL database no longer fail because of
+  SQLite-only column types, and missing indexes are added.
+- Findings larger than 64 KB, such as long software lists, can be stored in
+  MariaDB and MySQL.
+- `copy-database` moves an existing SQLite inventory, including agent
+  registrations and history, to an empty external database.
+- LanLens waits for a database that is still starting and reports connection
+  problems without showing the password. The connection pool is configurable.
+
+### Fixed: `reset-password`
+
+- The command stopped with “passlib is not installed” in the Docker image. It
+  works again, now also with an external database.
+
 ### Fixed: QNAP host discovery on `br0`
 
 - Detect a QNAP/QTS host on its LAN-facing `br0` bridge when that bridge owns

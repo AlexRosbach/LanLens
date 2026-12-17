@@ -436,6 +436,15 @@ def update_ping_monitor(
     return MessageResponse(message="Ping monitor schedule updated")
 
 
+@router.get("/database")
+def get_database_info(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> dict[str, str]:
+    """Type and version only; the connection string contains credentials."""
+    names = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB"}
+    dialect = db.get_bind().dialect
+    name = "MariaDB" if getattr(dialect, "is_mariadb", False) else names.get(dialect.name, dialect.name)
+    return {"type": name, "version": ".".join(str(part) for part in getattr(dialect, "server_version_info", None) or ())}
+
+
 @router.get("/agent-reporting", response_model=AgentReportingSettings)
 def get_agent_reporting(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     return AgentReportingSettings(**agent_queue.load_settings(db).__dict__)

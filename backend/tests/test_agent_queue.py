@@ -4,6 +4,7 @@ import os
 import random
 import threading
 import time
+import warnings
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -357,7 +358,7 @@ def run_round(sessions, agent_ids, rng, restart_at=None):
     return finished, requests, peak
 
 
-def test_round_of_2000_agents_finishes_within_the_limits(api, record_property):
+def test_round_of_2000_agents_finishes_within_the_limits(api):
     _, sessions = api
     with sessions() as db:
         limits(db, max_overall=40, max_per_location=40)
@@ -379,8 +380,5 @@ def test_round_of_2000_agents_finishes_within_the_limits(api, record_property):
     assert max(finished.values()) < 40 * 60
     summary = (f"2,000 agents, limit 40, ~30 s per report: {max(finished.values()) / 60:.1f} min simulated, "
                f"{requests} slot requests, {elapsed / requests * 1000:.1f} ms per request")
-    print(summary)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
-            target.write(summary + "\n")
+    warnings.warn(summary, stacklevel=1)  # visible in the CI log
     assert requests < 30000

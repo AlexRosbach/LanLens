@@ -12,8 +12,12 @@ from sqlalchemy import (
     Index,
     false,
 )
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import relationship
 from .database import Base
+
+# MariaDB/MySQL limit TEXT to 64 KB; a single agent finding may have 160 KB.
+LongText = Text().with_variant(MEDIUMTEXT(), "mysql", "mariadb")
 
 
 class User(Base):
@@ -836,7 +840,7 @@ class DeepScanFinding(Base):
     run_id = Column(Integer, ForeignKey("deep_scan_runs.id", ondelete="CASCADE"), nullable=False)
     finding_type = Column(String(32), nullable=False)  # hardware/os/service/container/hypervisor/vm_guest/audit
     key = Column(String(256), nullable=False)
-    value_json = Column(Text, nullable=True)
+    value_json = Column(LongText, nullable=True)
     source = Column(String(64), nullable=True)          # e.g. "lscpu", "virsh list"
     observed_at = Column(DateTime, default=datetime.utcnow)
 

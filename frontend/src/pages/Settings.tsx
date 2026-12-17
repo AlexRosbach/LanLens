@@ -459,6 +459,11 @@ export default function Settings() {
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
   const [activeSection, setActiveSection] = useState<SettingsSection>('system')
+  const [databaseInfo, setDatabaseInfo] = useState<{ type: string; version: string } | null>(null)
+  useEffect(() => {
+    if (activeSection !== 'database') return
+    settingsApi.getDatabase().then(setDatabaseInfo).catch(() => setDatabaseInfo(null))
+  }, [activeSection])
   // Access sections follow the *saved* feature flags: the backend hides the
   // corresponding routes until a flag is persisted.
   const [savedAccess, setSavedAccess] = useState<{ user_management_enabled: boolean; ldap_enabled: boolean; entra_enabled: boolean } | null>(null)
@@ -2428,15 +2433,21 @@ export default function Settings() {
             <h2 className="text-lg font-semibold text-text-base mb-1">
               {t('database_connection')}
             </h2>
+            {databaseInfo && (
+              <p className="text-sm text-text-base mb-3" data-testid="database-type">
+                {t('database_in_use', { type: `${databaseInfo.type} ${databaseInfo.version}`.trim() })}
+              </p>
+            )}
             <p className="text-sm text-text-subtle mb-3">
               {t('sqlite_default_description')}
             </p>
             <div className="bg-surface2 rounded-lg border border-border p-3 space-y-2 text-xs font-mono">
               <p className="text-text-subtle"># docker-compose.yml environment:</p>
-              <p className="text-success">DATABASE_URL=mysql+pymysql://user:pass@mariadb:3306/lanlens</p>
+              <p className="text-success">DATABASE_URL=postgresql://user:password@postgres:5432/lanlens</p>
+              <p className="text-success">DATABASE_URL=mariadb://user:password@mariadb:3306/lanlens</p>
             </div>
             <p className="text-xs text-text-subtle mt-3">
-              {t('pymysql_hint')}
+              {t('database_move_hint')}
             </p>
           </Card>
         </div>

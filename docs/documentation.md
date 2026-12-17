@@ -689,7 +689,11 @@ docker exec -it lanlens reset-password
 docker exec lanlens reset-password --password "MyNewPass123"
 ```
 
-Implementation: directly connects to SQLite with `sqlite3` module, updates `password_hash` and sets `force_password_change=1`. Does not depend on FastAPI or any other running service.
+Works with SQLite and with an external database set through `DATABASE_URL`. It updates the password hash, sets `force_password_change` and restores the local administrator role. It does not depend on FastAPI or any other running service.
+
+### `copy-database`
+
+Copies an existing SQLite database to an empty PostgreSQL, MariaDB or MySQL database. See [Move from SQLite](#move-from-sqlite).
 
 ### `init_db.py`
 
@@ -1233,12 +1237,36 @@ SNMP community strings and SNMPv3 credentials are stored in the application data
 
 ## External Database (MariaDB / PostgreSQL)
 
-Set the `DATABASE_URL` environment variable to use an external database instead of the built-in SQLite file:
+Set the `DATABASE_URL` environment variable to use an external database instead of the built-in SQLite file. The drivers for PostgreSQL, MariaDB and MySQL are included in the image. An external database is recommended for large installations, for example more than a few hundred agents.
+
+Example PostgreSQL compose setup (with bridge networking; with `network_mode: host` use `127.0.0.1` and publish the port of the database):
 
 ```yaml
-environment:
-  DATABASE_URL: "mysql+pymysql://user:password@host:3306/lanlens"
+services:
+  lanlens:
+    image: alexrosbach/lanlens:<chosen-tag>
+    environment:
+      DATABASE_URL: postgresql://lanlens:yourpassword@postgres:5432/lanlens
+    volumes:
+      - lanlens_data:/data
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: lanlens
+      POSTGRES_USER: lanlens
+      POSTGRES_PASSWORD: yourpassword
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  lanlens_data:
+  postgres_data:
 ```
+
+Keep the `/data` volume: it contains the key that decrypts stored credentials, and the HTTPS certificate. Characters such as `@`, `:` or `/` in the password must be URL-encoded.
 
 Example MariaDB compose setup:
 
@@ -1248,7 +1276,7 @@ services:
     image: alexrosbach/lanlens:<chosen-tag>
     environment:
       SECRET_KEY: your-secret-key-here
-      DATABASE_URL: mysql+pymysql://lanlens:yourpassword@mariadb:3306/lanlens
+      DATABASE_URL: mariadb://lanlens:yourpassword@mariadb:3306/lanlens
     depends_on:
       - mariadb
 
@@ -1270,16 +1298,55 @@ Connection string formats:
 
 | Database | Format |
 |---|---|
-| MariaDB/MySQL | `mysql+pymysql://user:pass@host:3306/dbname` |
-| PostgreSQL | `postgresql+psycopg2://user:pass@host:5432/dbname` |
+| PostgreSQL | `postgresql://user:pass@host:5432/dbname` |
+| MariaDB | `mariadb://user:pass@host:3306/dbname` |
+| MySQL | `mysql://user:pass@host:3306/dbname` |
 | SQLite | Use `DB_PATH`, not `DATABASE_URL` |
 
 When `DATABASE_URL` is set:
-- SQLite-specific migrations are skipped; `Base.metadata.create_all()` generates dialect-correct DDL.
+- LanLens creates and upgrades the tables itself. Upgrades are tested with SQLite, PostgreSQL and MariaDB.
+- The previous spellings `postgresql+psycopg2://` and `mysql+pymysql://` continue to work.
 - The database export endpoint returns HTTP 400 (SQLite-only feature).
-- All incremental `ALTER TABLE` migrations are dialect-compatible and run on both SQLite and MariaDB.
+- **Settings → Database** shows which database is in use.
 
-Use the database engine's native backup tooling for external databases, for example `mysqldump` for MariaDB.
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_POOL_SIZE` | 10 | Permanently open connections |
+| `DB_MAX_OVERFLOW` | 20 | Additional connections under load |
+| `DB_CONNECT_TIMEOUT_SECONDS` | 60 | How long LanLens waits for the database at startup |
+
+### Move from SQLite
+
+1. Update LanLens and start it once with SQLite, so the existing database has the current structure.
+2. Stop LanLens and create a backup of the `/data` volume.
+3. Create an empty database. Do not start LanLens with it yet.
+4. Copy the data with the same LanLens image. Adjust the volume, network and connection:
+
+   ```bash
+   docker run --rm --entrypoint copy-database \
+     -v lanlens_data:/data --network lanlens_default \
+     -e DATABASE_URL="postgresql://lanlens:yourpassword@postgres:5432/lanlens" \
+     alexrosbach/lanlens:<chosen-tag> --source /data/lanlens.db
+   ```
+
+5. Add `DATABASE_URL` to the LanLens service and start it with the same `/data` volume.
+
+The command never changes the SQLite file and refuses a target that already contains data. It compares the number of rows and either copies everything or nothing. IDs stay the same, so agents continue reporting without reinstallation. Very old databases can contain references to deleted entries; the command lists what it adjusted. To go back, remove `DATABASE_URL` again.
+
+### Backup
+
+Use the tools of the database:
+
+```bash
+# PostgreSQL
+docker exec postgres pg_dump -U lanlens -Fc lanlens > lanlens.dump
+docker exec -i postgres pg_restore -U lanlens -d lanlens --clean --if-exists < lanlens.dump
+
+# MariaDB
+docker exec mariadb sh -c 'mariadb-dump -ulanlens -p"$MYSQL_PASSWORD" lanlens' > lanlens.sql
+```
+
+Back up the `/data` volume as well.
 
 ---
 

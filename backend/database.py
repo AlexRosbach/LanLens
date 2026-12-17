@@ -1,13 +1,66 @@
+import importlib.util
 import os
+
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
+
+
+class DatabaseConfigurationError(RuntimeError):
+    """Configuration problem; the message never contains credentials."""
+
+
+def resolve_database_url(value: str) -> URL:
+    """Use the drivers shipped with LanLens, whichever common spelling is configured."""
+    try:
+        url = make_url(value.strip())
+    except (ArgumentError, ValueError):
+        raise DatabaseConfigurationError(
+            "DATABASE_URL is not a valid database URL. Example: postgresql://user:password@host:5432/lanlens") from None
+    driver = url.drivername
+    if driver in {"postgres", "postgresql"} or (
+        driver == "postgresql+psycopg2" and importlib.util.find_spec("psycopg2") is None
+    ):
+        return url.set(drivername="postgresql+psycopg")
+    if driver in {"mysql", "mariadb"}:
+        return url.set(drivername=driver + "+pymysql")
+    return url
+
+
+def safe_location(url: URL) -> str:
+    """Host and database only. Query options may contain secrets as well."""
+    host = f"{url.host or 'local'}:{url.port}" if url.port else (url.host or "local")
+    return f"{url.get_backend_name()} at {host}/{url.database or ''}"
+
+
+def _pool_setting(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    if not raw.isdigit() or not minimum <= int(raw) <= maximum:
+        raise DatabaseConfigurationError(f"{name} must be a whole number from {minimum} to {maximum}")
+    return int(raw)
+
+
+def create_external_engine(value: str):
+    url = resolve_database_url(value)
+    try:
+        return create_engine(
+            url, pool_pre_ping=True, pool_recycle=1800,
+            pool_size=_pool_setting("DB_POOL_SIZE", 10, 1, 200),
+            max_overflow=_pool_setting("DB_MAX_OVERFLOW", 20, 0, 200),
+        )
+    except (ModuleNotFoundError, NoSuchModuleError):
+        raise DatabaseConfigurationError(
+            f"No driver is available for '{url.drivername}'. LanLens includes drivers for PostgreSQL, MariaDB and MySQL.") from None
+
 
 # Support external database via DATABASE_URL env var (MariaDB/MySQL/PostgreSQL)
 _DATABASE_URL = os.environ.get("DATABASE_URL")
 
 if _DATABASE_URL:
-    # External database — use as-is (caller is responsible for driver packages)
-    engine = create_engine(_DATABASE_URL, pool_pre_ping=True)
+    engine = create_external_engine(_DATABASE_URL)
     IS_SQLITE = False
     DB_PATH = None
 else:

@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 
+// Only the API, not the source modules below /src/api/ of the dev server.
+const API = /^https?:\/\/[^/]+\/api\//
 const item = {
   device_id: 1, name: 'app-01', platform: 'linux', segment_name: 'Data center', state: 'running', position: null,
   last_report_at: '2026-12-16T05:00:00', last_report_seconds: 42, slot_capable: true, version: '1.7.0', build: 'old',
@@ -21,7 +23,7 @@ const overview = {
 test('agent limits, queue status and gradual updates are managed in the settings', async ({ page }, testInfo) => {
   let saved = { enabled: true, max_overall: 4, max_per_location: 2, start_delay_seconds: 30, lease_minutes: 15, max_retry_minutes: 30, max_parallel_updates: 10 }
   const views: string[] = []
-  await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await page.route(API, route => route.fulfill({ json: [] }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: { username: 'admin', force_password_change: false } }))
   await page.route('**/api/settings', route => route.fulfill({ json: { advanced_view_enabled: false, show_build_info: false, dhcp_ranges: [] } }))
   await page.route('**/api/settings/update/check', route => route.fulfill({ json: { update_available: false } }))
@@ -71,7 +73,7 @@ test('agent limits, queue status and gradual updates are managed in the settings
 })
 
 test('a segment can carry its own agent report limit', async ({ page }) => {
-  await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await page.route(API, route => route.fulfill({ json: [] }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: { username: 'admin', force_password_change: false } }))
   await page.route('**/api/settings', route => route.fulfill({ json: { advanced_view_enabled: false, show_build_info: false, dhcp_ranges: [] } }))
   await page.route('**/api/devices**', route => route.fulfill({ json: { items: [], total: 0 } }))

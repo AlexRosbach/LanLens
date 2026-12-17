@@ -146,6 +146,8 @@ function normalizeSettings(data: AllSettings): AllSettings {
 export const settingsApi = {
   get: () => apiClient.get<AllSettings>('/settings').then((r) => normalizeSettings(r.data)),
 
+  getDatabase: () => apiClient.get<{ type: string; version: string }>('/settings/database').then((r) => r.data),
+
   updateDhcp: (dhcp_ranges: DhcpRange[]) =>
     apiClient.put('/settings/dhcp', { dhcp_ranges }).then((r) => r.data),
 

@@ -10,13 +10,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 os.environ.setdefault("SECRET_KEY", "init-placeholder-32chars-do-not-use")
 
 from sqlalchemy import text, inspect as sa_inspect
-from backend.database import engine, IS_SQLITE
+from sqlalchemy.exc import DBAPIError
+from backend.database import Base, engine, IS_SQLITE
 
 
 def _column_exists(conn, table: str, column: str) -> bool:
     """Check if column exists — works for SQLite and MariaDB/MySQL."""
     try:
-        inspector = sa_inspect(engine)
+        # Inspect on this connection: another one would not see, or could wait
+        # for, changes of the running transaction.
+        inspector = sa_inspect(conn)
         cols = [c["name"] for c in inspector.get_columns(table)]
         return column in cols
     except Exception:
@@ -31,7 +34,9 @@ def _column_exists(conn, table: str, column: str) -> bool:
 def _table_exists(conn, table: str) -> bool:
     """Check if table exists — works for SQLite and MariaDB/MySQL."""
     try:
-        inspector = sa_inspect(engine)
+        # Inspect on this connection: another one would not see, or could wait
+        # for, changes of the running transaction.
+        inspector = sa_inspect(conn)
         return inspector.has_table(table)
     except Exception:
         # Fallback to SQLite sqlite_master
@@ -51,6 +56,30 @@ def _index_exists(conn, index: str) -> bool:
         return result.first() is not None
     except Exception:
         return False
+
+
+def _create_missing_indexes() -> None:
+    """Indexes added to existing tables of an external database.
+
+    create_all() only creates them together with a new table. SQLite is
+    handled by the explicit statements in migrate().
+    """
+    import backend.models  # noqa: F401 — registers all models
+    for table in Base.metadata.sorted_tables:
+        with engine.connect() as conn:
+            inspector = sa_inspect(conn)
+            if not inspector.has_table(table.name):
+                continue
+            existing = {index["name"] for index in inspector.get_indexes(table.name)}
+            existing |= {constraint["name"] for constraint in inspector.get_unique_constraints(table.name)}
+        for index in sorted(table.indexes, key=lambda item: item.name or ""):
+            if index.name in existing:
+                continue
+            try:
+                index.create(bind=engine)
+                print(f"Migration: created index {index.name}")
+            except DBAPIError as error:
+                print(f"Migration: index {index.name} could not be created ({type(error.orig).__name__})")
 
 
 def _timestamp_type() -> str:
@@ -460,7 +489,9 @@ def migrate():
             print("Migration: idoit_device_sync already exists — skipped")
 
         if _table_exists(conn, "idoit_device_sync") and not _column_exists(conn, "idoit_device_sync", "last_validation_at"):
-            conn.execute(text("ALTER TABLE idoit_device_sync ADD COLUMN last_validation_at DATETIME"))
+            conn.execute(text("ALTER TABLE idoit_device_sync ADD COLUMN last_validation_at TIMESTAMP")
+                         if engine.dialect.name == "postgresql"
+                         else text("ALTER TABLE idoit_device_sync ADD COLUMN last_validation_at DATETIME"))
             conn.execute(text("UPDATE idoit_device_sync SET last_validation_at = last_sync_at WHERE last_validation_at IS NULL AND last_success_at IS NULL AND last_sync_at IS NOT NULL"))
             conn.commit()
             print("Migration: added idoit_device_sync.last_validation_at")
@@ -837,6 +868,8 @@ def migrate():
             "archived_at": "ALTER TABLE devices ADD COLUMN archived_at DATETIME",
         }.items():
             if not _column_exists(conn, "devices", column):
+                if engine.dialect.name == "postgresql":
+                    ddl = ddl.replace(" DATETIME", " TIMESTAMP")
                 conn.execute(text(ddl))
                 conn.commit()
                 print(f"Migration: added devices.{column}")
@@ -979,6 +1012,8 @@ def migrate():
             "preferred_name_mode": "ALTER TABLE devices ADD COLUMN preferred_name_mode VARCHAR(16) NOT NULL DEFAULT 'automatic'",
         }.items():
             if not _column_exists(conn, "devices", column):
+                if engine.dialect.name == "postgresql":
+                    ddl = ddl.replace(" DATETIME", " TIMESTAMP")
                 conn.execute(text(ddl))
                 conn.commit()
                 print(f"Migration: added devices.{column}")
@@ -1100,7 +1135,7 @@ def migrate():
             print("Migration: agent_enrollment_tokens already exists — skipped")
 
         if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "reusable"):
-            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN reusable BOOLEAN NOT NULL DEFAULT 0"))
+            conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN reusable BOOLEAN NOT NULL DEFAULT FALSE"))
             print("Migration: added agent_enrollment_tokens.reusable")
         if _table_exists(conn, "agent_enrollment_tokens") and not _column_exists(conn, "agent_enrollment_tokens", "usage_count"):
             conn.execute(text("ALTER TABLE agent_enrollment_tokens ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0"))
@@ -1224,6 +1259,14 @@ def migrate():
     # References windows_agents, therefore created after that table is upgraded.
     from backend.models import AgentReportSlot
     AgentReportSlot.__table__.create(bind=engine, checkfirst=True)
+    if engine.dialect.name in {"mysql", "mariadb"}:
+        with engine.begin() as conn:
+            column = next(item for item in sa_inspect(conn).get_columns("deep_scan_findings") if item["name"] == "value_json")
+            if type(column["type"]).__name__ == "TEXT":
+                conn.execute(text("ALTER TABLE deep_scan_findings MODIFY COLUMN value_json MEDIUMTEXT NULL"))
+                print("Migration: enlarged deep_scan_findings.value_json")
+    if not IS_SQLITE:
+        _create_missing_indexes()
 
 
 if __name__ == "__main__":

@@ -31,6 +31,63 @@ jobs:
           python -m pytest -q backend/tests
       - run: bash -n backend/assets/linux_agent/install.sh
       - run: python -m py_compile backend/assets/linux_agent/lanlens-agent.py
+  databases:
+    name: database ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: postgresql
+            image: postgres:17-alpine
+            port: 5432
+            health: pg_isready -U postgres
+            url: postgresql://postgres:ci-only@127.0.0.1:5432/lanlens
+          - name: mariadb
+            image: mariadb:11
+            port: 3306
+            health: healthcheck.sh --connect --innodb_initialized
+            url: mariadb://root:ci-only@127.0.0.1:3306/lanlens
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: lanlens
+          MARIADB_ROOT_PASSWORD: ci-only
+          MARIADB_DATABASE: lanlens
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt pytest pytest-asyncio
+      - name: Test schema, upgrade, password reset and copy
+        env:
+          LANLENS_TEST_DATABASE_URL: ${{ matrix.url }}
+        run: |
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          python -m pytest -q backend/tests/test_external_database.py
+      - name: Start LanLens twice and report as an agent
+        env:
+          DATABASE_URL: ${{ matrix.url }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          for run in 1 2; do
+            python backend/cli/init_db.py && python backend/cli/migrate_db.py && python backend/cli/init_admin.py
+          done
+          python backend/tests/external_database_smoke.py
+
   frontend-and-mcp:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -160,7 +217,7 @@ jobs:
 
   docker:
     name: Docker build, smoke test and scan
-    needs: [backend, frontend-and-mcp, windows-agent, security]
+    needs: [backend, databases, frontend-and-mcp, windows-agent, security]
     uses: ./.github/workflows/docker-build.yml
 
   publication-policy:
