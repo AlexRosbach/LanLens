@@ -29,6 +29,13 @@ jobs:
         run: |
           export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           python -m pytest -q backend/tests
+      - name: Load test with 2,000 reporting agents on SQLite
+        env:
+          DB_PATH: /tmp/lanlens-load.db
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          python backend/tests/agent_load_test.py
       - run: bash -n backend/assets/linux_agent/install.sh
       - run: python -m py_compile backend/assets/linux_agent/lanlens-agent.py
   databases:
@@ -87,6 +94,13 @@ jobs:
             python backend/cli/init_db.py && python backend/cli/migrate_db.py && python backend/cli/init_admin.py
           done
           python backend/tests/external_database_smoke.py
+      - name: Load test with 2,000 reporting agents
+        env:
+          DATABASE_URL: ${{ matrix.url }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          python backend/tests/agent_load_test.py
 
   frontend-and-mcp:
     runs-on: ubuntu-latest

@@ -76,7 +76,7 @@ test('a segment can carry its own agent report limit', async ({ page }) => {
   await page.route(API, route => route.fulfill({ json: [] }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: { username: 'admin', force_password_change: false } }))
   await page.route('**/api/settings', route => route.fulfill({ json: { advanced_view_enabled: false, show_build_info: false, dhcp_ranges: [] } }))
-  await page.route('**/api/devices**', route => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route(/\/api\/devices(?:$|\?)/, route => route.fulfill({ json: { items: [], total: 0 } }))
   await page.route('**/api/notifications/unread-count', route => route.fulfill({ json: { count: 0 } }))
   await page.route('**/api/segments', async route => {
     if (route.request().method() === 'POST') {

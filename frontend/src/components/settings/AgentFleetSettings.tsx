@@ -248,12 +248,12 @@ export default function AgentFleetSettings() {
                 </tbody>
               </table>
             </div>
-            <label className="mb-3 flex max-w-xs flex-col gap-1 text-sm text-text-muted">
-              {t('agent_view')}
-              <select className="input-field" value={view} onChange={(event) => setView(event.target.value as View)}>
+            <div className="mb-3 flex max-w-xs flex-col gap-1">
+              <label htmlFor="agent-view" className="text-sm font-medium text-text-muted">{t('agent_view')}</label>
+              <select id="agent-view" className="input-field" value={view} onChange={(event) => setView(event.target.value as View)}>
                 {VIEWS.map((name) => <option key={name} value={name}>{viewLabels[name]}</option>)}
               </select>
-            </label>
+            </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-xs" data-testid="agent-table">
                 <thead className="text-text-subtle"><tr>
