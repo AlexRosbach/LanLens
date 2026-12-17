@@ -1,4 +1,5 @@
-"""Run by CI against the database in DATABASE_URL: the real application with one agent."""
+"""Run by CI against the database in DATABASE_URL: the real application with one agent and network scans."""
+import asyncio
 import os
 
 from fastapi.testclient import TestClient
@@ -6,7 +7,8 @@ from fastapi.testclient import TestClient
 from backend.auth.dependencies import get_current_user
 from backend.database import IS_SQLITE, SessionLocal
 from backend.main import app
-from backend.models import DeepScanFinding, User, WindowsAgent
+from backend.models import DeepScanFinding, Device, DeviceIpHistory, DevicePingSample, Setting, User, WindowsAgent
+from backend.services import scanner
 
 assert not IS_SQLITE, "DATABASE_URL is not set"
 MAC = "02:00:00:00:00:77"
@@ -18,7 +20,7 @@ def check(response, status=200):
 
 
 # No context manager: background discovery jobs are not part of this check.
-client = TestClient(app)
+client = TestClient(app, raise_server_exceptions=False)
 assert check(client.post("/api/auth/login", json={"username": "admin", "password": os.environ.get("DEFAULT_ADMIN_PASSWORD", "admin")}))
 app.dependency_overrides[get_current_user] = lambda: User(id=1, username="admin", role="admin")
 database = check(client.get("/api/settings/database"))
@@ -46,4 +48,54 @@ check(client.get(f"/api/devices/{identity['device_id']}"))
 with SessionLocal() as db:
     assert db.query(WindowsAgent).one().last_sequence == 1
     assert len(db.query(DeepScanFinding).filter_by(key="installed_software").one().value_json) > 100_000
-print(f"PASS: {database['type']} {database['version']}")
+
+# Network scans with the real processing. Only the network itself is replaced.
+def scan(hosts, routed=()):
+    async def latencies(results):
+        return {result.ip: 1.5 for result in results}
+    scanner._arp_scan = lambda targets: [scanner.DiscoveryResult(ip=ip, mac=mac, source="direct") for ip, mac in hosts]
+    scanner._nmap_ping_scan = lambda targets: [scanner.DiscoveryResult(ip=ip, mac=None, source="routed") for ip in routed]
+    scanner._detect_local_host_result = lambda start, end: None
+    scanner._measure_scan_latencies = latencies
+    scanner._get_hostname = lambda ip: "scanned-" + ip.replace(".", "-")
+    run = asyncio.run(scanner.run_scan("manual"))
+    assert run.status == "done", run.error_message
+    return run
+
+
+with SessionLocal() as db:
+    for key, value in {"scan_start": "198.51.100.1", "scan_end": "198.51.100.254", "scan_additional_targets": "203.0.113.0/24",
+                       "dns_names_enabled": "true", "device_archive_after_days": "30"}.items():
+        db.merge(Setting(key=key, value=value))
+    db.commit()
+first = scan([("198.51.100.10", "02:00:00:00:01:10"), ("198.51.100.11", "02:00:00:00:01:11")], ["203.0.113.5"])
+assert (first.devices_found, first.devices_new) == (3, 3), (first.devices_found, first.devices_new)
+second = scan([("198.51.100.20", "02:00:00:00:01:10"), ("198.51.100.11", "02:00:00:00:01:12")], ["203.0.113.5"])
+assert second.devices_new == 1, second.devices_new  # address change of a known device, one replaced device
+with SessionLocal() as db:
+    moved = db.query(Device).filter_by(mac_address="02:00:00:00:01:10").one()
+    assert moved.ip_address == "198.51.100.20"
+    assert db.query(DeviceIpHistory).filter_by(device_id=moved.id).count() == 2
+    assert db.query(DevicePingSample).filter_by(device_id=moved.id).count() == 2
+
+# Every readable page and list. Databases differ most in grouping and sorting.
+values = {"device_id": identity["device_id"], "segment_id": 1, "platform": "linux"}
+skipped = {"/api/settings/update/check", "/api/admin/export/database"}  # internet access; SQLite only by design
+checked, problems = 0, []
+for path, methods in sorted(app.openapi()["paths"].items()):
+    if "get" not in methods or path in skipped:
+        continue
+    target = path
+    for name, value in values.items():
+        target = target.replace("{" + name + "}", str(value))
+    if "{" in target:
+        continue
+    response = client.get(target)
+    checked += 1
+    if response.status_code == 500:
+        problems.append(target)
+assert checked > 40 and not problems, (checked, problems)
+for path in ("/api/devices?search=scan&sort=hostname", "/api/inventory/applications?group_by=device", "/api/inventory/applications?group_by=application&search=package"):
+    response = client.get(path)
+    assert response.status_code < 500, f"{path}: {response.status_code}"
+print(f"PASS: {checked} pages, {database['type']} {database['version']}")

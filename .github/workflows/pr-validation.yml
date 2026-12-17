@@ -77,6 +77,7 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - run: sudo apt-get install -y libpcap-dev nmap || (sudo apt-get update; sudo apt-get install -y libpcap-dev nmap)
       - run: pip install -r backend/requirements.txt pytest pytest-asyncio
       - name: Test schema, upgrade, password reset and copy
         env:
@@ -191,6 +192,9 @@ jobs:
       - name: Verify local agent control and verified updates
         shell: powershell
         run: ./backend/tests/windows_agent_control.ps1
+      - name: Verify the update from the released agent
+        shell: powershell
+        run: ./backend/tests/windows_agent_upgrade.ps1
       - name: Verify native tray controls and service authentication
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         shell: powershell
