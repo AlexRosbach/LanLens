@@ -763,6 +763,8 @@ class Segment(Base):
     ip_start = Column(String(45), nullable=False)
     ip_end = Column(String(45), nullable=False)
     description = Column(Text, nullable=True)
+    # Simultaneous agent reports from this location; null uses the general limit.
+    agent_report_limit = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     devices = relationship("Device", back_populates="segment", foreign_keys="Device.segment_id")
@@ -898,6 +900,12 @@ class WindowsAgent(Base):
     update_error_code = Column(String(32), nullable=True)
     update_requested_at = Column(DateTime, nullable=True)
     update_updated_at = Column(DateTime, nullable=True)
+    update_offered_at = Column(DateTime, nullable=True)  # gradual rollout: handed to the endpoint
+    # Staggered reporting (#196)
+    slot_capable = Column(Boolean, default=False, nullable=False, server_default=false())
+    last_report_seconds = Column(Integer, nullable=True)
+    last_slot_result = Column(String(16), nullable=True)  # succeeded/failed/cancelled/expired
+    last_slot_result_at = Column(DateTime, nullable=True)
     last_sequence = Column(Integer, default=0, nullable=False)
     last_seen_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
@@ -905,6 +913,24 @@ class WindowsAgent(Base):
 
     device = relationship("Device", back_populates="inventory_agent")
     enrollment_token = relationship("AgentEnrollmentToken", back_populates="agents")
+
+
+class AgentReportSlot(Base):
+    """One waiting or running report per agent (#196)."""
+    __tablename__ = "agent_report_slots"
+    __table_args__ = (Index("ix_agent_report_slots_state", "state", "segment_id"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    agent_row_id = Column(Integer, ForeignKey("windows_agents.id", ondelete="CASCADE"), nullable=False, unique=True)
+    state = Column(String(16), nullable=False)  # waiting/running
+    reason = Column(String(16), nullable=True)
+    priority = Column(Integer, nullable=False, default=0, server_default="0")
+    segment_id = Column(Integer, nullable=True)  # location when requested; intentionally no foreign key
+    requested_at = Column(DateTime, nullable=False)
+    next_poll_at = Column(DateTime, nullable=True)
+    lease_id = Column(String(32), nullable=True)
+    granted_at = Column(DateTime, nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
 
 
 class AutoScanRule(Base):

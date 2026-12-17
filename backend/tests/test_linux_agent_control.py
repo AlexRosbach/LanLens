@@ -74,6 +74,8 @@ def control_agent(monkeypatch):
                 return copy.deepcopy(central)
             if url.endswith("/report"):
                 return {"status": "accepted", **copy.deepcopy(central)}
+            if url.endswith("/report-slot"):
+                return {"decision": "go", "lease_id": None, "lease_seconds": None}
             if url.endswith("/unenroll"):
                 return {"status": "revoked"}
             if url.endswith("/update-status"):

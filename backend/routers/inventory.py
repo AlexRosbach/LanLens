@@ -45,6 +45,8 @@ SAFE_SETTING_PREFIXES = (
     "telegram_",
     "webhook_",
     "port_scan_",
+    "agent_reports_",
+    "agent_updates_",
 )
 SAFE_SETTING_KEYS = {"network_interface"}
 SECRET_SETTING_KEY_PARTS = (
@@ -665,7 +667,8 @@ def export_selective_backup(db: Session = Depends(get_db), _: User = Depends(get
         "generated_at": datetime.utcnow().isoformat(),
         "settings": settings,
         "segments": [
-            {"name": s.name, "description": s.description, "ip_start": s.ip_start, "ip_end": s.ip_end, "color": s.color}
+            {"name": s.name, "description": s.description, "ip_start": s.ip_start, "ip_end": s.ip_end, "color": s.color,
+             "agent_report_limit": s.agent_report_limit}
             for s in db.query(Segment).order_by(Segment.name.asc()).all()
         ],
         "devices": [_safe_device_export(device, services_by_device.get(device.id, [])) for device in db.query(Device).all()],

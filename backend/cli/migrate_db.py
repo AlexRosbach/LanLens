@@ -1165,6 +1165,11 @@ def migrate():
             ("update_error_code", text("ALTER TABLE windows_agents ADD COLUMN update_error_code VARCHAR(32)")),
             ("update_requested_at", text("ALTER TABLE windows_agents ADD COLUMN update_requested_at TIMESTAMP NULL DEFAULT NULL")),
             ("update_updated_at", text("ALTER TABLE windows_agents ADD COLUMN update_updated_at TIMESTAMP NULL DEFAULT NULL")),
+            ("update_offered_at", text("ALTER TABLE windows_agents ADD COLUMN update_offered_at TIMESTAMP NULL DEFAULT NULL")),
+            ("slot_capable", text("ALTER TABLE windows_agents ADD COLUMN slot_capable BOOLEAN NOT NULL DEFAULT FALSE")),
+            ("last_report_seconds", text("ALTER TABLE windows_agents ADD COLUMN last_report_seconds INTEGER")),
+            ("last_slot_result", text("ALTER TABLE windows_agents ADD COLUMN last_slot_result VARCHAR(16)")),
+            ("last_slot_result_at", text("ALTER TABLE windows_agents ADD COLUMN last_slot_result_at TIMESTAMP NULL DEFAULT NULL")),
         ):
             if _table_exists(conn, "windows_agents") and not _column_exists(conn, "windows_agents", column):
                 conn.execute(statement)
@@ -1209,7 +1214,16 @@ def migrate():
             conn.commit()
             print("Migration: added custom_dashboards.columns_json")
 
+        # ── #196 ── staggered agent reporting ─────────────────────────────
+        if _table_exists(conn, "segments") and not _column_exists(conn, "segments", "agent_report_limit"):
+            conn.execute(text("ALTER TABLE segments ADD COLUMN agent_report_limit INTEGER"))
+            print("Migration: added segments.agent_report_limit")
+
         conn.commit()
+
+    # References windows_agents, therefore created after that table is upgraded.
+    from backend.models import AgentReportSlot
+    AgentReportSlot.__table__.create(bind=engine, checkfirst=True)
 
 
 if __name__ == "__main__":

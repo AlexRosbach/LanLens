@@ -908,6 +908,17 @@ class PingMonitorSettings(BaseModel):
     ping_monitor_interval_minutes: int = 5
 
 
+class AgentReportingSettings(BaseModel):
+    """Limits for staggered agent reports and gradual agent updates (#196)."""
+    enabled: bool = True
+    max_overall: int = Field(default=4, ge=1, le=200)
+    max_per_location: int = Field(default=2, ge=1, le=200)
+    start_delay_seconds: int = Field(default=30, ge=0, le=600)
+    lease_minutes: int = Field(default=15, ge=5, le=60)
+    max_retry_minutes: int = Field(default=30, ge=5, le=240)
+    max_parallel_updates: int = Field(default=10, ge=1, le=200)
+
+
 class DeviceRetentionSettings(BaseModel):
     device_archive_after_days: int = 0
     device_delete_archived_after_days: int = 0
@@ -1255,6 +1266,7 @@ class SegmentCreate(BaseModel):
     ip_start: str
     ip_end: str
     description: Optional[str] = None
+    agent_report_limit: Optional[int] = Field(default=None, ge=1, le=200)
 
 
 class SegmentUpdate(BaseModel):
@@ -1263,6 +1275,7 @@ class SegmentUpdate(BaseModel):
     ip_start: Optional[str] = None
     ip_end: Optional[str] = None
     description: Optional[str] = None
+    agent_report_limit: Optional[int] = Field(default=None, ge=1, le=200)
 
 
 class SegmentResponse(BaseModel):
@@ -1272,6 +1285,7 @@ class SegmentResponse(BaseModel):
     ip_start: str
     ip_end: str
     description: Optional[str]
+    agent_report_limit: Optional[int] = None
     created_at: datetime
 
     class Config:

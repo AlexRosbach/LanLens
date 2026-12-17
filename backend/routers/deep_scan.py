@@ -1,7 +1,6 @@
 """Deep scan trigger, configuration, run history, and findings retrieval."""
 
 import json
-import secrets
 from datetime import datetime
 from typing import List, Literal, Optional
 
@@ -36,7 +35,7 @@ from ..schemas import (
 )
 from ..services.deep_scanner import run_deep_scan
 from ..services.inventory_timeline import finding_source
-from ..services.agent_updates import ACTIVE_UPDATE_STATES, agent_update_view, get_agent_manifest
+from ..services.agent_updates import ACTIVE_UPDATE_STATES, agent_update_view, get_agent_manifest, queue_agent_update
 
 router = APIRouter(prefix="/api/devices/{device_id}/deep-scan", tags=["deep_scan"])
 
@@ -434,7 +433,7 @@ def update_agent_report_interval(
 def request_agent_update(
     device_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
     """Queue the bundle shipped by this server; no remote command is accepted."""
     _get_device_or_404(device_id, db)
@@ -447,22 +446,9 @@ def request_agent_update(
         raise HTTPException(status_code=409, detail="Run the current installation command once to enable centrally managed updates")
     if agent.update_status in ACTIVE_UPDATE_STATES:
         return agent_update_view(agent)
-    manifest = get_agent_manifest(agent.platform)
-    if agent.agent_release_id == manifest["release_id"]:
+    if agent.agent_release_id == get_agent_manifest(agent.platform)["release_id"]:
         raise HTTPException(status_code=409, detail="The agent already runs the current bundle")
-    now = datetime.utcnow()
-    previous_request = agent.update_request_id
-    updated = db.query(WindowsAgent).filter(
-        WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
-        WindowsAgent.revoked_at.is_(None), WindowsAgent.update_capable.is_(True),
-        WindowsAgent.update_request_id == previous_request,
-    ).update({
-        WindowsAgent.update_request_id: secrets.token_hex(16), WindowsAgent.update_release_id: manifest["release_id"],
-        WindowsAgent.update_version: manifest["version"], WindowsAgent.update_build: manifest["build"],
-        WindowsAgent.update_status: "queued", WindowsAgent.update_error_code: None,
-        WindowsAgent.update_requested_at: now, WindowsAgent.update_updated_at: now,
-    }, synchronize_session=False)
-    if updated != 1:
+    if not queue_agent_update(db, agent, user.username):
         db.rollback()
         raise HTTPException(status_code=409, detail="Agent update request changed concurrently; refresh the device")
     db.commit()

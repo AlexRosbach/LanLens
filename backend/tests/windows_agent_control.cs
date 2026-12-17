@@ -31,6 +31,8 @@ public sealed class LanLensControlFixtureServer : IDisposable
     public Dictionary<string, object> Manifest, Update;
     public string FailPath, CorruptAsset, Redirect;
     public bool BadIdentity;
+    public Dictionary<string, object> Slot, Reporting; // null behaves like a server without staggered reporting
+    public readonly List<string> SlotReasons = new List<string>(), Released = new List<string>();
     public string AgentId = "old-agent-fixture", AgentSecret = "old-secret-fixture-private-value";
     public int Interval = 60;
     public Action BeforeUnenroll;
@@ -59,7 +61,7 @@ public sealed class LanLensControlFixtureServer : IDisposable
     public int Count(string path) { lock (_gate) return Calls.Count(value => value == path); }
     private Dictionary<string, object> Settings()
     {
-        return new Dictionary<string, object> { { "report_interval_minutes", Interval }, { "schedule_mode", "interval" }, { "schedule_days", new int[0] }, { "schedule_time", null }, { "update", Update } };
+        return new Dictionary<string, object> { { "report_interval_minutes", Interval }, { "schedule_mode", "interval" }, { "schedule_days", new int[0] }, { "schedule_time", null }, { "update", Update }, { "reporting", Reporting } };
     }
     private void Serve(TcpClient client)
     {
@@ -84,6 +86,8 @@ public sealed class LanLensControlFixtureServer : IDisposable
                 if (path == "/api/agents/enroll") { AgentId = "new-agent-" + Guid.NewGuid().ToString("N"); AgentSecret = "new-secret-" + Guid.NewGuid().ToString("N"); Reply(ssl, 200, new { agent_id = AgentId, agent_secret = AgentSecret }); return; }
                 if (path == "/api/agents/identity") { Reply(ssl, 200, new { status = "active", agent_id = AgentId, primary_mac = BadIdentity ? "02:00:00:00:00:99" : "02:00:00:00:00:01", platform = "windows", last_sequence = 0 }); return; }
                 if (path == "/api/agents/settings") { SettingsEntered.Set(); SettingsContinue.WaitOne(10000); Reply(ssl, 200, Settings()); return; }
+                if (path == "/api/agents/report-slot" && Slot != null) { lock (_gate) SlotReasons.Add(Convert.ToString(request["reason"])); Reply(ssl, 200, Slot); return; }
+                if (path == "/api/agents/report-slot/release") { lock (_gate) Released.Add(Convert.ToString(request["lease_id"]) + ":" + Convert.ToString(request["result"])); Reply(ssl, 200, new { released = true }); return; }
                 if (path == "/api/agents/unenroll") { if (BeforeUnenroll != null) BeforeUnenroll(); Reply(ssl, 200, new { status = "revoked" }); return; }
                 if (path == "/api/agents/report") { var ack = Settings(); ack["status"] = "accepted"; ack["device_id"] = 7; ack["run_id"] = 11; Reply(ssl, 200, ack); return; }
                 if (path == "/api/agents/update-status") {
@@ -150,6 +154,34 @@ public static class LanLensControlTests
     {
         var deadline = System.Diagnostics.Stopwatch.StartNew(); while (!condition() && deadline.ElapsedMilliseconds < 20000) Thread.Sleep(20); Check(condition(), message);
     }
+    private static DateTimeOffset Due(AgentControlRuntime runtime) { return DateTimeOffset.Parse(Convert.ToString(runtime.Status()["nextDueAt"])); }
+    private static void CheckStaggeredReporting(string directory, LanLensControlFixtureServer server)
+    {
+        Write(directory, Config(server)); var now = new DateTimeOffset(2026, 12, 1, 5, 0, 0, TimeSpan.Zero); int reports = server.Count("/api/agents/report");
+        using (var runtime = new AgentControlRuntime(directory, new AgentControlHooks { DisableTimers = true, Clock = delegate { return now; } })) {
+            runtime.Start(false); Dictionary<string, object> cfg;
+            server.Reporting = new Dictionary<string, object> { { "start_delay_seconds", 99999 }, { "max_retry_seconds", 600 } }; runtime.PollSettings();
+            var policy = (Dictionary<string, object>)Read(directory)["reporting"]; Check(Convert.ToInt32(policy["start_delay_seconds"]) == 600 && Convert.ToInt32(policy["max_retry_seconds"]) == 600, "Reporting limits were not stored or bounded");
+            server.Slot = new Dictionary<string, object> { { "decision", "wait" }, { "retry_after_seconds", 120 }, { "position", 7 } };
+            Check(!runtime.AcquireSlot(), "A waiting agent was allowed to collect");
+            var status = runtime.Status(); Check(Due(runtime) == now.AddSeconds(120) && Convert.ToInt32(status["queuePosition"]) == 7 && Convert.ToString(status["state"]) == "idle", "Queue position or next attempt is wrong");
+            Check(Convert.ToInt32(Read(directory)["sequence"]) == 9, "Waiting consumed a report sequence");
+            runtime.RequestSync(); string lease = new string('a', 32);
+            server.Slot = new Dictionary<string, object> { { "decision", "go" }, { "lease_id", lease }, { "lease_seconds", 900 } };
+            Check(runtime.AcquireSlot() && runtime.TryBeginReport(out cfg), "A granted slot did not start the report");
+            Check(server.SlotReasons.SequenceEqual(new[] { "initial", "manual" }), "Slot reasons are wrong: " + String.Join(",", server.SlotReasons));
+            runtime.ReportFailed("fixture", true); runtime.EndReport();
+            Check(server.Released.SequenceEqual(new[] { lease + ":failed" }), "A failed report did not return its slot");
+            Check(Due(runtime) >= now.AddSeconds(31) && Due(runtime) <= now.AddSeconds(73), "A failed report was not retried soon");
+            Check(runtime.AcquireSlot() && runtime.TryBeginReport(out cfg), "Retry did not start"); runtime.ReportFailed("fixture", false); runtime.EndReport();
+            Check(Due(runtime) == now.AddMinutes(Convert.ToInt32(Read(directory)["interval_minutes"])), "A permanent refusal changed the schedule");
+            server.FailPath = "/api/agents/report-slot"; Check(!runtime.AcquireSlot() && Due(runtime) > now && Due(runtime) <= now.AddSeconds(721), "An unavailable server was not retried with a bounded delay"); server.FailPath = null;
+            server.Slot = null; Check(runtime.AcquireSlot(), "A server without staggered reporting blocked the agent");
+            Check(runtime.TryBeginReport(out cfg), "Legacy server report did not start"); runtime.AcceptReport(runtime.TransmitReport(cfg, new Dictionary<string, object> { { "software", new object[0] }, { "findings", new object[0] } })); runtime.EndReport();
+            Check(!Read(directory).ContainsKey("report_failures") && server.Count("/api/agents/report") == reports + 1 && server.Released.Count == 2, "Success did not reset the failure state");
+            server.Reporting = null; runtime.PollSettings(); Check(!Read(directory).ContainsKey("reporting"), "Limits of a newer server were kept");
+        }
+    }
     public static string StageUpdate(string directory, LanLensControlFixtureServer server)
     {
         string staged = null; var hooks = new AgentControlHooks { DisableTimers = true, LaunchInstaller = delegate(string path, string target, string release, string request) { Check(target == server.Address && release == Convert.ToString(server.Manifest["release_id"]), "Installer arguments are not bound to the current endpoint/release"); staged = path; } };
@@ -199,6 +231,7 @@ public static class LanLensControlTests
                     Check(Ok(logs) && serializedLogs.Contains("device_id=7") && serializedLogs.Contains("Report HTTP 200") && !serializedLogs.Contains(old.AgentSecret), "Actionable report logs missing or not redacted");
                 }
             }
+            CheckStaggeredReporting(Path.Combine(root, "staggered"), old);
             // Legacy migration preserves an actual local choice, while a
             // matching central fingerprint becomes explicitly server-owned.
             var legacy = Config(old); legacy.Remove("schedule_owner"); legacy["interval_minutes"] = 19; legacy["last_tray_schedule"] = "19|interval||"; legacy["last_server_schedule"] = "60|interval||";
@@ -254,7 +287,7 @@ public static class LanLensControlTests
                 runtime.PollSettings(); Check(Convert.ToString(runtime.Status()["updateStatus"]) == "succeeded", "Installed release was not confirmed after restart recovery");
             }
             old.Update = null;
-            Console.WriteLine("PASS: native pipe roles/PID, real TLS/no redirects, schedule ownership/wake/cooldown/single-flight, transactional enrollment failures, redacted logs, manifest tampering/retry/recovery.");
+            Console.WriteLine("PASS: staggered reporting, native pipe roles/PID, real TLS/no redirects, schedule ownership/wake/cooldown/single-flight, transactional enrollment failures, redacted logs, manifest tampering/retry/recovery.");
         }
     }
 }

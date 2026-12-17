@@ -55,7 +55,9 @@ public class LanLensAgent : ServiceBase
     private void Report(object state)
     {
         Dictionary<string, object> cfg;
-        if (_control == null || !_control.TryBeginReport(out cfg)) return;
+        // Ask LanLens first. While it answers "wait", nothing is collected.
+        if (_control == null || !_control.AcquireSlot()) return;
+        if (!_control.TryBeginReport(out cfg)) { _control.ReleaseSlot("cancelled"); return; }
         string stage = "inventory collection";
         try {
             var adapterQuery = new ManagementObjectSearcher("SELECT * FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = True");
@@ -90,8 +92,8 @@ public class LanLensAgent : ServiceBase
             stage = "HTTPS report";
             _control.AcceptReport(_control.TransmitReport(cfg, payload));
             Log("INFO", "Inventory report accepted");
-        } catch (AgentControlException ex) { _control.ReportFailed(ex.Message); }
-        catch (Exception ex) { _control.ReportFailed(stage + ": " + ex.GetType().Name); }
+        } catch (AgentControlException ex) { _control.ReportFailed(ex.Message, ex.Retryable); }
+        catch (Exception ex) { _control.ReportFailed(stage + ": " + ex.GetType().Name, true); }
         finally { _control.EndReport(); }
     }
 
@@ -315,7 +317,10 @@ public class LanLensAgent : ServiceBase
 
 public sealed class AgentControlException : Exception
 {
+    public readonly int HttpStatus;
+    public readonly bool Retryable;
     public AgentControlException(string message) : base(message) { }
+    public AgentControlException(string message, int httpStatus, bool retryable) : base(message) { HttpStatus = httpStatus; Retryable = retryable; }
 }
 
 public delegate Dictionary<string, object> AgentHttpRequest(string method, string path, Dictionary<string, object> configuration, Dictionary<string, object> payload);
@@ -335,7 +340,7 @@ public sealed class AgentControlHooks
 public sealed class AgentControlRuntime : IDisposable
 {
     public const string FallbackVersion = "1.7.1";
-    public const string FallbackBuild = "20261130.0017";
+    public const string FallbackBuild = "20261217.0005";
     private readonly string _directory, _configuration;
     private readonly AgentControlHooks _hooks;
     private readonly object _gate = new object(), _operation = new object();
@@ -346,6 +351,12 @@ public sealed class AgentControlRuntime : IDisposable
     private long _scheduleRevision, _reportRevision;
     private DateTimeOffset? _nextDue;
     private string _lastError;
+    // Staggered reporting. Only one slot request or report runs at a time.
+    private static readonly Random Jitter = new Random();
+    private int _askingSlot, _queuePosition;
+    private bool _manual, _reportSucceeded, _reportRetryable;
+    private string _lease;
+    private Dictionary<string, object> _leaseOwner;
     private Dictionary<string, object> _pendingUpdate;
     private static readonly object LoggingGate = new object();
     private static readonly string[] UpdateFiles = { "install.ps1", "uninstall.ps1", "LanLensAgent.cs", "LanLensAgentTray.cs", "LanLensAgent.ico" };
@@ -430,7 +441,7 @@ public sealed class AgentControlRuntime : IDisposable
                 Save(cfg);
             }
             RecoverUpdate();
-            if (!_updating) Arm(initialReport ? EarliestSend(cfg) : NextSchedule(cfg), initialReport);
+            if (!_updating) ArmSpread(cfg, initialReport ? EarliestSend(cfg) : NextSchedule(cfg), initialReport);
         }
         if (!_hooks.DisableTimers) _poll.Change(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
     }
@@ -443,6 +454,95 @@ public sealed class AgentControlRuntime : IDisposable
     private DateTimeOffset NextSchedule(Dictionary<string, object> cfg)
     {
         return Now.Add(LanLensAgent.CalculateNextDelay(cfg, Convert.ToInt32(cfg["interval_minutes"]), Now, TimeZoneInfo.Local));
+    }
+    // Every regular due time gets one random delay, so agents with the same
+    // schedule (or after a power failure) do not all contact LanLens at once.
+    private void ArmSpread(Dictionary<string, object> cfg, DateTimeOffset due, bool queued)
+    {
+        Arm(due, queued); _queuePosition = 0;
+        int spread = Number(Policy(cfg), "start_delay_seconds", 0, 0, 600);
+        if (spread <= 0 || _stopping || _updating || _hooks.DisableTimers) return;
+        var delay = (due > Now ? due - Now : TimeSpan.Zero) + TimeSpan.FromSeconds(Spread(0, spread));
+        _timer.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+    private static double Spread(double low, double high) { lock (Jitter) { return low + Jitter.NextDouble() * (high - low); } }
+    private static Dictionary<string, object> Policy(Dictionary<string, object> cfg)
+    {
+        object value; return cfg.TryGetValue("reporting", out value) ? value as Dictionary<string, object> : null;
+    }
+    private static int Number(Dictionary<string, object> value, string key, int fallback, int minimum, int maximum)
+    {
+        object item; if (value == null || !value.TryGetValue(key, out item) || !(item is int)) return fallback;
+        return Math.Max(minimum, Math.Min(maximum, (int)item));
+    }
+    private static void RememberPolicy(Dictionary<string, object> cfg, Dictionary<string, object> settings)
+    {
+        var policy = Policy(settings);
+        if (policy == null) { cfg.Remove("reporting"); return; }
+        cfg["reporting"] = new Dictionary<string, object> { { "start_delay_seconds", Number(policy, "start_delay_seconds", 0, 0, 600) }, { "max_retry_seconds", Number(policy, "max_retry_seconds", 1800, 60, 14400) } };
+    }
+    // Increasing, slightly random delay, so a fleet does not retry in step.
+    private DateTimeOffset RetryDue(Dictionary<string, object> cfg, int failures)
+    {
+        double seconds = Math.Min(Number(Policy(cfg), "max_retry_seconds", 1800, 60, 14400), 60 * Math.Pow(2, Math.Min(10, Math.Max(1, failures)) - 1));
+        return Now.AddSeconds(Math.Max(31, seconds * Spread(0.8, 1.2)));
+    }
+    // Asks LanLens before any inventory is collected. False means that the
+    // timer is armed for the next attempt.
+    public bool AcquireSlot()
+    {
+        if (Interlocked.Exchange(ref _askingSlot, 1) != 0) return false;
+        try {
+            Dictionary<string, object> cfg; bool manual; string reason;
+            lock (_gate) {
+                if (_stopping || _changing || _updating || _syncing) return false;
+                cfg = ReadConfiguration(); var earliest = EarliestSend(cfg);
+                if (earliest > Now) { Arm(earliest, true); return false; }
+                manual = _manual; _lease = null; _leaseOwner = null;
+                reason = manual ? "manual" : Number(cfg, "report_failures", 0, 0, 1000) > 0 ? "retry" : !DateValue(cfg, "last_success_at").HasValue ? "initial" : "scheduled";
+            }
+            Dictionary<string, object> answer;
+            try {
+                answer = Request("POST", "/api/agents/report-slot", cfg, new Dictionary<string, object> { { "reason", reason }, { "ip_addresses", new string[0] } });
+                if (Text(answer, "decision") != "go" && Text(answer, "decision") != "wait") throw new AgentControlException("LanLens hat eine ungültige Antwort geliefert.", 0, true);
+            } catch (AgentControlException ex) {
+                // 404/405: the server does not stagger reports yet. Other
+                // refusals are explained precisely by the report itself. A
+                // person waiting for a manual sync gets the real result now.
+                if (!ex.Retryable || manual) return true;
+                lock (_gate) {
+                    if (_stopping || _changing || _updating) return false;
+                    var latest = ReadConfiguration(); int failures = Number(latest, "report_failures", 0, 0, 1000) + 1;
+                    latest["report_failures"] = failures; latest["last_error"] = ex.Message; _lastError = ex.Message; Save(latest);
+                    _queuePosition = 0;
+                    if (_manual) Arm(Now.AddSeconds(1), true); else Arm(RetryDue(latest, failures), false);
+                }
+                WriteLog(_directory, "WARN", "LanLens did not answer the report request; retry scheduled");
+                return false;
+            }
+            lock (_gate) {
+                if (Text(answer, "decision") == "go") {
+                    _queuePosition = 0;
+                    if (Regex.IsMatch(Text(answer, "lease_id"), "\\A[0-9a-f]{32}\\z")) { _lease = Text(answer, "lease_id"); _leaseOwner = cfg; }
+                    return true;
+                }
+                if (_stopping || _changing || _updating) return false;
+                int retry = Number(answer, "retry_after_seconds", 300, 5, 3600);
+                // A manual request made while this answer was on its way asks again with its own priority.
+                if (_manual && !manual) { Arm(Now.AddSeconds(1), true); return false; }
+                _queuePosition = Number(answer, "position", 0, 0, Int32.MaxValue); Arm(Now.AddSeconds(retry), manual);
+                WriteLog(_directory, "INFO", "Report queued by LanLens; position=" + _queuePosition + " retry_seconds=" + retry);
+                return false;
+            }
+        } finally { Interlocked.Exchange(ref _askingSlot, 0); }
+    }
+    public void ReleaseSlot(string result)
+    {
+        string lease; Dictionary<string, object> owner;
+        lock (_gate) { lease = _lease; owner = _leaseOwner; _lease = null; _leaseOwner = null; }
+        if (lease == null || _stopping) return;
+        try { Request("POST", "/api/agents/report-slot/release", owner, new Dictionary<string, object> { { "lease_id", lease }, { "result", result } }); }
+        catch { WriteLog(_directory, "WARN", "Report slot could not be returned; it expires automatically"); }
     }
     private void Arm(DateTimeOffset due, bool queued)
     {
@@ -474,6 +574,7 @@ public sealed class AgentControlRuntime : IDisposable
                 cfg["last_attempt_at"] = Now.ToString("o");
                 Save(cfg);
                 _syncing = true; _queued = false; _nextDue = null; _reportRevision = _scheduleRevision;
+                _manual = false; _reportSucceeded = false; _reportRetryable = false; _queuePosition = 0;
                 configuration = cfg; return true;
             }
         } catch {
@@ -497,16 +598,16 @@ public sealed class AgentControlRuntime : IDisposable
         lock (_gate) {
             var cfg = ReadConfiguration();
             if (LanLensAgent.ApplyServerSchedule(cfg, acknowledgement)) _scheduleRevision++;
-            cfg["last_success_at"] = Now.ToString("o"); cfg["last_error"] = "";
-            Save(cfg); _lastError = null;
+            cfg["last_success_at"] = Now.ToString("o"); cfg["last_error"] = ""; cfg.Remove("report_failures");
+            Save(cfg); _lastError = null; _reportSucceeded = true; _lease = null; _leaseOwner = null; // the accepted report freed the slot
             WriteLog(_directory, "INFO", "Report accepted device_id=" + Text(acknowledgement, "device_id") + " run_id=" + Text(acknowledgement, "run_id") + " sequence=" + Text(cfg, "sequence"));
         }
         ConsiderUpdate(acknowledgement);
     }
-    public void ReportFailed(string message)
+    public void ReportFailed(string message, bool retryable = false)
     {
         lock (_gate) {
-            _lastError = message;
+            _lastError = message; _reportRetryable = retryable;
             try { var cfg = ReadConfiguration(); cfg["last_error"] = message; Save(cfg); } catch { }
         }
         WriteLog(_directory, "ERROR", message);
@@ -519,12 +620,18 @@ public sealed class AgentControlRuntime : IDisposable
                 if (!_stopping) {
                     var cfg = ReadConfiguration();
                     var due = _reportRevision != _scheduleRevision && _nextDue.HasValue ? _nextDue.Value : NextSchedule(cfg);
+                    if (!_reportSucceeded) {
+                        int failures = Number(cfg, "report_failures", 0, 0, 1000) + 1; cfg["report_failures"] = failures; Save(cfg);
+                        // Do not lose a whole day because of one busy minute.
+                        if (_reportRetryable) { var retry = RetryDue(cfg, failures); if (retry < due) due = retry; }
+                    }
                     if (due < EarliestSend(cfg)) due = EarliestSend(cfg);
-                    Arm(due, false);
+                    ArmSpread(cfg, due, false);
                 }
             }
         } catch { WriteLog(_directory, "ERROR", "Could not calculate next inventory; retrying in five minutes"); lock (_gate) { Arm(Now.AddMinutes(5), false); } }
         finally { Monitor.Exit(_operation); }
+        ReleaseSlot("failed"); // no-op after an accepted report
         QueueUpdate();
     }
     public Dictionary<string, object> RequestSync()
@@ -532,7 +639,7 @@ public sealed class AgentControlRuntime : IDisposable
         lock (_gate) {
             if (_stopping || _changing || _updating) return Result(false, "Der Dienst verarbeitet eine Änderung. Bitte kurz warten.");
             if (_syncing) return Result(true, "Eine Synchronisierung läuft bereits.");
-            var due = EarliestSend(ReadConfiguration()); Arm(due, true);
+            var due = EarliestSend(ReadConfiguration()); _manual = true; Arm(due, true);
             return Result(true, due > Now ? "Synchronisierung vorgemerkt; das Mindestintervall von 30 Sekunden wird eingehalten." : "Synchronisierung wurde gestartet.");
         }
     }
@@ -551,7 +658,7 @@ public sealed class AgentControlRuntime : IDisposable
             reply["serverUrl"] = ValidateServer(Text(cfg, "server_url")); reply["hostname"] = Environment.MachineName;
             reply["state"] = _stopping ? "stopping" : _updating ? "updating" : _changing ? "changing_server" : _syncing ? "syncing" : _queued ? "queued" : !String.IsNullOrEmpty(_lastError ?? Text(cfg, "last_error")) ? "error" : "idle";
             reply["lastSuccessAt"] = DateValue(cfg, "last_success_at").HasValue ? DateValue(cfg, "last_success_at").Value.ToString("o") : null;
-            reply["nextDueAt"] = _nextDue.HasValue ? _nextDue.Value.ToString("o") : null;
+            reply["nextDueAt"] = _nextDue.HasValue ? _nextDue.Value.ToString("o") : null; reply["queuePosition"] = _queuePosition;
             reply["timezone"] = TimeZoneInfo.Local.Id; reply["owner"] = Text(cfg, "schedule_owner") == "local" ? "local" : "server";
             reply["schedule"] = ScheduleProjection(cfg); reply["lastError"] = _lastError ?? Text(cfg, "last_error");
             reply["warning"] = Text(cfg, "last_warning"); reply["agentVersion"] = Text(release, "version"); reply["agentBuild"] = Text(release, "build");
@@ -594,7 +701,7 @@ public sealed class AgentControlRuntime : IDisposable
             if (Text(cfg, "agent_id") != Text(original, "agent_id") || Text(cfg, "server_url") != Text(original, "server_url")) throw new AgentControlException("Das Ziel hat sich geändert. Bitte Einstellungen neu laden.");
             foreach (var item in schedule) cfg[item.Key] = item.Value;
             cfg["schedule_owner"] = owner; cfg.Remove("last_tray_schedule"); cfg.Remove("last_server_schedule");
-            Save(cfg); _scheduleRevision++; Arm(NextSchedule(cfg), false);
+            Save(cfg); _scheduleRevision++; ArmSpread(cfg, NextSchedule(cfg), false);
         }
         WriteLog(_directory, "INFO", "Reporting schedule saved (" + owner + ")");
         return Result(true, "Zeitplan gespeichert und nächster Termin neu berechnet.");
@@ -649,6 +756,7 @@ public sealed class AgentControlRuntime : IDisposable
             candidate["primary_mac"] = mac; candidate["sequence"] = 0L; candidate["trust_untrusted_certificate"] = target["trust_untrusted_certificate"];
             candidate.Remove("certificate_sha256"); candidate.Remove("last_tray_schedule"); candidate.Remove("last_server_schedule");
             candidate.Remove("last_success_at"); candidate.Remove("last_report_sent_at"); candidate.Remove("last_report_finished_at"); candidate.Remove("last_attempt_at"); candidate["last_error"] = "";
+            candidate.Remove("report_failures"); RememberPolicy(candidate, desired);
             candidate["schedule_owner"] = Text(previous, "schedule_owner") == "local" ? "local" : "server";
             // Validate the new API response even when local ownership retains its schedule.
             var central = LanLensAgent.ParseSchedule(desired, "report_interval_minutes");
@@ -691,7 +799,7 @@ public sealed class AgentControlRuntime : IDisposable
     {
         string server = ValidateServer(Text(cfg, "server_url"));
         var getRoutes = new[] { "/api/agents/connection", "/api/agents/identity", "/api/agents/settings", "/api/agents/windows/manifest" }.Concat(UpdateFiles.Select(name => "/api/agents/windows/" + name));
-        var postRoutes = new[] { "/api/agents/enroll", "/api/agents/unenroll", "/api/agents/report", "/api/agents/update-status" };
+        var postRoutes = new[] { "/api/agents/enroll", "/api/agents/unenroll", "/api/agents/report", "/api/agents/report-slot", "/api/agents/report-slot/release", "/api/agents/update-status" };
         if (!((method == "GET" && getRoutes.Contains(path)) || (method == "POST" && postRoutes.Contains(path)))) throw new AgentControlException("Nicht erlaubte Agent-API-Route wurde abgewiesen.");
         var endpoint = new Uri(server + path);
         if (endpoint.Scheme != "https" || endpoint.Authority != new Uri(server).Authority || endpoint.UserInfo != "" || endpoint.Query != "" || endpoint.Fragment != "") throw new AgentControlException("Ungültiger Agent-API-Endpunkt.");
@@ -722,9 +830,9 @@ public sealed class AgentControlRuntime : IDisposable
             }
         } catch (WebException ex) {
             var response = ex.Response as HttpWebResponse;
-            if (response != null) { int status = (int)response.StatusCode; response.Dispose(); throw new AgentControlException("LanLens HTTP " + status + ". Registrierung, Berechtigung und Serververbindung prüfen."); }
+            if (response != null) { int status = (int)response.StatusCode; response.Dispose(); throw new AgentControlException("LanLens HTTP " + status + ". Registrierung, Berechtigung und Serververbindung prüfen.", status, status == 408 || status == 429 || status >= 500); }
             WriteLog(_directory, "ERROR", "HTTPS " + ex.Status + " (" + ex.GetType().Name + ")" + (ex.InnerException == null ? "" : "; " + ex.InnerException.GetType().Name + " HRESULT=" + ex.InnerException.HResult.ToString("X8")));
-            throw new AgentControlException("HTTPS-Verbindung fehlgeschlagen. Serveradresse, Zertifikatsvertrauen und Erreichbarkeit prüfen.");
+            throw new AgentControlException("HTTPS-Verbindung fehlgeschlagen. Serveradresse, Zertifikatsvertrauen und Erreichbarkeit prüfen.", 0, true);
         } finally { deadline.Dispose(); lock (_requests) { _requests.Remove(request); } }
     }
 
@@ -745,7 +853,9 @@ public sealed class AgentControlRuntime : IDisposable
                 if (_stopping || _changing || _updating) return;
                 var cfg = ReadConfiguration();
                 if (Text(cfg, "agent_id") != Text(original, "agent_id") || Text(cfg, "server_url") != Text(original, "server_url")) return;
-                if (Text(cfg, "schedule_owner") == "server" && LanLensAgent.ApplyServerSchedule(cfg, settings)) { Save(cfg); _scheduleRevision++; Arm(NextSchedule(cfg), false); }
+                string policy = Json().Serialize(Policy(cfg)); RememberPolicy(cfg, settings);
+                if (Text(cfg, "schedule_owner") == "server" && LanLensAgent.ApplyServerSchedule(cfg, settings)) { Save(cfg); _scheduleRevision++; ArmSpread(cfg, NextSchedule(cfg), false); }
+                else if (Json().Serialize(Policy(cfg)) != policy) Save(cfg);
             }
             ConsiderUpdate(settings); QueueUpdate();
         } catch (AgentControlException ex) { WriteLog(_directory, "WARN", "Settings poll: " + ex.Message); }

@@ -11,6 +11,7 @@ from ..database import get_db
 from ..models import Setting, User, VsphereConnection
 from ..version import APP_VERSION, BUILD_BRANCH, BUILD_CODE, BUILD_COMMIT, BUILD_CREATED
 from ..schemas import (
+    AgentReportingSettings,
     AllSettings,
     DeviceRetentionSettings,
     DhcpSettings,
@@ -30,6 +31,7 @@ from ..schemas import (
 )
 from ..services.notification import send_test_message, send_update_notification, send_webhook_test_message, validate_webhook_url
 from ..services.https_config import apply_nginx_config, load_https_config, save_https_config
+from ..services import agent_queue
 from ..services.passive_discovery_scheduler import update_passive_discovery_schedule
 from ..services.device_retention import get_device_retention_settings
 from ..services.scheduler import update_interval, update_ping_monitor_schedule, update_port_scan_schedule, update_snmp_poll_schedule
@@ -432,6 +434,21 @@ def update_ping_monitor(
     db.commit()
     update_ping_monitor_schedule()
     return MessageResponse(message="Ping monitor schedule updated")
+
+
+@router.get("/agent-reporting", response_model=AgentReportingSettings)
+def get_agent_reporting(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    return AgentReportingSettings(**agent_queue.load_settings(db).__dict__)
+
+
+@router.put("/agent-reporting", response_model=AgentReportingSettings)
+def update_agent_reporting(
+    data: AgentReportingSettings, db: Session = Depends(get_db), _: User = Depends(get_current_user),
+):
+    """Takes effect with the next slot request; running reports are not aborted."""
+    agent_queue.save_settings(db, agent_queue.ReportingSettings(**data.model_dump()))
+    db.commit()
+    return AgentReportingSettings(**agent_queue.load_settings(db).__dict__)
 
 
 @router.put("/device-retention", response_model=MessageResponse)
