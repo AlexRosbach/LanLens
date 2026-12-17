@@ -1312,7 +1312,7 @@ When `DATABASE_URL` is set:
 | Variable | Default | Purpose |
 |---|---|---|
 | `DB_POOL_SIZE` | 10 | Permanently open connections |
-| `DB_MAX_OVERFLOW` | 20 | Additional connections under load |
+| `DB_MAX_OVERFLOW` | 40 | Additional connections under load |
 | `DB_CONNECT_TIMEOUT_SECONDS` | 60 | How long LanLens waits for the database at startup |
 
 ### Move from SQLite

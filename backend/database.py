@@ -45,11 +45,18 @@ def _pool_setting(name: str, default: int, minimum: int, maximum: int) -> int:
 
 def create_external_engine(value: str):
     url = resolve_database_url(value)
+    options = {}
+    if url.get_backend_name() in {"mysql", "mariadb"}:
+        # Same isolation as PostgreSQL. With REPEATABLE READ, current MariaDB
+        # versions reject parallel writes with error 1020 (snapshot isolation).
+        options["isolation_level"] = "READ COMMITTED"
     try:
         return create_engine(
             url, pool_pre_ping=True, pool_recycle=1800,
+            # The API handles up to 40 requests at a time, plus background jobs.
             pool_size=_pool_setting("DB_POOL_SIZE", 10, 1, 200),
-            max_overflow=_pool_setting("DB_MAX_OVERFLOW", 20, 0, 200),
+            max_overflow=_pool_setting("DB_MAX_OVERFLOW", 40, 0, 200),
+            **options,
         )
     except (ModuleNotFoundError, NoSuchModuleError):
         raise DatabaseConfigurationError(

@@ -337,8 +337,18 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     locations = Locations(db.query(Segment).all())
     average, measured = average_report_seconds(db)
     releases = {platform: get_agent_manifest(platform) for platform in ("windows", "linux")}
-    pairs = (db.query(WindowsAgent, Device).join(Device, Device.id == WindowsAgent.device_id)
-             .filter(WindowsAgent.revoked_at.is_(None)).order_by(WindowsAgent.id).all())
+    # Only the columns shown here: the page refreshes while thousands report.
+    rows = (db.query(
+        WindowsAgent.id, WindowsAgent.device_id, WindowsAgent.platform, WindowsAgent.schedule_owner,
+        WindowsAgent.effective_schedule_mode, WindowsAgent.effective_report_interval_minutes, WindowsAgent.effective_schedule_days,
+        WindowsAgent.desired_schedule_mode, WindowsAgent.desired_report_interval_minutes, WindowsAgent.desired_schedule_days,
+        WindowsAgent.agent_version, WindowsAgent.agent_build, WindowsAgent.agent_release_id, WindowsAgent.update_capable,
+        WindowsAgent.update_status, WindowsAgent.update_error_code, WindowsAgent.update_version,
+        WindowsAgent.update_requested_at, WindowsAgent.update_updated_at, WindowsAgent.slot_capable,
+        WindowsAgent.last_seen_at, WindowsAgent.last_report_seconds, WindowsAgent.last_slot_result, WindowsAgent.last_slot_result_at,
+        Device.ip_address, Device.label, Device.hostname, Device.mac_address,
+    ).join(Device, Device.id == WindowsAgent.device_id)
+        .filter(WindowsAgent.revoked_at.is_(None)).order_by(WindowsAgent.id).all())
     slots = {slot.agent_row_id: slot for slot in db.query(AgentReportSlot).all()
              if slot.state == "waiting" or slot.lease_expires_at is None or slot.lease_expires_at > now}
     running = Counter(slot.segment_id for slot in slots.values() if slot.state == "running")
@@ -349,9 +359,9 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     per_location: dict[Optional[int], dict[str, Any]] = {}
     counts, updates, versions = Counter(), Counter(), Counter()
     items: list[dict[str, Any]] = []
-    for agent, device in pairs:
+    for agent in rows:
         slot = slots.get(agent.id)
-        segment_id = slot.segment_id if slot is not None else locations.find([device.ip_address])
+        segment_id = slot.segment_id if slot is not None else locations.find([agent.ip_address])
         if segment_id not in locations.names:
             segment_id = None  # the segment was deleted while the agent waited
         entry = per_location.setdefault(segment_id, {
@@ -389,7 +399,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
         versions[(agent.platform or "unknown", agent.agent_version or "", agent.agent_build or "")] += 1
         if view == "all" or view in tags:
             items.append({
-                "device_id": device.id, "name": device.label or device.hostname or device.ip_address or device.mac_address,
+                "device_id": agent.device_id, "name": agent.label or agent.hostname or agent.ip_address or agent.mac_address,
                 "platform": agent.platform, "segment_id": segment_id, "segment_name": locations.names[segment_id],
                 "state": report_state, "position": positions.get(agent.id), "reason": slot.reason if slot is not None else None,
                 "since": (slot.granted_at if slot.state == "running" else slot.requested_at) if slot is not None else None,
@@ -403,7 +413,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     order = {"running": 0, "waiting": 1, "failed": 2, "idle": 3}
     items.sort(key=lambda item: (order[item["state"]], item["position"] or 0, (item["name"] or "").lower()))
     return {
-        "agents": len(pairs), "average_report_seconds": average, "average_measured": measured,
+        "agents": len(rows), "average_report_seconds": average, "average_measured": measured,
         "counts": {key: counts[key] for key in ("running", "waiting", "failed", "not_capable")},
         "updates": {key: updates[key] for key in ("outdated", "manual", "queued", "downloading", "installing",
                                                   "succeeded", "failed", "rolled_back")},

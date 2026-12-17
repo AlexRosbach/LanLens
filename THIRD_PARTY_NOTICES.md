@@ -13,7 +13,7 @@ builds or Docker images.
 | FastAPI | MIT | API framework | Permissive |
 | Uvicorn | BSD-3-Clause | ASGI server | Permissive |
 | SQLAlchemy | MIT | Database ORM | Permissive |
-| psycopg | LGPL-3.0-only | PostgreSQL driver, used with the system library libpq (PostgreSQL License) | Weak copyleft; preserve notices and allow replacement/modification of the library when distributing bundled forms |
+| psycopg and psycopg-binary | LGPL-3.0-only | PostgreSQL driver; the binary package bundles libpq (PostgreSQL License) and OpenSSL (Apache-2.0) | Weak copyleft; preserve notices and allow replacement/modification of the library when distributing bundled forms |
 | PyMySQL | MIT | MariaDB / MySQL driver | Permissive |
 | PyJWT | MIT | HMAC session JWTs; RS256 validation of Microsoft Entra ID tokens | Permissive; RS256 uses the `cryptography` extra |
 | defusedxml | Python-2.0 | Safe parsing of nmap XML output | Permissive |

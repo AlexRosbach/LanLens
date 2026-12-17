@@ -17,5 +17,5 @@ pydantic-settings>=2.0.0
 paramiko>=5.1.0
 pywinrm>=0.4.3
 ldap3>=2.9.1
-psycopg>=3.2
+psycopg[binary]>=3.3
 PyMySQL>=1.1.1
