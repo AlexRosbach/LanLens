@@ -22,7 +22,8 @@ def check(response, status=200):
 # No context manager: background discovery jobs are not part of this check.
 client = TestClient(app, raise_server_exceptions=False)
 assert check(client.post("/api/auth/login", json={"username": "admin", "password": os.environ.get("DEFAULT_ADMIN_PASSWORD", "admin")}))
-app.dependency_overrides[get_current_user] = lambda: User(id=1, username="admin", role="admin")
+app.dependency_overrides[get_current_user] = lambda: User(
+    id=1, username="admin", role="admin", force_password_change=False, is_active=True, auth_source="local")
 database = check(client.get("/api/settings/database"))
 assert database["type"] in {"PostgreSQL", "MariaDB"} and database["version"], database
 for path in ("/api/health", "/api/settings", "/api/devices", "/api/segments", "/api/agents/overview", "/api/notifications"):
