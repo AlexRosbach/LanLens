@@ -186,6 +186,29 @@ class NewIssueFixTests(unittest.TestCase):
         self.assertEqual(result.ip, "192.168.50.20")
         self.assertEqual(result.mac, "00:11:22:33:44:55")
 
+    def test_local_host_identity_accepts_qnap_br0_when_it_is_default_route(self):
+        fake_netifaces = types.SimpleNamespace(
+            AF_INET=2,
+            AF_LINK=17,
+            gateways=lambda: {"default": {2: ("192.168.178.1", "br0")}},
+            interfaces=lambda: ["lxcbr0", "br0"],
+            ifaddresses=lambda iface: {
+                "br0": {
+                    2: [{"addr": "192.168.178.4", "netmask": "255.255.255.0"}],
+                    17: [{"addr": "24:5e:be:90:de:99"}],
+                },
+                "lxcbr0": {
+                    2: [{"addr": "10.0.3.1", "netmask": "255.255.255.0"}],
+                    17: [{"addr": "be:f7:54:e8:f1:34"}],
+                },
+            }.get(iface, {}),
+        )
+        with patch.dict(sys.modules, {"netifaces": fake_netifaces}):
+            result = _detect_local_host_result("192.168.178.1", "192.168.178.254")
+
+        self.assertIsNotNone(result)
+        self.assertEqual((result.ip, result.mac), ("192.168.178.4", "24:5E:BE:90:DE:99"))
+
     def test_local_host_identity_is_skipped_outside_configured_range(self):
         fake_netifaces = types.SimpleNamespace(
             AF_INET=2,

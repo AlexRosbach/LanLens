@@ -45,6 +45,12 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Upgrade note: agents pick up the new collector with their next update. The
   database migration adds `idoit_device_sync.patch_logbook_state`.
 
+### Fixed: QNAP host discovery on `br0`
+
+- Detect a QNAP/QTS host on its LAN-facing `br0` bridge when that bridge owns
+  the default route and is inside the configured scan range. Internal bridges
+  remain excluded, so container-only interfaces cannot become the host identity.
+
 ## 1.7.0 — Build 20261206.0002
 
 ### New: Applications inventory and i-doit catalog visibility
