@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "lanlens",
   "display_name": "LanLens",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Query a self-hosted LanLens inventory from Claude through the official read-only-by-default MCP companion.",
   "long_description": "The official LanLens MCP companion exposes safe inventory, device, service, port, topology, segment, notification, and network-change tools. Dedicated credential fields, password locations, private notes and raw authentication fields are excluded; inventory may still contain sensitive user-entered data. An allow-listed device metadata write tool can be enabled explicitly.",
   "author": {
@@ -22,7 +22,10 @@
     "entry_point": "server/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/index.js", "--transport=stdio"],
+      "args": [
+        "${__dirname}/server/index.js",
+        "--transport=stdio"
+      ],
       "env": {
         "LANLENS_URL": "${user_config.lanlens_url}",
         "LANLENS_API_TOKEN": "${user_config.api_token}",
@@ -31,18 +34,52 @@
     }
   },
   "tools": [
-    {"name": "get_health", "description": "Get LanLens health and build metadata."},
-    {"name": "list_devices", "description": "Search and filter the safe LanLens inventory."},
-    {"name": "get_device", "description": "Get one safe device inventory record."},
-    {"name": "list_services", "description": "List discovered or documented services."},
-    {"name": "list_open_ports", "description": "List recent port scans for a device."},
-    {"name": "get_topology", "description": "Get safe network topology nodes and relationships."},
-    {"name": "list_segments", "description": "List configured network segments."},
-    {"name": "list_notifications", "description": "List recent LanLens notifications."},
-    {"name": "list_network_changes", "description": "List recent audited network changes."}
+    {
+      "name": "get_health",
+      "description": "Get LanLens health and build metadata."
+    },
+    {
+      "name": "list_devices",
+      "description": "Search and filter the safe LanLens inventory."
+    },
+    {
+      "name": "get_device",
+      "description": "Get one safe device inventory record."
+    },
+    {
+      "name": "list_services",
+      "description": "List discovered or documented services."
+    },
+    {
+      "name": "list_open_ports",
+      "description": "List recent port scans for a device."
+    },
+    {
+      "name": "get_topology",
+      "description": "Get safe network topology nodes and relationships."
+    },
+    {
+      "name": "list_segments",
+      "description": "List configured network segments."
+    },
+    {
+      "name": "list_notifications",
+      "description": "List recent LanLens notifications."
+    },
+    {
+      "name": "list_network_changes",
+      "description": "List recent audited network changes."
+    }
   ],
   "tools_generated": true,
-  "keywords": ["lanlens", "network", "inventory", "mcp", "monitoring", "self-hosted"],
+  "keywords": [
+    "lanlens",
+    "network",
+    "inventory",
+    "mcp",
+    "monitoring",
+    "self-hosted"
+  ],
   "license": "MIT",
   "privacy_policies": [],
   "user_config": {
@@ -70,7 +107,13 @@
   },
   "compatibility": {
     "claude_desktop": ">=0.10.0",
-    "platforms": ["darwin", "win32", "linux"],
-    "runtimes": {"node": ">=22"}
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=22"
+    }
   }
 }
