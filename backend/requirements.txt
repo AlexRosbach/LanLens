@@ -13,6 +13,6 @@ python-multipart>=0.0.34
 netifaces>=0.11.0
 websockets>=17.4
 pydantic[email]>=2.14.4
-pydantic-settings>=2.0.0
+pydantic-settings>=2.16.4
 paramiko>=5.1.0
 pywinrm>=0.4.3
