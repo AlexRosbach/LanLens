@@ -1,6 +1,4 @@
-import type { Config } from 'tailwindcss'
-
-const config: Config = {
+const config = {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
