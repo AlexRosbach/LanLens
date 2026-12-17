@@ -55,7 +55,7 @@ another one has finished.
 
 1. Enter a small **Number of agents** first, for example 5, and choose **Update
    outdated agents**.
-2. Select **Update in progress** or **Update failed** in the list below to see
+2. Select **Update in progress** or **Update failed** in the list above to see
    the version, step and reason for each device.
 3. If the test group works, leave the number empty and start the rest.
 

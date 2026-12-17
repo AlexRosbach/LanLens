@@ -107,7 +107,7 @@ test('agent limits, queue status and gradual updates are managed under Deep Scan
   await actions.getByRole('button', { name: 'Disable', exact: true }).click()
   await expect.poll(() => bulk.at(-1)).toEqual({ path: 'revoke', body: { agent_ids: ['agent-2'] } })
 
-  await page.getByLabel('Show', { exact: true }).selectOption('update_failed')
+  await page.getByRole('combobox', { name: 'Show', exact: true }).selectOption('update_failed')
   await expect.poll(() => views.at(-1)).toBe('update_failed')
 
   await page.getByLabel('Number of agents', { exact: true }).fill('5')
