@@ -157,6 +157,8 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
+          # One dated exception for one image; every other image is scanned without it.
+          trivyignores: ${{ matrix.target == 'lanlens-mcp' && matrix.arch == 'arm64' && '.github/trivy/mcp-arm64.trivyignore' || '' }}
       - name: Export scanned image and complete SBOM
         run: |
           mkdir -p "$RUNNER_TEMP/image"
