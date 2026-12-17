@@ -52,13 +52,13 @@ The page estimates how long a full round takes:
 
 Each CI run sends the reports of 2,000 agents back to back, 40 at a time, with 700
 packages per report, on a standard GitHub runner. All reports are
-accepted with each database:
+accepted with each database. The range covers several runs:
 
 | Database | Reports per second | Agent overview and health check (95 %) |
 |---|---|---|
-| SQLite | about 24 | 1.2 s |
-| MariaDB 11.8 | about 24 | 0.2 s |
-| PostgreSQL 17 | about 29 | 0.2 s |
+| SQLite | 23–26 | 1.2 s |
+| MariaDB 11.8 | 17–24 | 0.2 s |
+| PostgreSQL 17 | 24–29 | 0.2 s |
 
 A real round with 40 simultaneous reports and one minute per report produces
 less than one report per second. The LanLens server is therefore not the limit;
