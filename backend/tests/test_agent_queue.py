@@ -383,3 +383,57 @@ def test_round_of_2000_agents_finishes_within_the_limits(api):
                f"{requests} slot requests, {elapsed / requests * 1000:.1f} ms per request")
     warnings.warn(summary, stacklevel=1)  # visible in the CI log
     assert requests < 30000
+
+
+def test_agents_can_be_filtered_and_changed_together(api):
+    client, sessions = api
+    release = get_agent_manifest("linux")["release_id"]
+    with sessions() as db:
+        db.add(Segment(name="Branch", ip_start="10.9.0.1", ip_end="10.9.0.254"))
+        add_agent(db, 1, update_capable=True, agent_release_id="old")
+        add_agent(db, 2, ip="10.9.0.5", update_capable=True, agent_release_id="old", schedule_owner="local",
+                  effective_schedule_mode="interval", effective_report_interval_minutes=30)
+        add_agent(db, 3, ip="10.9.0.6", agent_release_id="old", schedule_owner="central",
+                  effective_schedule_mode="weekly", effective_schedule_days="0,1,2,3,4,5,6", effective_schedule_time="05:00")
+        add_agent(db, 4, update_capable=True, agent_release_id=release)
+        add_agent(db, 5, revoked_at=NOW)
+        branch = db.query(Segment).one().id
+
+    def listed(**params):
+        return [item["name"] for item in client.get("/api/agents/overview", params=params).json()["items"]]
+    assert listed() == ["server-1", "server-2", "server-3", "server-4"]
+    assert listed(segment_id=branch) == ["server-2", "server-3"] and listed(segment_id=0) == ["server-1", "server-4"]
+    assert listed(search="SERVER-3") == ["server-3"] and listed(search="10.9.0.5") == ["server-2"]
+    assert listed(platform="windows") == [] and listed(view="local") == ["server-2"] and listed(view="revoked") == ["server-5"]
+    page = client.get("/api/agents/overview", params={"limit": 1, "offset": 2, "include_ids": True}).json()
+    assert [item["name"] for item in page["items"]] == ["server-3"] and page["item_total"] == 4
+    assert page["matching_ids"] == ["agent-1", "agent-2", "agent-3", "agent-4"]
+    assert (page["agents"], page["revoked"]) == (4, 1)
+
+    everything = [f"agent-{index}" for index in range(1, 7)]
+    weekly = {"schedule_mode": "weekly", "schedule_days": [4, 0], "schedule_time": "22:15"}
+    assert client.post("/api/agents/bulk/schedule", json={"agent_ids": everything, **weekly}).json() == {"changed": 3, "local": 1, "unavailable": 2}
+    items = {item["name"]: item for item in client.get("/api/agents/overview").json()["items"]}
+    assert items["server-3"]["schedule"] == {"mode": "weekly", "interval_minutes": 60, "days": [0, 4], "time": "22:15", "pending": True}
+    assert items["server-1"]["schedule"]["pending"] is False  # older agents do not report their schedule
+    assert items["server-2"]["schedule"]["interval_minutes"] == 30 and items["server-2"]["schedule_owner"] == "local"
+    for invalid in ({"schedule_mode": "weekly"}, {"report_interval_minutes": 1}):
+        assert client.post("/api/agents/bulk/schedule", json={"agent_ids": everything, **invalid}).status_code == 422
+    assert client.post("/api/agents/bulk/update", json={"agent_ids": []}).status_code == 422
+
+    result = client.post("/api/agents/bulk/update", json={"agent_ids": everything}).json()
+    assert result == {"queued": 2, "current": 1, "active": 0, "manual": 1, "unavailable": 2}
+    assert client.post("/api/agents/bulk/update", json={"agent_ids": ["agent-1"]}).json()["active"] == 1
+    with sessions() as db:  # a chosen agent is retried although its last attempt failed
+        db.query(WindowsAgent).filter_by(agent_id="agent-1").update({"update_status": "failed"})
+        db.commit()
+    assert client.post("/api/agents/bulk/update", json={"agent_ids": ["agent-1"]}).json()["queued"] == 1
+
+    assert client.post("/api/agents/bulk/revoke", json={"agent_ids": ["agent-1", "agent-5", "replaced"]}).json() == {"revoked": 1, "unavailable": 2}
+    assert client.post("/api/agents/report-slot", headers=auth(1), json={}).status_code in (401, 403)
+    assert client.post("/api/agents/report-slot", headers=auth(4), json={}).status_code == 200
+    assert listed(view="revoked") == ["server-1", "server-5"]
+    with sessions() as db:
+        assert db.query(DeviceChangeEvent).filter_by(event_type="agent_revoked").count() == 1
+    for path in ("schedule", "update", "revoke"):
+        assert not role_allows("operator", "POST", f"/api/agents/bulk/{path}")

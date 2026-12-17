@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { autoScanRulesApi, type AutoScanRule, type AutoScanRuleCreate } from '../api/autoScanRules'
 import { credentialsApi, type Credential } from '../api/credentials'
@@ -7,6 +8,7 @@ import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
 import { useI18n } from '../i18n'
+import AgentManagement from '../components/deep-scan/AgentManagement'
 import WindowsAgentPanel from '../components/deep-scan/WindowsAgentPanel'
 import LinuxAgentPanel from '../components/deep-scan/LinuxAgentPanel'
 import VsphereCard from '../components/settings/VsphereCard'
@@ -200,6 +202,8 @@ function RuleModal({ credentials, initial, onSave, onClose }: RuleModalProps) {
   )
 }
 
+const TABS = ['configuration', 'agents', 'windows_agent', 'linux_agent', 'vsphere'] as const
+
 // ── Main page ──────────────────────────────────────────────────────────────────
 
 export default function DeepScanSettings() {
@@ -209,8 +213,10 @@ export default function DeepScanSettings() {
   const [showRuleModal, setShowRuleModal] = useState(false)
   const [editingRule, setEditingRule] = useState<AutoScanRule | null>(null)
   const showVsphere = useUiSettingsStore(state => state.showVsphere)
-  const [activeTab, setActiveTab] = useState<'configuration' | 'windows_agent' | 'linux_agent' | 'vsphere'>('configuration')
-  useEffect(() => { if (!showVsphere && activeTab === 'vsphere') setActiveTab('configuration') }, [showVsphere, activeTab])
+  // The tab is part of the address, so hints and documentation can link to it.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab = TABS.find((tab) => tab === searchParams.get('tab')) ?? 'configuration'
+  const setActiveTab = (tab: typeof TABS[number]) => setSearchParams(tab === 'configuration' ? {} : { tab }, { replace: true })
 
   useEffect(() => {
     credentialsApi.list().then((r) => setCredentials(r.data)).catch(() => {})
@@ -255,11 +261,12 @@ export default function DeepScanSettings() {
     <div className="space-y-6">
       <div className="flex flex-wrap gap-2 border-b border-border">
         <button className={`px-3 py-2 text-sm font-medium ${activeTab === 'configuration' ? 'border-b-2 border-primary text-primary' : 'text-text-muted'}`} onClick={() => setActiveTab('configuration')}>Deep Scan</button>
+        <button className={`px-3 py-2 text-sm font-medium ${activeTab === 'agents' ? 'border-b-2 border-primary text-primary' : 'text-text-muted'}`} onClick={() => setActiveTab('agents')}>{t('agents_settings_tab')}</button>
         <button className={`px-3 py-2 text-sm font-medium ${activeTab === 'windows_agent' ? 'border-b-2 border-primary text-primary' : 'text-text-muted'}`} onClick={() => setActiveTab('windows_agent')}>Windows Agent</button>
         <button className={`px-3 py-2 text-sm font-medium ${activeTab === 'linux_agent' ? 'border-b-2 border-primary text-primary' : 'text-text-muted'}`} onClick={() => setActiveTab('linux_agent')}>Linux Agent</button>
         {showVsphere && <button className={`px-3 py-2 text-sm font-medium ${activeTab === 'vsphere' ? 'border-b-2 border-primary text-primary' : 'text-text-muted'}`} onClick={() => setActiveTab('vsphere')}>{t('vsphere_title')}</button>}
       </div>
-      {activeTab === 'vsphere' && showVsphere ? <VsphereCard /> : activeTab === 'windows_agent' ? <Card><WindowsAgentPanel /></Card> : activeTab === 'linux_agent' ? <Card><LinuxAgentPanel /></Card> : <>
+      {activeTab === 'vsphere' && showVsphere ? <VsphereCard /> : activeTab === 'agents' ? <AgentManagement onShowInstall={() => setActiveTab('windows_agent')} /> : activeTab === 'windows_agent' ? <Card><WindowsAgentPanel /></Card> : activeTab === 'linux_agent' ? <Card><LinuxAgentPanel /></Card> : <>
       {/* ── Credentials ─────────────────────────────────────────────────────── */}
       <Card>
         <h2 className="text-lg font-semibold text-text-base mb-1">{t('deep_scan_credentials')}</h2>

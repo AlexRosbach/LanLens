@@ -41,10 +41,31 @@ export interface AgentLocation {
   reports_per_second: number
 }
 
-export type AgentReportState = 'idle' | 'running' | 'waiting' | 'failed'
+export type AgentReportState = 'idle' | 'running' | 'waiting' | 'failed' | 'revoked'
+
+export interface AgentListQuery {
+  view: string
+  search: string
+  platform: string
+  /** Empty: all locations. "0": agents without a segment. */
+  segment_id: string
+  offset: number
+}
+
+export interface AgentSchedule {
+  schedule_mode: 'interval' | 'weekly'
+  report_interval_minutes: number
+  schedule_days: number[]
+  schedule_time: string | null
+}
 
 export interface AgentOverviewItem {
+  agent_id: string
   device_id: number
+  ip_address: string | null
+  revoked: boolean
+  schedule_owner: string | null
+  schedule: { mode: 'interval' | 'weekly'; interval_minutes: number | null; days: number[]; time: string | null; pending: boolean }
   name: string | null
   platform: string | null
   segment_name: string | null
@@ -74,6 +95,8 @@ export interface AgentOverview {
   locations: AgentLocation[]
   items: AgentOverviewItem[]
   item_total: number
+  revoked: number
+  matching_ids?: string[]
 }
 
 export interface AgentRolloutResult { queued: number; current: number; active: number; manual: number; failed_before: number }
@@ -82,7 +105,14 @@ export const agentFleetApi = {
   getSettings: () => apiClient.get<AgentReportingSettings>('/settings/agent-reporting').then((r) => r.data),
   saveSettings: (data: AgentReportingSettings) =>
     apiClient.put<AgentReportingSettings>('/settings/agent-reporting', data).then((r) => r.data),
-  overview: (view: string) => apiClient.get<AgentOverview>('/agents/overview', { params: { view } }).then((r) => r.data),
+  overview: ({ segment_id, ...query }: AgentListQuery, options: { limit: number; include_ids?: boolean }) =>
+    apiClient.get<AgentOverview>('/agents/overview', { params: { ...query, segment_id: segment_id === '' ? undefined : segment_id, ...options } }).then((r) => r.data),
+  setSchedules: (agent_ids: string[], schedule: AgentSchedule) =>
+    apiClient.post<{ changed: number; local: number; unavailable: number }>('/agents/bulk/schedule', { agent_ids, ...schedule }).then((r) => r.data),
+  updateSelected: (agent_ids: string[]) =>
+    apiClient.post<{ queued: number; current: number; active: number; manual: number; unavailable: number }>('/agents/bulk/update', { agent_ids }).then((r) => r.data),
+  revokeSelected: (agent_ids: string[]) =>
+    apiClient.post<{ revoked: number; unavailable: number }>('/agents/bulk/revoke', { agent_ids }).then((r) => r.data),
   startUpdates: (data: { limit: number | null; retry_failed: boolean }) =>
     apiClient.post<AgentRolloutResult>('/agents/updates', data).then((r) => r.data),
   cancelUpdates: () => apiClient.post<{ cancelled: number }>('/agents/updates/cancel').then((r) => r.data),

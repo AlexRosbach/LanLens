@@ -28,9 +28,28 @@ work already downloaded and running. Re-enrollment requires a new installation
 token. Revoke a potentially exposed shared token separately to block new devices.
 The existing read-only API token cannot submit update requests.
 
+### Managing installed agents
+
+**Deep Scan → Agents** lists all registered agents. Search by device, address or
+version, or filter by status, platform and location.
+
+- **Edit** changes one agent: schedule, update, disable.
+- Select several agents to apply the same action to all of them. **Select all**
+  extends the selection to every match of the current filter, not only the
+  visible page.
+- Agents that manage their schedule locally are skipped when schedules change.
+  Only the device itself can switch back to central management, in the Windows
+  tray settings or with `sudo lanlens-agent settings`.
+- **Disable** rejects further reports and keeps the inventory. Disabled agents
+  remain available under the filter **Disabled**. They need a new installation
+  token to report again.
+- A central schedule that the agent has not picked up yet is marked in the list.
+
+Only administrators can use bulk actions.
+
 ### Updating many agents
 
-**Settings → Agents → Update agents** requests the update for all outdated
+**Deep Scan → Agents → Update agents** requests the update for all outdated
 agents. LanLens hands it out gradually: the next agent receives its update once
 another one has finished.
 
@@ -39,6 +58,9 @@ another one has finished.
 2. Select **Update in progress** or **Update failed** in the list below to see
    the version, step and reason for each device.
 3. If the test group works, leave the number empty and start the rest.
+
+To choose the agents yourself, select them in the list and use **Update**. This
+also repeats an update that failed before.
 
 **Simultaneous updates** (default 10) limits how many agents download and
 install at the same time. An agent that received its request but does not start

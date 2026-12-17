@@ -90,7 +90,7 @@ segment, and set the random start delay to 120 seconds or more.
 | older | 1.7.1 or later | Reports directly at its time; listed as **Not queue-capable** |
 | 1.7.1 or later | older | Reports directly at its time |
 
-Update the agents under **Settings → Agents**, see
+Update the agents under **Deep Scan → Agents**, see
 [Agent updates](agent-updates.md).
 
 ## Agent API

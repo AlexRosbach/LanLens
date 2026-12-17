@@ -24,6 +24,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from ..models import AgentReportSlot, Device, Segment, Setting, WindowsAgent
+from .agent_management import schedule_days
 from .agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
 
 REASON_PRIORITY = {"manual": 2, "initial": 2, "scheduled": 0, "retry": 0, "update": 0}
@@ -328,10 +329,31 @@ def _interval_seconds(agent: WindowsAgent) -> int:
     return min(gaps) * 86400
 
 
-AGENT_VIEWS = ("all", "waiting", "running", "failed", "outdated", "updating", "update_failed", "not_capable")
+AGENT_VIEWS = ("all", "waiting", "running", "failed", "outdated", "updating", "update_failed", "not_capable", "local", "revoked")
 
 
-def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[datetime] = None) -> dict[str, Any]:
+def _schedule(agent: Any) -> dict[str, Any]:
+    """The schedule in force, and whether a central change has not arrived yet."""
+    desired = {"mode": agent.desired_schedule_mode or "interval", "interval_minutes": agent.desired_report_interval_minutes,
+               "days": schedule_days(agent.desired_schedule_days), "time": agent.desired_schedule_time}
+    if agent.schedule_owner is None or not agent.effective_schedule_mode:
+        return {**desired, "pending": False}
+    effective = {"mode": agent.effective_schedule_mode, "interval_minutes": agent.effective_report_interval_minutes,
+                 "days": schedule_days(agent.effective_schedule_days), "time": agent.effective_schedule_time}
+    if agent.schedule_owner == "local":
+        return {**effective, "pending": False}
+    fields = ("mode", "days", "time") if desired["mode"] == "weekly" else ("mode", "interval_minutes")
+    return {**desired, "pending": any(desired[field] != effective[field] for field in fields)}
+
+
+def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[datetime] = None, *, offset: int = 0,
+             search: str = "", platform: str = "", segment_id: Optional[int] = None, include_ids: bool = False) -> dict[str, Any]:
+    """Fleet figures for all active agents, plus the filtered list.
+
+    ``segment_id`` 0 selects agents without a segment. Counters never depend
+    on the filters.
+    """
+    term = search.strip().casefold()
     now = now or datetime.utcnow()
     settings = load_settings(db)
     locations = Locations(db.query(Segment).all())
@@ -339,7 +361,8 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     releases = {platform: get_agent_manifest(platform) for platform in ("windows", "linux")}
     # Only the columns shown here: the page refreshes while thousands report.
     rows = (db.query(
-        WindowsAgent.id, WindowsAgent.device_id, WindowsAgent.platform, WindowsAgent.schedule_owner,
+        WindowsAgent.id, WindowsAgent.agent_id, WindowsAgent.device_id, WindowsAgent.platform, WindowsAgent.schedule_owner,
+        WindowsAgent.effective_schedule_time, WindowsAgent.desired_schedule_time, WindowsAgent.revoked_at,
         WindowsAgent.effective_schedule_mode, WindowsAgent.effective_report_interval_minutes, WindowsAgent.effective_schedule_days,
         WindowsAgent.desired_schedule_mode, WindowsAgent.desired_report_interval_minutes, WindowsAgent.desired_schedule_days,
         WindowsAgent.agent_version, WindowsAgent.agent_build, WindowsAgent.agent_release_id, WindowsAgent.update_capable,
@@ -348,7 +371,9 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
         WindowsAgent.last_seen_at, WindowsAgent.last_report_seconds, WindowsAgent.last_slot_result, WindowsAgent.last_slot_result_at,
         Device.ip_address, Device.label, Device.hostname, Device.mac_address,
     ).join(Device, Device.id == WindowsAgent.device_id)
-        .filter(WindowsAgent.revoked_at.is_(None)).order_by(WindowsAgent.id).all())
+        .order_by(WindowsAgent.id).all())
+    revoked = [row for row in rows if row.revoked_at is not None]
+    rows = [row for row in rows if row.revoked_at is None]
     slots = {slot.agent_row_id: slot for slot in db.query(AgentReportSlot).all()
              if slot.state == "waiting" or slot.lease_expires_at is None or slot.lease_expires_at > now}
     running = Counter(slot.segment_id for slot in slots.values() if slot.state == "running")
@@ -366,13 +391,36 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     per_location: dict[Optional[int], dict[str, Any]] = {}
     counts, updates, versions = Counter(), Counter(), Counter()
     items: list[dict[str, Any]] = []
+
+    def listed(agent: Any, location: Optional[int]) -> bool:
+        return ((not platform or agent.platform == platform)
+                and (segment_id is None or (location or 0) == segment_id)
+                and (not term or any(term in str(value or "").casefold() for value in (
+                    agent.label, agent.hostname, agent.ip_address, agent.mac_address, agent.agent_version, agent.agent_build))))
+
+    def identity(agent: Any, location: Optional[int]) -> dict[str, Any]:
+        return {
+            "agent_id": agent.agent_id, "device_id": agent.device_id, "ip_address": agent.ip_address,
+            "name": agent.label or agent.hostname or agent.ip_address or agent.mac_address, "platform": agent.platform,
+            "segment_id": location, "segment_name": locations.names[location], "revoked": agent.revoked_at is not None,
+            "schedule_owner": agent.schedule_owner, "schedule": _schedule(agent), "last_report_at": agent.last_seen_at,
+            "version": agent.agent_version, "build": agent.agent_build, "update_capable": bool(agent.update_capable),
+        }
+
+    if view == "revoked":
+        for agent in revoked:
+            location = locations.find([agent.ip_address])
+            if listed(agent, location):
+                items.append({**identity(agent, location), "state": "revoked", "position": None, "last_report_seconds": None,
+                              "slot_capable": bool(agent.slot_capable), "outdated": False, "update_status": None,
+                              "update_error": None, "update_target": None, "update_updated_at": None})
     for agent in rows:
         slot = slots.get(agent.id)
-        segment_id = slot.segment_id if slot is not None else locations.find([agent.ip_address])
-        if segment_id not in locations.names:
-            segment_id = None  # the segment was deleted while the agent waited
-        entry = per_location.setdefault(segment_id, {
-            "segment_id": segment_id, "name": locations.names[segment_id], "own_limit": locations.limits[segment_id],
+        location = slot.segment_id if slot is not None else locations.find([agent.ip_address])
+        if location not in locations.names:
+            location = None  # the segment was deleted while the agent waited
+        entry = per_location.setdefault(location, {
+            "segment_id": location, "name": locations.names[location], "own_limit": locations.limits[location],
             "agents": 0, "running": 0, "waiting": 0, "reports_per_second": 0.0})
         entry["agents"] += 1
         entry["reports_per_second"] += 1 / _interval_seconds(agent)
@@ -397,6 +445,8 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
             updates["outdated"] += 1
             if not agent.update_capable:
                 updates["manual"] += 1
+        if agent.schedule_owner == "local":
+            tags.add("local")
         if agent.update_status in ACTIVE_UPDATE_STATES:
             tags.add("updating")
         if agent.update_status in ("failed", "rolled_back"):
@@ -404,22 +454,22 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
         if agent.update_status:
             updates[agent.update_status] += 1
         versions[(agent.platform or "unknown", agent.agent_version or "", agent.agent_build or "")] += 1
-        if view == "all" or view in tags:
+        if (view == "all" or view in tags) and listed(agent, location):
             items.append({
-                "device_id": agent.device_id, "name": agent.label or agent.hostname or agent.ip_address or agent.mac_address,
-                "platform": agent.platform, "segment_id": segment_id, "segment_name": locations.names[segment_id],
+                **identity(agent, location),
                 "state": report_state, "position": positions.get(agent.id),
                 "expected_seconds": expected.get(agent.id), "reason": slot.reason if slot is not None else None,
                 "since": (slot.granted_at if slot.state == "running" else slot.requested_at) if slot is not None else None,
-                "last_report_at": agent.last_seen_at, "last_report_seconds": agent.last_report_seconds,
+                "last_report_seconds": agent.last_report_seconds,
                 "last_result": agent.last_slot_result, "last_result_at": agent.last_slot_result_at,
-                "slot_capable": bool(agent.slot_capable), "version": agent.agent_version, "build": agent.agent_build,
-                "outdated": outdated, "update_capable": bool(agent.update_capable), "update_status": agent.update_status,
+                "slot_capable": bool(agent.slot_capable), "outdated": outdated, "update_status": agent.update_status,
                 "update_error": agent.update_error_code, "update_target": agent.update_version,
                 "update_requested_at": agent.update_requested_at, "update_updated_at": agent.update_updated_at,
             })
-    order = {"running": 0, "waiting": 1, "failed": 2, "idle": 3}
-    items.sort(key=lambda item: (order[item["state"]], item["position"] or 0, (item["name"] or "").lower()))
+    order = {"running": 0, "waiting": 1, "failed": 2, "idle": 3, "revoked": 4}
+    # The full list stays in place while agents report; the queue views follow the queue.
+    by_queue = view in ("waiting", "running", "failed")
+    items.sort(key=lambda item: ((order[item["state"]], item["position"] or 0) if by_queue else (0, 0), (item["name"] or "").lower(), item["device_id"]))
     return {
         "agents": len(rows), "expected_end_seconds": max(expected.values()) + average if expected else None,
         "average_report_seconds": average, "average_measured": measured,
@@ -431,5 +481,6 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
         "available": {platform: {"version": release["version"], "build": release["build"]}
                       for platform, release in releases.items()},
         "locations": sorted(per_location.values(), key=lambda entry: (entry["segment_id"] is None, entry["name"] or "")),
-        "items": items[:limit], "item_total": len(items), "settings": settings.__dict__,
+        "revoked": len(revoked), "items": items[offset:offset + limit], "item_total": len(items),
+        **({"matching_ids": [item["agent_id"] for item in items]} if include_ids else {}), "settings": settings.__dict__,
     }

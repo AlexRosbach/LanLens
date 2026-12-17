@@ -15,7 +15,6 @@ import { passiveDiscoveryApi, type PassiveDiscoveryCaptureReport, type PassiveDi
 import { adminApi } from '../api/admin'
 import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBackupCard } from './InventoryTools'
 import ToggleSwitch from '../components/ui/ToggleSwitch'
-import AgentFleetSettings from '../components/settings/AgentFleetSettings'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
 import AccessManagement from '../components/settings/AccessManagement'
@@ -39,7 +38,7 @@ interface SnmpDiagnosticsSelection {
   isError: boolean
 }
 
-type SettingsSection = 'agents' | 'system' | 'features' | 'access' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
+type SettingsSection = 'system' | 'features' | 'access' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
 
 interface IdoitMapping {
   name?: string
@@ -1705,7 +1704,6 @@ export default function Settings() {
   const settingSections: { key: SettingsSection; label: string }[] = [
     { key: 'system' as const, label: t('system') },
     { key: 'network' as const, label: t('network_discovery') },
-    { key: 'agents' as const, label: t('agents_settings_tab') },
     { key: 'notifications' as const, label: t('notifications') },
     { key: 'backup' as const, label: t('backup_restore') },
     { key: 'features' as const, label: 'Features & advanced' },
@@ -1727,7 +1725,7 @@ export default function Settings() {
   const settingsNavGroups: { key: string; label: string; sections: SettingsSection[] }[] = [
     { key: 'general', label: t('system'), sections: ['system', 'features', 'access'] },
     { key: 'network', label: t('network_discovery'), sections: ['network'] },
-    { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'agents', 'lifecycle', 'notifications'] },
+    { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'lifecycle', 'notifications'] },
     { key: 'data', label: t('inventory_tools_title'), sections: ['inventory', 'api', 'backup', 'database', 'cmdb', 'debug'] },
   ]
   const visibleNavGroups = settingsNavGroups.map((group) => ({
@@ -2324,7 +2322,6 @@ export default function Settings() {
       )}
 
       {/* ── AUTOMATION ───────────────────────────────────────────────────── */}
-      {activeSection === 'agents' && <AgentFleetSettings />}
       {activeSection === 'automation' && (
       <div>
         <h2 className="text-xs font-semibold text-text-subtle uppercase tracking-widest mb-3">

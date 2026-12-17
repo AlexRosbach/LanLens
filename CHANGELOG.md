@@ -54,13 +54,17 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   LanLens lets a limited number report at the same time, overall and per
   segment, and tells every other agent when to ask again. The queue survives a
   LanLens restart.
-- **Settings → Agents** contains the limits, the random start delay, the slot
+- **Deep Scan → Agents** lists every installed agent with schedule, last report,
+  version and update state. Search and filter the list, edit one agent, or
+  select several (also all matches across pages) to change their schedule,
+  update or disable them together.
+- The same page contains the limits, the random start delay, the slot
   lifetime and the retry limit, together with an estimate of how long a full
   round takes. A segment can have its own limit, for example 1 for a site
   behind a slow VPN link.
 - A failed report is repeated the same day with increasing delays. Previously
   an agent with a fixed time only tried again on its next scheduled day.
-- Update all outdated agents from **Settings → Agents**, gradually and
+- Update all outdated agents from **Deep Scan → Agents**, gradually and
   optionally starting with a small test group. Each request, download,
   installation, failure and rollback is recorded in the change history of the
   device.

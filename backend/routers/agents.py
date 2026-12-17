@@ -21,11 +21,12 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth.dependencies import get_current_user
+from ..auth.dependencies import get_current_user, get_session_user
 from ..database import get_db
 from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, Segment, User, WindowsAgent
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
 from ..services.inventory_timeline import record_inventory_changes
+from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agents, selected_agents
 from ..services.agent_queue import (
     AGENT_VIEWS, Locations, agent_policy, complete_slot, load_settings, offer_agent_update, overview, release_slot, request_slot,
 )
@@ -488,12 +489,83 @@ def release_report_slot(
 def get_agent_overview(
     view: str = Query("all", max_length=32),
     limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    search: str = Query("", max_length=200),
+    platform: str = Query("", pattern="^(|windows|linux)$"),
+    segment_id: Optional[int] = Query(None, ge=0),
+    include_ids: bool = False,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     if view not in AGENT_VIEWS:
         raise HTTPException(status_code=400, detail="Unknown agent view")
-    return overview(db, view, limit)
+    return overview(db, view, limit, offset=offset, search=search, platform=platform,
+                    segment_id=segment_id, include_ids=include_ids)
+
+
+class AgentSelection(BaseModel):
+    # Agent IDs, not device IDs: a delayed request must never change a
+    # registration that replaced the one the operator saw.
+    agent_ids: list[str] = Field(min_length=1, max_length=10000)
+
+
+class AgentBulkSchedule(AgentSelection, AgentSchedule):
+    pass
+
+
+@router.post("/bulk/schedule")
+def set_agent_schedules(payload: AgentBulkSchedule, db: Session = Depends(get_db),
+                        _: User = Depends(get_current_user)) -> dict[str, int]:
+    result = {"changed": 0, "local": 0, "unavailable": len(set(payload.agent_ids))}
+    for agent in selected_agents(db, payload.agent_ids):
+        if agent.revoked_at is not None:
+            continue
+        result["unavailable"] -= 1
+        if agent.schedule_owner == "local":
+            # Only the endpoint can hand its schedule back to LanLens.
+            result["local"] += 1
+            continue
+        apply_schedule(agent, payload)
+        result["changed"] += 1
+    db.commit()
+    return result
+
+
+@router.post("/bulk/update")
+def update_selected_agents(payload: AgentSelection, db: Session = Depends(get_db),
+                           user: User = Depends(get_current_user)) -> dict[str, int]:
+    """Queue the shipped bundle for the selection, including failed attempts.
+
+    The gradual rollout and its limit apply as for all other updates.
+    """
+    releases = {platform: get_agent_manifest(platform)["release_id"] for platform in ("windows", "linux")}
+    result = {"queued": 0, "current": 0, "active": 0, "manual": 0, "unavailable": len(set(payload.agent_ids))}
+    for agent in selected_agents(db, payload.agent_ids):
+        if agent.revoked_at is not None:
+            continue
+        release = releases.get(agent.platform or "")
+        if agent.agent_release_id is not None and agent.agent_release_id == release:
+            key = "current"
+        elif release is None or not agent.update_capable:
+            key = "manual"
+        elif agent.update_status in ACTIVE_UPDATE_STATES:
+            key = "active"
+        elif queue_agent_update(db, agent, user.username):
+            key = "queued"
+        else:
+            continue
+        result["unavailable"] -= 1
+        result[key] += 1
+    db.commit()
+    return result
+
+
+@router.post("/bulk/revoke")
+def revoke_selected_agents(payload: AgentSelection, db: Session = Depends(get_db),
+                           _: User = Depends(get_session_user)) -> dict[str, int]:
+    """Disable registrations; stored inventory and shared tokens are retained."""
+    revoked = revoke_agents(db, payload.agent_ids)
+    return {"revoked": revoked, "unavailable": len(set(payload.agent_ids)) - revoked}
 
 
 class AgentRolloutRequest(BaseModel):
