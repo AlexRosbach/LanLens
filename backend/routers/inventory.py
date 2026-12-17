@@ -23,7 +23,9 @@ from ..schemas import (
     TopologyNode,
     TopologyResponse,
 )
+from ..services.patch_inventory import list_patch_inventory
 from ..services.software_inventory import list_software_inventory
+from ..services.text_repair import repair_text
 from ..services.settings_helpers import is_advanced_feature_enabled
 from ..services.snmp import bulk_identities_for_devices
 from ..services.mac_vendor import normalize_mac
@@ -139,10 +141,10 @@ def _network_change_export_row(event: DeviceChangeEvent, device: Device) -> dict
         "device_class": device.device_class or "",
         "event_type": event.event_type,
         "field": event.field_name or "",
-        "old_value": event.old_value or "",
-        "new_value": event.new_value or "",
+        "old_value": repair_text(event.old_value or ""),
+        "new_value": repair_text(event.new_value or ""),
         "source": event.source,
-        "message": event.message or "",
+        "message": repair_text(event.message or ""),
     }
 
 
@@ -212,6 +214,34 @@ def get_applications(
                                    device_class=device_class, source=source, group_by=group_by,
                                    selected_device_id=selected_device_id,
                                    catalog_status=catalog_status, sync_status=sync_status)
+
+
+@router.get("/patches")
+def get_patches(
+    search: str = Query("", max_length=200),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=100),
+    patch_id: Optional[str] = Query(None, pattern=r"^[a-f0-9]{64}$"),
+    device: str = Query("", max_length=200),
+    patch: str = Query("", max_length=200),
+    version: str = Query("", max_length=200),
+    device_class: str = Query("", max_length=200),
+    source: str = Query("", max_length=200),
+    category: str = Query("", pattern="^[a-z_]{0,40}$"),
+    result: str = Query("", pattern="^[a-z_]{0,40}$"),
+    platform: str = Query("", pattern="^(|windows|linux)$"),
+    days: int = Query(0, ge=0, le=3650),
+    group_by: str = Query("patch", pattern="^(patch|device)$"),
+    selected_device_id: Optional[int] = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    if not is_advanced_feature_enabled(db, "show_patches_nav"):
+        raise HTTPException(status_code=403, detail="Patch inventory is disabled")
+    return list_patch_inventory(db, selected_device_id=selected_device_id, search=search, offset=offset, limit=limit,
+                                selected_patch_id=patch_id, device=device, patch=patch, version=version,
+                                device_class=device_class, source=source, category=category, result=result,
+                                platform=platform, days=days, group_by=group_by)
 
 
 _catalog_refresh_jobs: dict[str, dict[str, Any]] = {}

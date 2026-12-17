@@ -6,6 +6,7 @@ interface UiSettingsState {
   showCmdbIntegrations: boolean
   showServicesNav: boolean
   showApplicationsNav: boolean
+  showPatchesNav: boolean
   showDhcpMonitorNav: boolean
   showNetworkTopologyNav: boolean
   showPluginApi: boolean
@@ -29,6 +30,7 @@ interface UiSettingsState {
   setShowCmdbIntegrations: (showCmdbIntegrations: boolean) => void
   setShowServicesNav: (showServicesNav: boolean) => void
   setShowApplicationsNav: (showApplicationsNav: boolean) => void
+  setShowPatchesNav: (showPatchesNav: boolean) => void
   setShowDhcpMonitorNav: (showDhcpMonitorNav: boolean) => void
   setShowNetworkTopologyNav: (showNetworkTopologyNav: boolean) => void
   setShowPluginApi: (showPluginApi: boolean) => void
@@ -66,6 +68,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
   showCmdbIntegrations: false,
   showServicesNav: false,
   showApplicationsNav: false,
+  showPatchesNav: false,
   showDhcpMonitorNav: false,
   showNetworkTopologyNav: false,
   showPluginApi: false,
@@ -91,6 +94,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
     showCmdbIntegrations: advancedViewEnabled && state.showCmdbIntegrations,
     showServicesNav: advancedViewEnabled && state.showServicesNav,
     showApplicationsNav: advancedViewEnabled && state.showApplicationsNav,
+    showPatchesNav: advancedViewEnabled && state.showPatchesNav,
     showDhcpMonitorNav: advancedViewEnabled && state.showDhcpMonitorNav,
     showNetworkTopologyNav: advancedViewEnabled && state.showNetworkTopologyNav,
     showTlsChecks: advancedViewEnabled && state.showTlsChecks,
@@ -109,6 +113,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
   setShowCmdbIntegrations: (showCmdbIntegrations) => set({ showCmdbIntegrations }),
   setShowServicesNav: (showServicesNav) => set({ showServicesNav }),
   setShowApplicationsNav: (showApplicationsNav) => set({ showApplicationsNav }),
+  setShowPatchesNav: (showPatchesNav) => set({ showPatchesNav }),
   setShowDhcpMonitorNav: (showDhcpMonitorNav) => set({ showDhcpMonitorNav }),
   setShowNetworkTopologyNav: (showNetworkTopologyNav) => set({ showNetworkTopologyNav }),
   setShowPluginApi: (showPluginApi) => set((state) => normalizeFeatureGates({
@@ -162,6 +167,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
         showCmdbIntegrations: settings.advanced_view_enabled && settings.show_cmdb_integrations,
         showServicesNav: settings.advanced_view_enabled && settings.show_services_nav,
         showApplicationsNav: settings.advanced_view_enabled && settings.show_applications_nav,
+        showPatchesNav: Boolean(settings.advanced_view_enabled && settings.show_patches_nav),
         showDhcpMonitorNav: settings.advanced_view_enabled && settings.show_dhcp_monitor_nav,
         showNetworkTopologyNav: settings.advanced_view_enabled && settings.show_network_topology_nav,
         showPluginApi: featureGates.showPluginApi,

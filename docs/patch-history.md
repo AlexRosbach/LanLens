@@ -1,8 +1,8 @@
 # Patch history (Linux and Windows)
 
 LanLens records which updates were installed on Linux and Windows devices and
-when, shows them under **Device → Deep Scan → Patches**, and can transfer them
-to i-doit.
+when, shows them under **Device → Deep Scan → Patches** and across all devices
+under **Patches**, and can transfer them to i-doit.
 
 ## Sources
 
@@ -50,7 +50,29 @@ New patches appear in the device's change timeline (`patch/patch_history`)
 together with the new entries. The REST API returns the normalized history via
 `GET /api/devices/{id}/deep-scan/findings?finding_type=patch`.
 
+## Patches across all devices
+
+Enable **Settings → Features → Inventory → Show Patches in sidebar** (Advanced
+View). The **Patches** entry appears below **Applications** and works the same way:
+
+- Group by patch to see which devices have it, or by server/device to see its
+  patches. Open a row for version, date and result of every installation.
+- Windows updates are grouped by KB number, Linux updates by package. Newly
+  installed or removed packages are listed under Applications, not here.
+- Filter by device, patch or KB, version, device class, source, type, result,
+  platform and period. The default period is the last 90 days.
+- The view uses the latest patch history of each active device. An update run
+  with more than 100 packages keeps the names of the first 100; the page states
+  how many are not listed.
+
+The same data is available via `GET /api/inventory/patches`.
+
 ## Transfer to i-doit
+
+i-doit has no built-in category for the patches installed on a server. Its
+*Version* category has a *Patch level* field, but belongs to applications,
+operating systems and services. Those objects are shared by many servers, so
+LanLens does not write there.
 
 There are two independent ways, and both can be used together.
 

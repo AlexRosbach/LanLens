@@ -53,8 +53,8 @@ _LINUX_HARDWARE = [
     ("hardware", "vendor",      "cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true"),
     ("hardware", "model",       "cat /sys/class/dmi/id/product_name 2>/dev/null || true"),
     ("hardware", "serial",      "cat /sys/class/dmi/id/product_serial 2>/dev/null || true"),
-    ("hardware", "cpu",         "lscpu 2>/dev/null || true"),
-    ("hardware", "memory",      "free -h 2>/dev/null || true"),
+    ("hardware", "cpu",         "LC_ALL=C lscpu 2>/dev/null || true"),
+    ("hardware", "memory",      "LC_ALL=C free -h 2>/dev/null || true"),
     ("hardware", "physical_memory", "dmidecode -t 17 2>/dev/null || true"),
     ("hardware", "disks",       "lsblk -d -o NAME,SIZE,TYPE,MODEL 2>/dev/null || true"),
 ]

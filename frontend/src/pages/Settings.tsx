@@ -478,6 +478,7 @@ export default function Settings() {
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
   const setShowApplicationsNav = useUiSettingsStore((state) => state.setShowApplicationsNav)
+  const setShowPatchesNav = useUiSettingsStore((state) => state.setShowPatchesNav)
   const setShowDhcpMonitorNav = useUiSettingsStore((state) => state.setShowDhcpMonitorNav)
   const setShowNetworkTopologyNav = useUiSettingsStore((state) => state.setShowNetworkTopologyNav)
   const setShowPluginApi = useUiSettingsStore((state) => state.setShowPluginApi)
@@ -504,6 +505,7 @@ export default function Settings() {
       setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
       setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
+      setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
       setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
       setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1418,6 +1420,7 @@ export default function Settings() {
         setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
         setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
+      setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
         setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
         setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
         setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1652,12 +1655,14 @@ export default function Settings() {
           ldap_enabled: current.ldap_enabled,
           entra_enabled: current.entra_enabled,
         },
+        current.show_patches_nav,
       )
       rememberAccess(current)
       setAdvancedViewEnabled(current.advanced_view_enabled)
       setShowCmdbIntegrations(current.advanced_view_enabled && current.show_cmdb_integrations)
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
       setShowApplicationsNav(current.advanced_view_enabled && current.show_applications_nav)
+      setShowPatchesNav(current.advanced_view_enabled && current.show_patches_nav)
       setShowDhcpMonitorNav(current.advanced_view_enabled && current.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(current.advanced_view_enabled && current.show_network_topology_nav)
       setShowPluginApi(current.advanced_view_enabled && current.show_plugin_api)
@@ -1748,6 +1753,7 @@ export default function Settings() {
             show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
             show_services_nav: checked ? current.show_services_nav : false,
             show_applications_nav: checked ? current.show_applications_nav : false,
+                show_patches_nav: checked ? current.show_patches_nav : false,
             show_vsphere: checked ? current.show_vsphere : false,
             show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
             show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -1937,6 +1943,14 @@ export default function Settings() {
           label: t('show_applications_nav'),
           description: t('show_applications_nav_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_applications_nav: checked }),
+        },
+        {
+          key: 'patches',
+          checked: current.show_patches_nav,
+          disabled: !current.advanced_view_enabled,
+          label: t('show_patches_nav'),
+          description: t('show_patches_nav_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, show_patches_nav: checked }),
         },
         {
           key: 'services',
@@ -2143,6 +2157,7 @@ export default function Settings() {
                 show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
                 show_services_nav: checked ? current.show_services_nav : false,
                 show_applications_nav: checked ? current.show_applications_nav : false,
+                show_patches_nav: checked ? current.show_patches_nav : false,
                 show_vsphere: checked ? current.show_vsphere : false,
                 show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
                 show_network_topology_nav: checked ? current.show_network_topology_nav : false,

@@ -107,6 +107,7 @@ There is no universal pagination mechanism. Use the contract for each route:
 |---|---|
 | `/api/devices` | `items` array without offset/limit pagination. `total`, `online`, `offline`, `unregistered` and `archived` are inventory counters, not the number of filtered rows. Use `items.length` for returned rows. |
 | `/api/inventory/applications` | `offset` starts at 0; `limit` is 1–100, default 25. `total` is the count in the selected grouping/detail view before paging. Increment offset by returned rows until offset + returned rows reaches total. |
+| `/api/inventory/patches` | Same paging as applications. Read `patches`, `devices` (`group_by=device`) or `installations` (`patch_id=<id>` or `selected_device_id=<id>`). `days=0` returns the entire stored history. Requires the Patches feature. |
 | `/api/dashboards/{id}/preview` | `limit` is 1–5,000, a result ceiling with no offset. Compare `devices.length` with `total`. Partition larger results with narrower saved filters. |
 | History/event routes | Some use a limit or time window and provide bounded history, not an all-time export. Read each route's parameters rather than adding unsupported offset fields. |
 

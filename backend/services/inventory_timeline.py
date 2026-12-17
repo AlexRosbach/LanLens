@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy import case, func
 from ..models import Credential, DeepScanFinding, DeepScanRun, DeviceChangeEvent
 from .patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, patch_entries, summarize_patch_history
+from .text_repair import repair_value
 
 
 def finding_source():
@@ -21,6 +22,12 @@ def finding_source():
 
 
 def _decode(raw):
+    # Compare repaired text on both sides: correcting the code page of an older
+    # report is not an inventory change.
+    return repair_value(_decode_json(raw))
+
+
+def _decode_json(raw):
     try:
         value = json.loads(raw)
         if isinstance(value, str) and value.lstrip().startswith(("[", "{")):

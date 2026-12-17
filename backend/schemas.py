@@ -4,6 +4,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
 
+from .services.text_repair import repair_text
+
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
 
@@ -548,6 +550,12 @@ class DeviceChangeEventResponse(BaseModel):
     message: Optional[str]
     created_at: datetime
 
+    @field_validator("old_value", "new_value", "message")
+    @classmethod
+    def _readable_umlauts(cls, value):
+        # Events recorded from older Windows Agents keep their stored text.
+        return repair_text(value) if value else value
+
     class Config:
         from_attributes = True
 
@@ -996,6 +1004,7 @@ class UiSettings(BaseModel):
     entra_enabled: Optional[bool] = None
     show_vsphere: Optional[bool] = None
     show_applications_nav: Optional[bool] = None
+    show_patches_nav: Optional[bool] = None
     advanced_view_enabled: bool = False
     show_cmdb_integrations: bool = False
     show_services_nav: bool = False
@@ -1040,6 +1049,7 @@ class AllSettings(BaseModel):
     entra_enabled: bool = False
     show_vsphere: bool = False
     show_applications_nav: bool = False
+    show_patches_nav: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"
     dhcp_end: Optional[str] = "192.168.1.254"
     dhcp_ranges: List[DhcpRange] = Field(default_factory=list)

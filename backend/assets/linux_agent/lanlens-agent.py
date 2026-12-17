@@ -52,7 +52,7 @@ UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
 AGENT_VERSION = "1.7.1"
-AGENT_BUILD = "20261217.0005"
+AGENT_BUILD = "20261217.0008"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 RETRY_BASE_SECONDS = 60
@@ -170,8 +170,9 @@ def run(command, timeout=30, limit=None):
     process = None
     completed = False
     try:
+        # The server reads English field names ("Model name", "CPU max MHz").
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   start_new_session=True)
+                                   start_new_session=True, env={**os.environ, "LC_ALL": "C", "LANGUAGE": "C"})
         chunks, size = [], 0
         deadline = time.monotonic() + timeout
         with selectors.DefaultSelector() as selector:

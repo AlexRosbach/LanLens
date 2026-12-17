@@ -14,6 +14,7 @@ import Segments from './pages/Segments'
 import Settings from './pages/Settings'
 import Services from './pages/Services'
 import Applications from './pages/Applications'
+import Patches from './pages/Patches'
 import DhcpMonitor from './pages/DhcpMonitor'
 import CustomDashboards from './pages/CustomDashboards'
 import { useAuthStore } from './store/authStore'
@@ -110,6 +111,7 @@ export default function App() {
               <Route path="segments" element={<Segments />} />
               <Route path="services" element={<Services />} />
               <Route path="applications" element={<Applications />} />
+              <Route path="patches" element={<Patches />} />
               <Route path="dhcp-monitor" element={<DhcpMonitor />} />
               <Route path="settings" element={<AdminRoute><Settings /></AdminRoute>} />
               <Route path="deep-scan-settings" element={<AdminRoute><DeepScanSettings /></AdminRoute>} />

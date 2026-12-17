@@ -93,7 +93,7 @@ SETTING_KEYS = [
     "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from_email", "smtp_to_email", "smtp_enabled", "smtp_use_tls",
     "server_url",
     "cmdb_id_prefix", "cmdb_id_digits",
-    "advanced_view_enabled", "show_cmdb_integrations", "show_services_nav", "show_applications_nav", "show_dhcp_monitor_nav", "show_network_topology_nav",
+    "advanced_view_enabled", "show_cmdb_integrations", "show_services_nav", "show_applications_nav", "show_patches_nav", "show_dhcp_monitor_nav", "show_network_topology_nav",
     "show_plugin_api", "show_passive_discovery", "show_mdns_discovery", "show_ssdp_discovery",
     "show_tls_checks", "show_ping_history", "show_os_inference", "show_build_info", "show_debug_tools", "debug_log_level",
     "show_custom_dashboards", "rest_api_enabled",
@@ -288,6 +288,7 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
         show_cmdb_integrations=_get(db, "show_cmdb_integrations", "false") == "true",
         show_services_nav=_get(db, "show_services_nav", "false") == "true",
         show_applications_nav=_get(db, "show_applications_nav", "false") == "true",
+        show_patches_nav=_get(db, "show_patches_nav", "false") == "true",
         rest_api_enabled=rest_api_enabled(db),
         user_management_enabled=feature_enabled(db, FEATURE_USER_MANAGEMENT),
         ldap_enabled=feature_enabled(db, FEATURE_LDAP),
@@ -624,6 +625,8 @@ async def update_ui_settings(
     _set(db, "show_services_nav", "true" if data.show_services_nav else "false")
     if data.show_applications_nav is not None:
         _set(db, "show_applications_nav", "true" if data.show_applications_nav else "false")
+    if data.show_patches_nav is not None:
+        _set(db, "show_patches_nav", "true" if data.show_patches_nav else "false")
     if data.rest_api_enabled is not None:
         _set(db, "rest_api_enabled", "true" if data.rest_api_enabled else "false")
     for feature in (FEATURE_USER_MANAGEMENT, FEATURE_LDAP, FEATURE_ENTRA):

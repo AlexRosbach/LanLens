@@ -34,6 +34,7 @@ from ..services.agent_updates import (
 )
 from ..services.hostname_authority import apply_hostname
 from ..services.patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, normalize_patch_history
+from ..services.text_repair import repair_value
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "windows_agent"
@@ -719,7 +720,8 @@ def report_agent_inventory(
         identity = (finding.finding_type, finding.key)
         if identity in seen:
             continue
-        value = finding.value
+        # Windows Agents before build 20261217.0008 send umlauts in the wrong code page.
+        value = repair_value(finding.value) if payload.platform == "windows" else finding.value
         if finding.finding_type == PATCH_FINDING_TYPE:
             # Agents send raw apt/rpm text or Windows Update JSON. Only the
             # known key is accepted, and only once it parses; otherwise the

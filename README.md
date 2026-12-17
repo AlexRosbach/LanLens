@@ -32,7 +32,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 ### Get the context that matters
 
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
-- See the patch history of Linux (apt/rpm) and Windows (Windows Update) devices, including the last patch, failed updates and pending reboots, and transfer it to the i-doit logbook or to custom category fields.
+- See the patch history of Linux (apt/rpm) and Windows (Windows Update) devices, including the last patch, failed updates and pending reboots, browse patches across all devices, and transfer it to the i-doit logbook or to custom category fields.
 - Use the Applications inventory to filter software across devices and drill into versioned installations. Show whether applications exist in the i-doit catalog, separately from successful device synchronization, and use that catalog status in filters and Custom Dashboards.
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Deep Scan → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
 - Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.

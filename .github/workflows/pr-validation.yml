@@ -192,6 +192,9 @@ jobs:
       - name: Verify local agent control and verified updates
         shell: powershell
         run: ./backend/tests/windows_agent_control.ps1
+      - name: Verify umlauts in collected inventory
+        shell: powershell
+        run: ./backend/tests/windows_agent_encoding.ps1
       - name: Verify the update from the released agent
         shell: powershell
         run: ./backend/tests/windows_agent_upgrade.ps1

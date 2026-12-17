@@ -92,6 +92,7 @@ export interface AllSettings {
   show_cmdb_integrations: boolean
   show_services_nav: boolean
   show_applications_nav: boolean
+  show_patches_nav: boolean
   show_vsphere: boolean
   show_dhcp_monitor_nav: boolean
   show_network_topology_nav: boolean
@@ -289,12 +290,14 @@ export const settingsApi = {
     show_vsphere?: boolean,
     rest_api_enabled?: boolean,
     access?: { user_management_enabled: boolean; ldap_enabled: boolean; entra_enabled: boolean },
+    show_patches_nav?: boolean,
   ) =>
     apiClient.put('/settings/ui', {
       advanced_view_enabled,
       show_cmdb_integrations,
       show_services_nav,
       show_applications_nav,
+      show_patches_nav,
       show_vsphere,
       rest_api_enabled,
       ...(access ?? {}),

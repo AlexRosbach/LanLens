@@ -221,15 +221,16 @@ def parse_rpm_installtimes(text: str, gap_seconds: int = RPM_TRANSACTION_GAP_SEC
 
 def _windows_category(title: str, source: str) -> str:
     lowered = title.lower()
-    if "security" in lowered:
+    # Windows Update titles are localized; these are the English and German terms.
+    if "security" in lowered or "sicherheits" in lowered:
         return "security_update"
-    if "cumulative" in lowered:
+    if "cumulative" in lowered or "kumulativ" in lowered:
         return "cumulative_update"
-    if "servicing stack" in lowered:
+    if "servicing stack" in lowered or "stapelupdate" in lowered:
         return "servicing_stack_update"
-    if "driver" in lowered:
+    if "driver" in lowered or "treiber" in lowered:
         return "driver_update"
-    if "feature update" in lowered:
+    if "feature update" in lowered or "funktionsupdate" in lowered:
         return "feature_update"
     if "hotfix" in lowered:
         return "hotfix"

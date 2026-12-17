@@ -36,6 +36,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   without new permissions. Defender signature updates are left out. A collector
   that is unavailable never deletes the existing history.
 - New patches appear in the device change timeline.
+- Turn on **Patches** under Settings → Features to see patches across all devices,
+  below Applications and with the same grouping, filters and drill-down: which
+  patch or KB, on which devices, when and with what result.
 - Optionally write each new patch to the logbook of the linked i-doit object
   (**Settings → CMDB → i-doit**). Entries are transferred once; when the option is first
   enabled, only the 25 most recent entries per object are transferred.
@@ -66,6 +69,33 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   marked as not queue-capable. New agents also work with older LanLens servers.
 - The database migration adds the table `agent_report_slots`, the column
   `segments.agent_report_limit` and five columns in `windows_agents`.
+
+### Fixed: Wrong or invented values in i-doit
+
+- CPU clock speeds no longer appear as `0 GHz` or `2.5 THz`. LanLens always sends
+  value and unit together, finds the GHz unit in more i-doit versions and
+  corrects wrong entries at the next sync. Remaining warnings name the cause.
+- Memory types such as DDR3 were a misread firmware number. LanLens now sends
+  the real type or leaves the field empty, and removes the wrong value.
+- Virtual machines have one memory entry with the total instead of emulated
+  modules. Module entries LanLens created earlier are archived in i-doit.
+- Missing information stays missing: placeholders such as `Unknown`, clock
+  speeds of 0 and core counts derived from logical processors are not
+  transferred. Sizes such as `16Gi` are converted to GB.
+- Linux systems with a non-English language report CPU and memory correctly.
+
+### Fixed: Application matching
+
+- `7-Zip 26.01 (x64 edition)` and titles with a language such as `(x64 de)` match
+  their application.
+- Container images match the application they contain: `alexrosbach/lanlens` →
+  LanLens, `n8nio/n8n` → n8n, `pihole/pihole` → Pi-hole.
+
+### Fixed: Umlauts in the change timeline
+
+- The Windows Agent delivers umlauts correctly on every system language.
+  Existing timeline entries and reports from agents that are not updated yet
+  are repaired for display.
 
 ### Fixed: PostgreSQL and MariaDB
 

@@ -31,7 +31,7 @@ READ_ROUTES = (
     "/api/devices/{device_id}/deep-scan/relationships",
     "/api/services", "/api/services/groups",
     "/api/devices/{device_id}/services", "/api/devices/{device_id}/services/{service_id}",
-    "/api/segments", "/api/inventory/applications", "/api/inventory/topology",
+    "/api/segments", "/api/inventory/applications", "/api/inventory/patches", "/api/inventory/topology",
     "/api/inventory/changes", "/api/inventory/changes/export",
     "/api/inventory/report", "/api/ignore-rules", "/api/cmdb/devices",
     "/api/dashboards", "/api/dashboards/fields", "/api/dashboards/queries",
@@ -152,6 +152,8 @@ def route_features(path: str) -> list[str]:
         return ["advanced_view_enabled", "show_custom_dashboards"]
     if path == "/api/inventory/applications":
         return ["advanced_view_enabled", "show_applications_nav"]
+    if path == "/api/inventory/patches":
+        return ["advanced_view_enabled", "show_patches_nav"]
     if path.startswith("/api/passive-discovery/") or path.endswith("/passive-discovery"):
         return ["advanced_view_enabled", "show_plugin_api", "show_passive_discovery"]
     if "/services" in path:

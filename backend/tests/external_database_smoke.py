@@ -96,7 +96,12 @@ for path, methods in sorted(app.openapi()["paths"].items()):
     if response.status_code == 500:
         problems.append(target)
 assert checked > 40 and not problems, (checked, problems)
-for path in ("/api/devices?search=scan&sort=hostname", "/api/inventory/applications?group_by=device", "/api/inventory/applications?group_by=application&search=package"):
+with SessionLocal() as db:
+    for key in ("advanced_view_enabled", "show_applications_nav", "show_patches_nav"):
+        db.merge(Setting(key=key, value="true"))
+    db.commit()
+for path in ("/api/devices?search=scan&sort=hostname", "/api/inventory/applications?group_by=device", "/api/inventory/applications?group_by=application&search=package",
+             "/api/inventory/patches?group_by=device", "/api/inventory/patches?search=kb&days=90"):
     response = client.get(path)
-    assert response.status_code < 500, f"{path}: {response.status_code}"
+    assert response.status_code == 200, f"{path}: {response.status_code}"
 print(f"PASS: {checked} pages, {database['type']} {database['version']}")

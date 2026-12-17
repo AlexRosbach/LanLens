@@ -60,6 +60,7 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/inventory/applications` | `inventory:read` | `ApplicationsResult` |
 | GET | `/api/inventory/changes` | `inventory:read` | `list[NetworkChangeEventResponse]` |
 | GET | `/api/inventory/changes/export` | `inventory:read` | `NetworkChangeExport` |
+| GET | `/api/inventory/patches` | `inventory:read` | `PatchesResult` |
 | GET | `/api/inventory/report` | `inventory:read` | `InventoryReport \| Markdown \| CSV` |
 | GET | `/api/inventory/topology` | `inventory:read` | `TopologyResponse` |
 | GET | `/api/notifications` | `inventory:read` | `list[NotificationResponse]` |
@@ -586,6 +587,32 @@ Set format=json for JSON; the default response is CSV. This is inventory change 
 
 **Implementation:** `backend/routers/inventory.py` → `export_network_changes`.
 
+### GET `/api/inventory/patches`
+
+**Success:** HTTP 200; `PatchesResult`.
+
+| Parameter | Location | Type | Default / validation |
+|---|---|---|---|
+| `search` | query | `str` | `Query('', max_length=200)` |
+| `offset` | query | `int` | `Query(0, ge=0)` |
+| `limit` | query | `int` | `Query(25, ge=1, le=100)` |
+| `patch_id` | query | `Optional[str]` | `Query(None, pattern='^[a-f0-9]{64}$')` |
+| `device` | query | `str` | `Query('', max_length=200)` |
+| `patch` | query | `str` | `Query('', max_length=200)` |
+| `version` | query | `str` | `Query('', max_length=200)` |
+| `device_class` | query | `str` | `Query('', max_length=200)` |
+| `source` | query | `str` | `Query('', max_length=200)` |
+| `category` | query | `str` | `Query('', pattern='^[a-z_]{0,40}$')` |
+| `result` | query | `str` | `Query('', pattern='^[a-z_]{0,40}$')` |
+| `platform` | query | `str` | `Query('', pattern='^(\|windows\|linux)$')` |
+| `days` | query | `int` | `Query(0, ge=0, le=3650)` |
+| `group_by` | query | `str` | `Query('patch', pattern='^(patch\|device)$')` |
+| `selected_device_id` | query | `Optional[int]` | `Query(None, ge=1)` |
+
+Filters are combined on the same installation. `days=0` covers the entire stored history. Requires the Patches feature (HTTP 403 otherwise).
+
+**Implementation:** `backend/routers/inventory.py` → `get_patches`.
+
 ### GET `/api/inventory/report`
 
 **Success:** HTTP 200; `InventoryReport | Markdown | CSV`.
@@ -988,6 +1015,36 @@ Returned when `application_id` is supplied. Catalog existence and verified devic
 ```
 
 **Source:** `backend/services/software_inventory.py`.
+
+### PatchesResult
+
+Default patch grouping. `devices` is filled with `group_by=device`, `installations` with `patch_id` or `selected_device_id`. `omitted_packages` counts packages of very large update runs that are not stored by name.
+
+```json
+{
+  "patch_count": 1,
+  "device_count": 1,
+  "installation_count": 1,
+  "omitted_packages": 0,
+  "patches": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "openssl",
+      "kb": "",
+      "platform": "linux",
+      "category": "upgrade",
+      "versions": ["3.0.2"],
+      "device_count": 1,
+      "installation_count": 1,
+      "failed_count": 0,
+      "last_installed_at": "2026-12-10T06:00:00"
+    }
+  ],
+  "devices": [],
+  "installations": [],
+  "total": 1
+}
+```
 
 ### NetworkChangeExport
 

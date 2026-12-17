@@ -291,9 +291,18 @@ public class LanLensAgent : ServiceBase
         return result;
     }
 
+    // PowerShell writes in the console code page, the service would read another
+    // one. Escaping every non-ASCII character keeps the JSON independent of both.
+    public static string AsciiJsonCommand(string command)
+    {
+        return "$o=(& { " + command + " }) -join [Environment]::NewLine; "
+            + "[regex]::Replace($o,'[^\\x00-\\x7F]',{param($m) '\\u{0:x4}' -f [int][char]$m.Value})";
+    }
+
     private object PowerShellJson(string command)
     {
         try {
+            command = AsciiJsonCommand(command);
             var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + command.Replace("\"", "\\\"") + "\"") {
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true
             };
@@ -340,7 +349,7 @@ public sealed class AgentControlHooks
 public sealed class AgentControlRuntime : IDisposable
 {
     public const string FallbackVersion = "1.7.1";
-    public const string FallbackBuild = "20261217.0005";
+    public const string FallbackBuild = "20261217.0008";
     private readonly string _directory, _configuration;
     private readonly AgentControlHooks _hooks;
     private readonly object _gate = new object(), _operation = new object();
