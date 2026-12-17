@@ -7,6 +7,7 @@ export interface Segment {
   ip_start: string
   ip_end: string
   description: string | null
+  agent_report_limit?: number | null
   created_at: string
 }
 
@@ -16,6 +17,7 @@ export interface SegmentCreate {
   ip_start: string
   ip_end: string
   description?: string
+  agent_report_limit?: number | null
 }
 
 export type SegmentUpdate = Partial<SegmentCreate>

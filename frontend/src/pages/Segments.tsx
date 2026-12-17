@@ -35,6 +35,7 @@ interface FormState {
   ip_start: string
   ip_end: string
   description: string
+  agent_report_limit: string
 }
 
 const EMPTY_FORM: FormState = {
@@ -43,6 +44,7 @@ const EMPTY_FORM: FormState = {
   ip_start: '',
   ip_end: '',
   description: '',
+  agent_report_limit: '',
 }
 
 type SegmentSortKey = 'ip_start' | 'name' | 'total' | 'used' | 'free'
@@ -110,6 +112,7 @@ export default function Segments() {
       ip_start: seg.ip_start,
       ip_end: seg.ip_end,
       description: seg.description ?? '',
+      agent_report_limit: seg.agent_report_limit?.toString() ?? '',
     })
     setModalOpen(true)
   }
@@ -117,6 +120,11 @@ export default function Segments() {
   async function handleSave() {
     if (!form.name.trim()) { toast.error(t('please_enter_segment_name')); return }
     if (!form.ip_start.trim() || !form.ip_end.trim()) { toast.error(t('please_enter_ip_range')); return }
+    const agentLimit = form.agent_report_limit.trim() ? Number(form.agent_report_limit) : null
+    if (agentLimit !== null && (!Number.isInteger(agentLimit) || agentLimit < 1 || agentLimit > 200)) {
+      toast.error(t('agent_range_error', { min: 1, max: 200 }))
+      return
+    }
 
     setSaving(true)
     try {
@@ -126,6 +134,7 @@ export default function Segments() {
         ip_start: form.ip_start.trim(),
         ip_end: form.ip_end.trim(),
         description: form.description.trim() || undefined,
+        agent_report_limit: agentLimit,
       }
       if (editSegment) {
         const updated = await segmentsApi.update(editSegment.id, data)
@@ -315,6 +324,16 @@ export default function Segments() {
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
             />
           </div>
+
+          <Input
+            label={t('segment_agent_limit')}
+            hint={t('segment_agent_limit_hint')}
+            type="number"
+            min={1}
+            max={200}
+            value={form.agent_report_limit}
+            onChange={(e) => setForm((f) => ({ ...f, agent_report_limit: e.target.value }))}
+          />
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setModalOpen(false)}>{t('cancel')}</Button>

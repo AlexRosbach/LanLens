@@ -268,6 +268,7 @@ Maintainers can validate both supported platforms with `docker buildx bake`. See
 - [Applications and i-doit catalog](docs/software-inventory.md): grouping, catalog membership, assignment status and filters
 - [i-doit HTTPS and matching](docs/idoit-https-and-matching.md): certificate verification, existing entries and application matching
 - [Patch history](docs/patch-history.md): Linux and Windows update history, i-doit logbook and custom category fields
+- [Staggered agent reports](docs/agent-reporting.md): limits, queue and retries for many servers
 - [Linux Agent](docs/linux-agent.md), [Windows Agent certificate trust](docs/windows-agent-certificate-trust.md) and [central agent updates](docs/agent-updates.md): installation, management, updates and recovery
 - [VMware vSphere / ESXi discovery](docs/vsphere-discovery.md): vCenter and standalone ESXi, disks, custom attributes, tag categories and SYSID
 - [Custom Dashboards](docs/custom-dashboards.md): saved device filters, columns and API access

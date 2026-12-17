@@ -45,6 +45,28 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Upgrade note: agents pick up the new collector with their next update. The
   database migration adds `idoit_device_sync.patch_logbook_state`.
 
+### New: Staggered agent reports and gradual agent updates
+
+- Agents keep their schedule, but ask LanLens before collecting inventory.
+  LanLens lets a limited number report at the same time, overall and per
+  segment, and tells every other agent when to ask again. The queue survives a
+  LanLens restart.
+- **Settings → Agents** contains the limits, the random start delay, the slot
+  lifetime and the retry limit, together with an estimate of how long a full
+  round takes. A segment can have its own limit, for example 1 for a site
+  behind a slow VPN link.
+- A failed report is repeated the same day with increasing delays. Previously
+  an agent with a fixed time only tried again on its next scheduled day.
+- Update all outdated agents from **Settings → Agents**, gradually and
+  optionally starting with a small test group. Each request, download,
+  installation, failure and rollback is recorded in the change history of the
+  device.
+- Upgrade note: agents need the version included here to take part in the
+  queue. Older agents keep reporting directly at their scheduled time and are
+  marked as not queue-capable. New agents also work with older LanLens servers.
+- The database migration adds the table `agent_report_slots`, the column
+  `segments.agent_report_limit` and five columns in `windows_agents`.
+
 ### Fixed: QNAP host discovery on `br0`
 
 - Detect a QNAP/QTS host on its LAN-facing `br0` bridge when that bridge owns

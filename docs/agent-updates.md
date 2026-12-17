@@ -17,8 +17,8 @@ token is needed for an active registration.
 5. Check the final result and installed build. The agent service restarts during
    installation; device inventory, enrollment identity and schedule are retained.
 
-Each request targets one device and one exact package digest. There is no
-automatic fleet-wide rollout. Repeated clicks while an update is active return
+Each request targets one device and one exact package digest. LanLens never
+starts updates on its own. Repeated clicks while an update is active return
 the same request. The update button is unavailable for revoked registrations.
 Use **Device → Deep Scan → Disable agent** to revoke one Windows or Linux agent
 without deleting its inventory or disabling other agents that share a reusable
@@ -27,6 +27,32 @@ agent authentication; it does not remotely uninstall the local service or cancel
 work already downloaded and running. Re-enrollment requires a new installation
 token. Revoke a potentially exposed shared token separately to block new devices.
 The existing read-only API token cannot submit update requests.
+
+### Updating many agents
+
+**Settings → Agents → Update agents** requests the update for all outdated
+agents. LanLens hands it out gradually: the next agent receives its update once
+another one has finished.
+
+1. Enter a small **Number of agents** first, for example 5, and choose **Update
+   outdated agents**.
+2. Select **Update in progress** or **Update failed** in the list below to see
+   the version, step and reason for each device.
+3. If the test group works, leave the number empty and start the rest.
+
+**Simultaneous updates** (default 10) limits how many agents download and
+install at the same time. An agent that received its request but does not start
+within 10 minutes, or does not finish within 30 minutes, no longer holds back
+the others. **Stop rollout** withdraws all requests that no agent has received
+yet; updates already started will finish. Agents whose last attempt at the same
+version failed are skipped until you choose **Include failed updates**.
+
+### Tracing an update
+
+The device keeps every step in its change history (event `agent_update`): who
+requested the update, the previous and the target version, download,
+installation, success, failure with its reason, and a restored previous
+version. The agent row itself only shows the most recent request.
 
 ### Enabling this on an older agent
 
@@ -45,6 +71,7 @@ button that the older service cannot execute.
 | Downloading | The agent is fetching and verifying the fixed package files. |
 | Installing | The replacement is being installed and the service restarted. |
 | Up to date / succeeded | The endpoint confirmed the requested package, or an inventory report arrived from that exact package. |
+| Cancelled | The rollout was stopped before the agent received the request. |
 | Update failed | Download, validation or installation failed. Inspect the displayed reason and local logs. |
 | Previous version restored | The replacement did not become usable and the updater restored the old installation. |
 
