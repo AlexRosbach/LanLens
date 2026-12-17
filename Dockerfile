@@ -49,7 +49,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
   && pip install --no-cache-dir --upgrade pip 'setuptools>=78.1.1' \
   && pip install --no-cache-dir -r /tmp/requirements.txt \
   && python -m pip check \
-  && python -c "import psycopg_binary, pymysql" \
+  && python -c "import psycopg, pymysql; assert psycopg.pq.__impl__ == 'binary'" \
   && python -m pip uninstall -y pip \
   && rm -rf "$(python -c "import sysconfig; print(sysconfig.get_path('stdlib'))")/ensurepip" \
   && apt-get purge -y --auto-remove gcc python3-dev \

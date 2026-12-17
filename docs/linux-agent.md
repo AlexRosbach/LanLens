@@ -92,6 +92,11 @@ verification for a new server unless the settings wizard explicitly enables the
 untrusted-certificate exception; install the new server's CA in the operating
 system trust store whenever possible.
 
+Before collecting, the agent asks LanLens whether it may start. While it waits,
+`lanlens-agent status` shows the position in the queue next to **Next sync**; the
+service state stays `idle`. A failed report is repeated the same day. See
+[Staggered agent reports](agent-reporting.md).
+
 Manual and scheduled inventory share one worker. A request during a scan joins
 that work instead of creating an overlapping scan; a request immediately after
 a report waits for the server's reporting limit. Inspect status or use

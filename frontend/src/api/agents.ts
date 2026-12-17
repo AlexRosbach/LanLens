@@ -50,6 +50,7 @@ export interface AgentOverviewItem {
   segment_name: string | null
   state: AgentReportState
   position: number | null
+  expected_seconds?: number | null
   last_report_at: string | null
   last_report_seconds: number | null
   slot_capable: boolean
@@ -65,6 +66,7 @@ export interface AgentOverviewItem {
 
 export interface AgentOverview {
   agents: number
+  expected_end_seconds?: number | null
   average_report_seconds: number
   average_measured: boolean
   counts: { running: number; waiting: number; failed: number; not_capable: number }

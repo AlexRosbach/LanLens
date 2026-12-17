@@ -228,6 +228,7 @@ export default function AgentFleetSettings() {
           <>
             <p className="mb-3 text-sm text-text-muted" data-testid="agent-counts">
               {t('agent_counts', { agents: overview.agents, running: overview.counts.running, waiting: overview.counts.waiting, failed: overview.counts.failed })}
+              {overview.expected_end_seconds != null && ` · ${t('agent_expected_end', { duration: formatDuration(overview.expected_end_seconds) })}`}
             </p>
             {overview.counts.not_capable > 0 && <p className="mb-3 text-xs text-warning">{t('agent_not_capable_hint', { count: overview.counts.not_capable })}</p>}
             <div className="mb-4 overflow-x-auto">
@@ -266,7 +267,7 @@ export default function AgentFleetSettings() {
                     <tr key={item.device_id} className="align-top">
                       <td className="px-2 py-2"><Link className="font-medium text-primary hover:underline" to={`/devices/${item.device_id}`}>{item.name}</Link></td>
                       <td className="px-2 py-2">{item.segment_name ?? t('agent_unassigned')}</td>
-                      <td className="px-2 py-2">{stateLabel(item)}{!item.slot_capable && <p className="mt-1 text-text-subtle">{t('agent_view_not_capable')}</p>}</td>
+                      <td className="px-2 py-2">{stateLabel(item)}{item.expected_seconds != null && <p className="mt-1 text-text-subtle">{t('agent_expected_start', { duration: formatDuration(item.expected_seconds) })}</p>}{!item.slot_capable && <p className="mt-1 text-text-subtle">{t('agent_view_not_capable')}</p>}</td>
                       <td className="px-2 py-2">{item.last_report_at ? formatRelativeTime(item.last_report_at, lang) : '—'}{item.last_report_seconds ? ` · ${item.last_report_seconds} s` : ''}</td>
                       <td className="px-2 py-2">{item.version ?? '—'}{item.build ? <p className="text-text-subtle">{item.build}</p> : null}</td>
                       <td className="px-2 py-2">{updateLabel(item)}</td>

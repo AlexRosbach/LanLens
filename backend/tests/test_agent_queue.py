@@ -98,6 +98,7 @@ def test_http_slot_is_freed_by_the_accepted_report_and_shown_in_the_overview(api
     assert view["counts"] == {"running": 1, "waiting": 1, "failed": 0, "not_capable": 0}
     assert [(item["name"], item["state"], item["position"]) for item in view["items"]] == [("server-1", "running", None), ("server-2", "waiting", 1)]
     assert view["average_measured"] is False
+    assert view["items"][1]["expected_seconds"] == 30 and view["expected_end_seconds"] == 90
     assert report(client, 1).status_code == 200
     assert client.post("/api/agents/report-slot", headers=auth(2), json={}).json()["decision"] == "go"
     with sessions() as db:

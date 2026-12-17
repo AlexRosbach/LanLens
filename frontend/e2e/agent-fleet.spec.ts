@@ -15,7 +15,7 @@ const overview = {
     { segment_id: 1, name: 'Data center', own_limit: 40, agents: 1990, running: 4, waiting: 1986, reports_per_second: 1990 / 86400 },
     { segment_id: null, name: null, own_limit: null, agents: 10, running: 0, waiting: 10, reports_per_second: 10 / 86400 },
   ],
-  items: [item, { ...item, device_id: 2, name: 'app-02', state: 'waiting', position: 1 },
+  items: [item, { ...item, device_id: 2, name: 'app-02', state: 'waiting', position: 1, expected_seconds: 720 },
     { ...item, device_id: 3, name: 'app-03', state: 'idle', update_status: 'rolled_back', update_error: 'restart_failed', update_target: '1.7.1' }],
   item_total: 2000,
 }
@@ -59,6 +59,7 @@ test('agent limits, queue status and gradual updates are managed in the settings
 
   const table = page.getByTestId('agent-table')
   await expect(table.getByRole('row', { name: /app-02/ })).toContainText('Waiting · #1')
+  await expect(table.getByRole('row', { name: /app-02/ })).toContainText('starts in about 12 min')
   await expect(table.getByRole('row', { name: /app-03/ })).toContainText('restart failed')
   await page.getByLabel('Show', { exact: true }).selectOption('update_failed')
   await expect.poll(() => views.at(-1)).toBe('update_failed')

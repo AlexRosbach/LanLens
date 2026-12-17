@@ -354,7 +354,14 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     running = Counter(slot.segment_id for slot in slots.values() if slot.state == "running")
     present = [slot for slot in slots.values() if slot.state == "waiting" and slot.next_poll_at is not None
                and slot.next_poll_at >= now - timedelta(seconds=STALE_SECONDS)]
-    positions = {row.agent_row_id: index for index, row in enumerate(order_queue(present, running), start=1)}
+    positions: dict[int, int] = {}
+    expected: dict[int, int] = {}  # estimated seconds until the report starts
+    ahead = Counter()
+    for index, row in enumerate(order_queue(present, running), start=1):
+        ahead[row.segment_id] += 1
+        rounds = max(math.ceil(index / settings.max_overall),
+                     math.ceil(ahead[row.segment_id] / locations.limit(row.segment_id, settings)))
+        positions[row.agent_row_id], expected[row.agent_row_id] = index, round((rounds - 0.5) * average)
 
     per_location: dict[Optional[int], dict[str, Any]] = {}
     counts, updates, versions = Counter(), Counter(), Counter()
@@ -401,7 +408,8 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
             items.append({
                 "device_id": agent.device_id, "name": agent.label or agent.hostname or agent.ip_address or agent.mac_address,
                 "platform": agent.platform, "segment_id": segment_id, "segment_name": locations.names[segment_id],
-                "state": report_state, "position": positions.get(agent.id), "reason": slot.reason if slot is not None else None,
+                "state": report_state, "position": positions.get(agent.id),
+                "expected_seconds": expected.get(agent.id), "reason": slot.reason if slot is not None else None,
                 "since": (slot.granted_at if slot.state == "running" else slot.requested_at) if slot is not None else None,
                 "last_report_at": agent.last_seen_at, "last_report_seconds": agent.last_report_seconds,
                 "last_result": agent.last_slot_result, "last_result_at": agent.last_slot_result_at,
@@ -413,7 +421,8 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     order = {"running": 0, "waiting": 1, "failed": 2, "idle": 3}
     items.sort(key=lambda item: (order[item["state"]], item["position"] or 0, (item["name"] or "").lower()))
     return {
-        "agents": len(rows), "average_report_seconds": average, "average_measured": measured,
+        "agents": len(rows), "expected_end_seconds": max(expected.values()) + average if expected else None,
+        "average_report_seconds": average, "average_measured": measured,
         "counts": {key: counts[key] for key in ("running", "waiting", "failed", "not_capable")},
         "updates": {key: updates[key] for key in ("outdated", "manual", "queued", "downloading", "installing",
                                                   "succeeded", "failed", "rolled_back")},
