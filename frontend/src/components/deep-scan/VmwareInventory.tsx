@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { vsphereApi, type VsphereConfig, type VsphereInventory, type VsphereItem, type VsphereKind } from '../../api/vsphere'
 import { useI18n, type TranslationKey } from '../../i18n'
+import { systemName, vmwareHardware } from '../../utils/vmwareHardware'
 import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import { buttonLink, Cell, deepScanLink, Empty, Icon, linkClass, LoadError, Pager, SearchField, SelectField, Table } from '../ui/kit'
@@ -16,7 +17,7 @@ const STATUS: Record<string, [TranslationKey, 'success' | 'primary' | 'warning' 
 const COLUMNS: [string, TranslationKey][] = [
   ['host_id', 'vsphere_host'], ['cluster_id', 'vsphere_cluster'], ['power_state', 'ds_vm_power'], ['ips', 'vsphere_ips'], ['equipment', 'ds_vm_equipment'],
   ['guest_os', 'vsphere_guest_os'], ['datacenter_id', 'vsphere_datacenter'], ['macs', 'vsphere_macs'], ['tags', 'vsphere_tags'], ['disks', 'vsphere_disks'],
-  ['instance_uuid', 'vsphere_instance_uuid'], ['bios_uuid', 'vsphere_bios_uuid'],
+  ['instance_uuid', 'vsphere_instance_uuid'], ['bios_uuid', 'vsphere_bios_uuid'], ['hardware', 'vh_system'],
 ]
 const VM_ONLY = ['macs', 'ips', 'guest_os', 'instance_uuid', 'bios_uuid', 'disks', 'tags', 'host_id']
 
@@ -57,7 +58,7 @@ export default function VmwareInventory({ config, revision }: { config: VsphereC
   const kindNames: Record<VsphereKind, string> = { vm: t('ds_vm_kind_vm'), host: t('ds_vm_kind_host'), cluster: t('ds_vm_kind_cluster'), datacenter: t('ds_vm_kind_datacenter'), network: t('ds_vm_kind_network') }
   const filter = (apply: () => void) => { apply(); setPage(1) }
   const visible = (key: string) => key === 'equipment' ? ['cpu_count', 'memory_size_mib'].some((item) => config.visible_fields.includes(item)) : config.visible_fields.includes(key)
-  const columns = COLUMNS.filter(([key]) => visible(key) && (kind === 'vm' || !VM_ONLY.includes(key))
+  const columns = COLUMNS.filter(([key]) => visible(key) && (kind === 'vm' ? key !== 'hardware' : !VM_ONLY.includes(key))
     && (kind === 'vm' || inventory.items.some((item) => text(item, key) !== '–')))
   const attributes = kind === 'vm' ? Object.entries(config.attribute_mappings) : []
   const statuses = Object.keys(inventory.statuses ?? {})
@@ -67,10 +68,14 @@ export default function VmwareInventory({ config, revision }: { config: VsphereC
     if (key === 'equipment') {
       const { cpu_count: cpu, memory_size_mib: memory } = item.metadata
       const parts = [
-        config.visible_fields.includes('cpu_count') && typeof cpu === 'number' && `${cpu} ${kind === 'vm' ? 'vCPU' : 'CPU'}`,
+        config.visible_fields.includes('cpu_count') && typeof cpu === 'number' && `${kind === 'vm' ? `${cpu} vCPU` : t('vh_cores', { count: cpu })}`,
         config.visible_fields.includes('memory_size_mib') && typeof memory === 'number' && `${(memory / 1024).toLocaleString(lang, { maximumFractionDigits: 1 })} GB`,
       ].filter(Boolean)
       return parts.join(', ') || '–'
+    }
+    if (key === 'hardware') {
+      const hardware = vmwareHardware(item.metadata)
+      return [systemName(hardware), hardware.serial, hardware.os_version].filter(Boolean).join('\n') || '–'
     }
     if (value === null || value === undefined || value === '') return '–'
     if (key === 'power_state') {

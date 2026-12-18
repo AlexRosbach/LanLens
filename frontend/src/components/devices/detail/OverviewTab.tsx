@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { devicesApi, type Device, type DevicePingSample } from '../../../api/devices'
 import { useI18n } from '../../../i18n'
 import { useUiSettingsStore } from '../../../store/uiSettingsStore'
+import { hostProcessor, systemName, vmwareHardware } from '../../../utils/vmwareHardware'
 import { formatDayTime, formatMac, formatRelativeTime } from '../../../utils/formatters'
 import { extractCompact } from '../../deep-scan/FindingsGrid'
 import Badge from '../../ui/Badge'
@@ -43,7 +44,12 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
   if (update) notices.push({ key: 'update', level: 'warning', title: t('dv_note_update'), hint: t('dv_note_update_hint', { installed: update.installed_version ?? '–', available: update.available_version ?? '–' }), action: t('dv_note_update_open'), tab: 'sources' })
 
   // VMware first, then whatever an agent or scan reported; nothing is guessed.
-  const hardware = scan.preferredHardware[0]?.fields ?? {}
+  const observed = scan.preferredHardware[0]
+  const hardware = observed?.fields ?? {}
+  const facts = vmwareHardware(hardware)
+  const host = observed?.kind === 'host'
+  const cores = typeof hardware.cpu_count === 'number' ? hardware.cpu_count : null
+  const vcpu = cores !== null && `${cores} vCPU${facts.cpu_sockets && facts.cores_per_socket ? ` (${facts.cpu_sockets} × ${t('vh_cores', { count: facts.cores_per_socket })})` : ''}`
   const finding = (...keys: string[]) => {
     const newest = scan.findings.filter((item) => keys.includes(item.key)).sort((first, second) => second.observed_at.localeCompare(first.observed_at))[0]
     return newest ? extractCompact(newest, t) : null
@@ -52,8 +58,9 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
   const disks = Array.isArray(hardware.disks) ? hardware.disks as { capacity_bytes: number }[] : []
   const total = disks.reduce((sum, disk) => sum + disk.capacity_bytes, 0)
   const system = ([
-    [t('os_info'), device.os_info || finding('release', 'operating_system')], [t('kernel_version'), device.kernel_version],
-    [t('dv_processor'), [finding('processor', 'cpu'), typeof hardware.cpu_count === 'number' && `${hardware.cpu_count} vCPU`].filter(Boolean).join(', ')],
+    [t('os_info'), device.os_info || finding('release', 'operating_system') || facts.os_version], [t('kernel_version'), device.kernel_version],
+    [t('vh_system'), host ? systemName(facts) : null], [t('vh_serial'), host ? facts.serial : null],
+    [t('dv_processor'), [host && facts.cpu_model ? hostProcessor(facts) : finding('processor', 'cpu'), host ? cores !== null && t('vh_cores', { count: cores }) : vcpu].filter(Boolean).join(', ')],
     [t('dv_memory'), typeof hardware.memory_size_mib === 'number' ? size(hardware.memory_size_mib * 1024 ** 2) : finding('physical_memory', 'memory')],
     [t('dv_disks'), disks.length ? t(disks.length === 1 ? 'dv_one_disk' : 'dv_disks_total', { count: disks.length, size: size(total) }) : finding('disk_drives', 'disks')],
     [t('finding_uptime'), finding('uptime')],

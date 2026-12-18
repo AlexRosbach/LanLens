@@ -4,10 +4,10 @@ import type { VsphereDeviceObservation } from '../api/devices'
 const positiveNumber = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/** Only a current, unambiguous VM can supply preferred hardware values. */
+/** Only a current, unambiguous VM or ESXi host can supply preferred hardware values. */
 export function preferredVmwareHardware(observations: VsphereDeviceObservation[]): VsphereDeviceObservation[] {
   const current = observations.filter(row => ['existing', 'created'].includes(row.match_status))
-  if (current.length !== 1 || current[0].kind !== 'vm') return []
+  if (current.length !== 1 || !['vm', 'host'].includes(current[0].kind)) return []
   const row = current[0]
   const fields: Record<string, unknown> = {}
   for (const key of ['cpu_count', 'memory_size_mib']) {
@@ -19,6 +19,7 @@ export function preferredVmwareHardware(observations: VsphereDeviceObservation[]
     && new Set(disks.map(disk => disk.disk_id)).size === disks.length) {
     fields.disks = disks
   }
+  if (record(row.fields.hardware) && Object.keys(row.fields.hardware).length > 0) fields.hardware = row.fields.hardware
   return Object.keys(fields).length ? [{ ...row, fields, custom_fields: [] }] : []
 }
 
@@ -45,7 +46,8 @@ function hasValue(value: unknown): boolean {
  */
 export function hardwareFallbackFindings(findings: DeepScanFinding[], preferred: VsphereDeviceObservation[]): DeepScanFinding[] {
   const fields = preferred[0]?.fields
-  if (!fields) return findings
+  // What a collector finds on a physical host is the same hardware in more detail.
+  if (!fields || preferred[0].kind === 'host') return findings
   const cpu = positiveNumber(fields.cpu_count)
   const memory = positiveNumber(fields.memory_size_mib)
   const disks = Array.isArray(fields.disks) && fields.disks.length > 0

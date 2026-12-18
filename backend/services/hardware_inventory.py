@@ -90,9 +90,21 @@ def _memory_summary(hardware):
     return f"{sum(sizes) / 1024 ** 3:g} GiB RAM" if sizes else ""
 
 
+def _host_summary(host):
+    facts = host.get("hardware") or {}
+    sockets, cores, memory = facts.get("cpu_sockets"), host.get("cpu_count"), host.get("memory_size_mib")
+    model = str(facts.get("cpu_model") or "").replace("(R)", "").replace("(TM)", "").split(" @ ")[0].strip()[:60]
+    parts = [" ".join(filter(None, (facts.get("vendor"), facts.get("model"))))[:80],
+             (f"{sockets} × {model}" if sockets and model else model) + (f" ({cores} cores)" if model and cores else f"{cores} cores" if cores else ""),
+             f"{memory / 1024:g} GiB RAM" if memory else ""]
+    return "VMware: " + " · ".join(part for part in parts if part) if any(parts) else None
+
+
 def hardware_summary(guest=None, vmware=None):
     """VMware wins per available field, independently of scan arrival order."""
     guest, vmware = guest or {}, vmware or {}
+    if vmware.get("host"):
+        return _host_summary(vmware["host"])
     preferred, fallback = [], []
     if vmware.get("cpu_count"):
         preferred.append(f"{vmware['cpu_count']} vCPU")

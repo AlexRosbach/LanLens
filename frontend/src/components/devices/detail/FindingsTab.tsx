@@ -18,7 +18,7 @@ const GROUPS = {
   software: [['software', 'dv_applications'], ['container', 'tab_containers'], ['service', 'tab_services'], ['audit', 'tab_audit']],
 } as const satisfies Record<string, readonly (readonly [string, TranslationKey])[]>
 
-const HARDWARE_FIELDS = ['cpu_count', 'memory_size_mib', 'disks']
+const HARDWARE_FIELDS = ['cpu_count', 'memory_size_mib', 'disks', 'hardware']
 
 /** Hardware and system, or software, as reported by each source. */
 export default function FindingsTab({ kind, scan, device }: { kind: keyof typeof GROUPS; scan: DeviceScan; device: Device }) {

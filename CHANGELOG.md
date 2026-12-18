@@ -133,6 +133,21 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   CMDB → i-doit → Duplicate certificates in i-doit**. The search lists them
   first; the oldest entry stays, and manual entries are never touched.
 
+### Fixed and extended: Hardware from VMware
+
+- Memory and guest operating system of VMs are read from vCenter 7 and 8 again.
+  LanLens looked for another spelling of these two fields.
+- VMs: CPU sockets and cores, network adapters with type and network, storage
+  controllers, firmware, Secure Boot, vTPM, hardware version, VMware Tools
+  version, passed-through devices and thin or thick disks.
+- ESXi hosts: manufacturer, model, serial number, processors, memory, BIOS,
+  ESXi version, network adapters and local disks. Previously LanLens read no
+  hardware of hosts at all.
+- Hosts are also linked to a device through their management adapter when the
+  name in vCenter differs from the host name in LanLens.
+- The values appear on the device page, in the VMware inventory, in the REST API
+  and in the i-doit export. Seven new VMware fields can be mapped to i-doit.
+
 ### Fixed: Application matching
 
 - `7-Zip 26.01 (x64 edition)` and titles with a language such as `(x64 de)` match

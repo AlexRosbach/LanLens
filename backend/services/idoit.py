@@ -1127,6 +1127,28 @@ _VIRTUAL_PLATFORM = re.compile(
     r"|\bvirtual (?:machine|platform)\b|\bhvm domu\b|\bstandard pc \(|\bgoogle compute engine\b", re.IGNORECASE)
 
 
+def _with_esxi_hardware(hw: dict[str, str], esxi: dict[str, Any]) -> dict[str, str]:
+    """Add what vCenter knows about a physical host, in the form collectors use.
+
+    Only for facts no collector reported: an agent or scan on the host itself
+    also sees memory modules and is more detailed.
+    """
+    facts, result = esxi.get("hardware") or {}, dict(hw)
+    if not (hw.get("computer_system") or hw.get("model")) and (facts.get("vendor") or facts.get("model")):
+        result["computer_system"] = json.dumps({"Manufacturer": facts.get("vendor"), "Model": facts.get("model")})
+    if not (hw.get("bios") or hw.get("serial")) and facts.get("serial"):
+        result["bios"] = json.dumps({"SerialNumber": facts["serial"], "SMBIOSBIOSVersion": facts.get("bios_version")})
+    if not (hw.get("cpu") or hw.get("processor")) and facts.get("cpu_model"):
+        sockets, cores, threads = facts.get("cpu_sockets"), esxi.get("cpu_count"), facts.get("cpu_threads")
+        per_socket = lambda value: value // sockets if sockets and value and value % sockets == 0 else None
+        result["processor"] = json.dumps({key: value for key, value in {
+            "Name": facts["cpu_model"], "NumberOfCores": per_socket(cores), "NumberOfLogicalProcessors": per_socket(threads),
+            "MaxClockSpeed": facts.get("cpu_mhz")}.items() if value})
+    if not (hw.get("memory") or hw.get("physical_memory")) and esxi.get("memory_size_mib"):
+        result["memory"] = f'{esxi["memory_size_mib"] / 1024:.2f} GiB'
+    return result
+
+
 def _is_virtual_machine(hw: dict[str, str], vmware: dict[str, Any]) -> bool:
     """Decide from the VMware link or the machine's own firmware, never from
     the network vendor: a physical ESXi host also uses VMware MAC addresses."""
@@ -1957,15 +1979,23 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     hw = _latest_hardware_findings(db, device)
     findings = _latest_findings(db, device)
     vmware = vmware_hardware_inventory(db, [device.id])[1].get(device.id, {}) if db is not None and device.id else {}
+    # An ESXi host is a physical machine that vCenter describes; everything
+    # below that depends on ``vmware`` applies to virtual machines.
+    esxi = vmware.get("host") or {}
+    if esxi:
+        vmware = {}
+        hw = _with_esxi_hardware(hw, esxi)
     model = _hardware_field_text(hw.get("computer_system"), ("Model", "model")) or hw.get("model") or _first_finding_text(findings, [("hardware", "model")], 500)
     serial = _hardware_field_text(hw.get("bios"), ("SerialNumber", "serial", "Serial")) or hw.get("serial") or _first_finding_text(findings, [("hardware", "serial")], 500)
     vendor = device.vendor_override or _hardware_field_text(hw.get("computer_system"), ("Manufacturer", "manufacturer"), 255) or hw.get("vendor") or _first_finding_text(findings, [("hardware", "vendor")], 255) or device.effective_vendor
     # An OS assignment must use a documented operating-system value. A kernel
     # release is supplementary metadata, not an OS object title, and JSON must
     # remain intact until _os_assigned_version extracts its display fields.
-    os_info = device.os_info or _first_documented_os_value(findings)
+    os_info = device.os_info or _first_documented_os_value(findings) or esxi.get("hardware", {}).get("os_version")
     cpu_raw = hw.get("cpu") or hw.get("processor") or _first_finding_text(findings, [("hardware", "cpu"), ("hardware", "processor")], 1500)
     cpu_details = _cpu_details(cpu_raw)
+    if cpu_details and (sockets := esxi.get("hardware", {}).get("cpu_sockets")):
+        cpu_details["description"] = f'{cpu_details.get("description", "")}\nProcessors: {sockets}\nTotal cores: {esxi.get("cpu_count", "unknown")}'.strip()[:1000]
     if vmware.get("cpu_count"):
         count = vmware["cpu_count"]
         cpu_details.setdefault("title", VMWARE_CPU_TITLE)
@@ -1975,6 +2005,9 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         description = [line for line in cpu_details.get("description", "").splitlines()
                        if not line.startswith(("Cores:", "Logical processors:", "Socket:"))]
         description.append(f"Virtual CPUs: {count} (VMware)")
+        topology = vmware.get("hardware") or {}
+        if topology.get("cpu_sockets") and topology.get("cores_per_socket"):
+            description.append(f'Virtual sockets: {topology["cpu_sockets"]}, cores per socket: {topology["cores_per_socket"]}')
         description.insert(0, VMWARE_CPU_SOURCE)
         cpu_details["description"] = "\n".join(description)[:1000]
     memory_modules = _memory_entries(hw.get("physical_memory")) if hw.get("physical_memory") else []
@@ -1996,6 +2029,9 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         # disk index they correspond to, or reuse a VMDK UUID as a disk serial.
         disks = [{"Model": disk.get("label") or "Virtual disk", "Size": disk["capacity_bytes"],
                   "DeviceID": f"VMware disk {disk['disk_id']}"} for disk in vmware["disks"]]
+    elif esxi.get("disks") and not disks:
+        disks = [{"Model": disk.get("label") or "Disk", "Size": disk["capacity_bytes"], "SerialNumber": disk.get("serial"),
+                  "DeviceID": disk["disk_id"]} for disk in esxi["disks"]]
     containers = _container_entries([
         entry["value"] for key in ("docker_containers", "podman_containers", "k3s_pods")
         if isinstance(entry := findings.get("container", {}).get(key), dict) and entry.get("value")
@@ -2045,7 +2081,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "licenses": licenses,
         "relationships": _relationships_summary(db, device),
         "lanlens_inventory": _lanlens_inventory_summary(device, findings, db),
-        "hardware_summary": hardware_summary(hw, vmware) if vmware else _hardware_summary(hw),
+        "hardware_summary": hardware_summary(hw, {"host": esxi} if esxi else vmware) if vmware or esxi else _hardware_summary(hw),
         **idoit_patch_values(patch_history),
     }
     if IDOIT_VSPHERE_FIELDS.intersection(_mapping_fields(config)):

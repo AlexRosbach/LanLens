@@ -116,6 +116,30 @@ class HardwareSourcePriorityTests(unittest.TestCase):
                     self.db.delete(other)
                     self.db.commit()
 
+    def test_esxi_host_hardware_fills_gaps_and_is_not_a_virtual_machine(self):
+        self.device.vendor_override = None
+        self.device.os_info = None
+        self.vm.kind = "host"
+        self.connection.visible_fields_json = json.dumps(["cpu_count", "memory_size_mib", "disks"])  # saved by an earlier version
+        self.vm.metadata_json = json.dumps({"cpu_count": 64, "memory_size_mib": 524288,
+            "disks": [{"disk_id": "naa.5000", "label": "SSD", "capacity_bytes": 960 * 10 ** 9, "serial": "D-1"}],
+            "hardware": {"vendor": "Example Inc.", "model": "Server 750", "serial": "SN-1", "cpu_model": "Example(R) CPU 6338 @ 2.00GHz",
+                         "cpu_sockets": 2, "cpu_threads": 128, "cpu_mhz": 2000, "os_version": "VMware ESXi 8.0.3"}})
+        self.db.commit()
+        self.assert_api_summary("VMware: Example Inc. Server 750 · 2 × Example CPU 6338 (64 cores) · 512 GiB RAM")
+        payload = device_payload(self.device, get_config(self.db), self.db)
+        fields = payload["fields"]
+        self.assertNotIn("virtualMachine", payload)
+        self.assertEqual((fields["C__CATG__CPU.cores"], fields["C__CATG__CPU.frequency"]), (32, 2))
+        self.assertIn("Processors: 2\nTotal cores: 64", fields["C__CATG__CPU.description"])
+        self.assertEqual(fields["C__CATG__MEMORY.title"], [{"quantity": 1, "title": "System memory", "capacity": 512, "unit": 3}])
+        self.assertEqual(fields["C__CATG__DRIVE.title"][0]["serial"], "D-1")
+        self.assertEqual(payload["operatingSystem"], {"title": "VMware ESXi 8.0.3", "assigned_version": "8.0.3"})
+        self.assertTrue({"Server 750", "SN-1", "Example Inc."} <= {str(value) for value in fields.values()})
+        self.guest_report(self.now)
+        fields = device_payload(self.device, get_config(self.db), self.db)["fields"]
+        self.assertTrue({"Guest model", "Guest serial"} <= {str(value) for value in fields.values()})
+
     def test_malformed_or_partial_disk_snapshot_cannot_replace_guest_disks(self):
         self.guest_report(self.now)
         for data in ({"cpu_count": True, "memory_size_mib": -1},

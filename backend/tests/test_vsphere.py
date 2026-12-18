@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from backend.database import Base
-from backend.models import Device, DeviceHostRelationship, VsphereConnection, VsphereInventoryObject, Setting
+from backend.models import Device, DeviceChangeEvent, DeviceHostRelationship, VsphereConnection, VsphereInventoryObject, Setting
 from backend.services.vsphere import VsphereClient, VsphereError, reconcile_inventory, validate_endpoint, disk_inventory, idoit_vsphere_values, sysid_annotation, writeback_idoit_sysid
 
 
@@ -217,23 +217,48 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
                 if path.startswith("/api/vcenter/cluster"):
                     return [{"cluster":"domain-c1","name":"Cluster"}]
                 if path.startswith("/api/vcenter/vm?") or path == "/api/vcenter/vm":
-                    return [{"vm":"vm-1","name":"VM 1","power_state":"POWERED_OFF"}]
+                    # Notation of vCenter 7 and 8.
+                    return [{"vm":"vm-1","name":"VM 1","power_state":"POWERED_OFF","cpu_count":4,"memory_size_MiB":8192}]
                 if path == "/api/cis/tagging/tag-association?action=list-attached-tags-on-objects":
                     return [{"object_id": {"type": "VirtualMachine", "id": "vm-1"}, "tag_ids": []}]
                 if path.endswith("/guest/networking/interfaces"):
                     return None
                 if path == "/api/vcenter/vm/vm-1":
-                    return {"identity":{"instance_uuid":"11111111-2222-3333-4444-555555555555"},
-                            "nics":{"4000":{"mac_address":"00:50:56:12:34:56"}}}
+                    return {"identity":{"instance_uuid":"11111111-2222-3333-4444-555555555555"}, "guest_OS":"RHEL_9_64",
+                            "cpu":{"count":4,"cores_per_socket":2}, "boot":{"type":"EFI"}, "hardware":{"version":"VMX_19"},
+                            "nics":{"4000":{"label":"Network adapter 1","type":"VMXNET3","mac_address":"00:50:56:12:34:56",
+                                            "backing":{"type":"STANDARD_PORTGROUP","network":"network-1"}}}}
                 raise AssertionError(path)
             async def vi_login(self):
                 return True
 
             async def _vi_request(self, method, path, payload=None):
-                return {"hardware":{"device":[{"_typeName":"VirtualDisk","key":2000,"backing":{"uuid":"6000c290-1234-5678-9012-123456789abc"}}]}}, None
+                return {"hardware":{"device":[{"_typeName":"VirtualDisk","key":2000,"backing":{"uuid":"6000c290-1234-5678-9012-123456789abc","thinProvisioned":True}}]}}, None
+
+            async def soap_login(self):
+                self.soap_cookie = "example"
+
+            async def soap_logout(self):
+                self.soap_cookie = None
+
+            async def _soap_objects(self, properties, page_size=100):
+                if "VirtualMachine" in properties:
+                    return {("VirtualMachine", "vm-1"): {"config.guestFullName": "Example Linux 9 (64-bit)", "guest.toolsVersion": "12352"}}
+                if "config.storageDevice.scsiLun" in properties["HostSystem"]:
+                    return {("HostSystem", "host-1"): {"config.storageDevice.scsiLun": {"canonicalName": "naa.5000", "localDisk": "true",
+                            "model": "SSD", "capacity": {"block": "2097152", "blockSize": "512"}}}}
+                return {("HostSystem", "host-1"): {"summary.hardware": {"vendor": "Example Inc.", "model": "Server 750", "memorySize": "549755813888",
+                        "cpuModel": "Example CPU", "cpuMhz": "2000", "numCpuPkgs": "2", "numCpuCores": "64", "numCpuThreads": "128"},
+                        "hardware.systemInfo": {"serialNumber": "SN-1"}, "config.product": {"name": "VMware ESXi", "version": "8.0.3"}}}
 
         client = Client("https://vc.example.test","test","test")
         data, warnings = await client.collect()
+        self.assertEqual((data[1]["cpu_count"], data[1]["memory_size_mib"], data[1]["guest_os"]), (4, 8192, "Example Linux 9 (64-bit)"))
+        self.assertEqual(data[1]["hardware"], {"cpu_sockets": 2, "cores_per_socket": 2, "firmware": "EFI", "hardware_version": "vmx-19", "tools_version": "12.2.0",
+            "nics": [{"label": "Network adapter 1", "type": "VMXNET3", "mac": "00:50:56:12:34:56", "network": "Example network"}]})
+        self.assertEqual(data[1]["disks"][0]["provisioning"], "thin")
+        self.assertEqual((data[0]["cpu_count"], data[0]["memory_size_mib"], data[0]["disks"][0]["capacity_bytes"]), (64, 524288, 1073741824))
+        self.assertEqual((data[0]["hardware"]["serial"], data[0]["hardware"]["os_version"]), ("SN-1", "VMware ESXi 8.0.3"))
         self.assertIsNone(client.session)
         self.assertEqual(data[1]["macs"], ["00:50:56:12:34:56"])
         self.assertEqual(data[1]["ips"], [])
@@ -264,6 +289,31 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d.label,"Operator label")
         self.assertEqual(self.db.query(DeviceHostRelationship).count(),1)
         self.assertEqual(self.db.query(VsphereInventoryObject).count(),2)
+
+    def test_host_is_found_by_management_adapter_but_never_through_a_vm_address(self):
+        self.db.add_all([Device(mac_address="02:00:00:00:00:10", hostname="server-a"), Device(mac_address="02:00:00:00:00:20", ip_address="192.0.2.20"),
+                         Device(mac_address="02:00:00:00:00:30", hostname="nested")])
+        self.db.commit()
+        host = lambda number, **values: {"kind": "host", "external_id": f"host-{number}", "name": f"esx{number}.example.test", **values}
+        objects = [host(1, macs=["02:00:00:00:00:10"], ips=[]), host(2, macs=["02:00:00:00:00:99"], ips=["192.0.2.20"]), host(3, macs=["02:00:00:00:00:30"]),
+                   {"kind": "vm", "external_id": "vm-3", "name": "nested", "macs": ["02:00:00:00:00:30"], "ips": []}]
+        reconcile_inventory(self.db, 1, objects, datetime(2026, 12, 18))
+        rows = {row.external_id: row for row in self.db.query(VsphereInventoryObject)}
+        self.assertEqual({key: (row.match_status, self.db.get(Device, row.device_id).mac_address if row.device_id else None) for key, row in rows.items()}, {
+            "host-1": ("existing", "02:00:00:00:00:10"), "host-2": ("existing", "02:00:00:00:00:20"), "host-3": ("unmatched", None),
+            "vm-3": ("existing", "02:00:00:00:00:30")})
+
+    def test_values_read_for_the_first_time_are_not_reported_as_changes(self):
+        vm = {"kind": "vm", "external_id": "vm-1", "name": "vm", "instance_uuid": "11111111-2222-3333-4444-555555555555", "macs": ["00:50:56:12:34:56"],
+              "memory_size_mib": None, "disks": [{"disk_id": "2000", "capacity_bytes": 1}]}
+        reconcile_inventory(self.db, 1, [vm], datetime(2026, 12, 18))
+        before = self.db.query(DeviceChangeEvent).count()
+        vm = {**vm, "memory_size_mib": 4096, "hardware": {"firmware": "BIOS"}, "disks": [{"disk_id": "2000", "capacity_bytes": 1, "provisioning": "thin"}]}
+        reconcile_inventory(self.db, 1, [vm], datetime(2026, 12, 18, 1))
+        self.assertEqual(self.db.query(DeviceChangeEvent).count(), before)
+        reconcile_inventory(self.db, 1, [{**vm, "memory_size_mib": 8192, "hardware": {"firmware": "EFI"}}], datetime(2026, 12, 18, 2))
+        fields = [event.field_name for event in self.db.query(DeviceChangeEvent).order_by(DeviceChangeEvent.id)][before:]
+        self.assertEqual(fields, ["vsphere_memory_size_mib", "vsphere_firmware"])
 
     def test_reconcile_ip_only_device_is_enriched(self):
         d = Device(mac_address="ip:existing", ip_address="192.0.2.5", hostname="guest.example.test")
@@ -547,6 +597,10 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             return f'<propSet><name>{name}</name><val {attributes}>{value}</val></propSet>'
         first = '<returnval><token>next-page</token><objects><obj type="HostSystem">ha-host</obj>' + \
             prop("name", "esxi.example.test") + prop("hardware.systemInfo.uuid", host_uuid) + \
+            prop("summary.hardware", '<vendor>Example Inc.</vendor><model>Server 750</model><memorySize>549755813888</memorySize>'
+                 '<cpuModel>Example CPU</cpuModel><numCpuPkgs>2</numCpuPkgs><numCpuCores>64</numCpuCores>', 'xsi:type="HostHardwareSummary"') + \
+            prop("config.network.vnic", '<HostVirtualNic><device>vmk0</device><spec><ip><ipAddress>192.0.2.10</ipAddress></ip>'
+                 '<mac>02:00:00:00:00:aa</mac></spec></HostVirtualNic>', 'xsi:type="ArrayOfHostVirtualNic"') + \
             prop("runtime.powerState", "poweredOn") + '</objects></returnval>'
         device_xml = ('<VirtualDevice xsi:type="VirtualVmxnet3"><key>4000</key><macAddress>00:50:56:12:34:56</macAddress></VirtualDevice>'
             '<VirtualDevice xsi:type="VirtualDisk"><key>2000</key><deviceInfo><label>Disk 1</label></deviceInfo>'
@@ -589,7 +643,11 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             objects, warnings = await client.collect()
             self.assertEqual(rest.await_count, 1)
         vm = next(item for item in objects if item["kind"] == "vm")
-        self.assertEqual(next(item for item in objects if item["kind"] == "host")["power_state"], "POWERED_ON")
+        host = next(item for item in objects if item["kind"] == "host")
+        self.assertEqual(host["power_state"], "POWERED_ON")
+        self.assertEqual((host["cpu_count"], host["memory_size_mib"], host["macs"], host["ips"]), (64, 524288, ["02:00:00:00:00:AA"], ["192.0.2.10"]))
+        self.assertEqual((host["hardware"]["model"], host["hardware"]["cpu_sockets"]), ("Server 750", 2))
+        self.assertEqual(vm["hardware"]["nics"], [{"type": "VMXNET3", "mac": "00:50:56:12:34:56"}])
         self.assertEqual(vm["power_state"], "POWERED_OFF")
         self.assertEqual(vm["ips"], [])
         self.assertEqual(vm["cpu_count"], 2)

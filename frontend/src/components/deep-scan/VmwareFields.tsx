@@ -7,7 +7,7 @@ import { Cell, CheckField, errorDetail, Heading, Icon, Panel, SelectField, Table
 const TARGETS = ['label', 'purpose', 'description', 'location', 'responsible', 'asset_tag', 'notes', 'os_info'] as const
 const FIELDS: [string, TranslationKey][] = [
   ['host_id', 'vsphere_host'], ['cluster_id', 'vsphere_cluster'], ['datacenter_id', 'vsphere_datacenter'], ['power_state', 'ds_vm_power'], ['macs', 'vsphere_macs'],
-  ['ips', 'vsphere_ips'], ['guest_os', 'vsphere_guest_os'], ['cpu_count', 'vsphere_cpu'], ['memory_size_mib', 'vsphere_memory'], ['disks', 'vsphere_disks'],
+  ['ips', 'vsphere_ips'], ['guest_os', 'vsphere_guest_os'], ['cpu_count', 'vsphere_cpu'], ['memory_size_mib', 'vsphere_memory'], ['disks', 'vsphere_disks'], ['hardware', 'vh_field'],
   ['instance_uuid', 'vsphere_instance_uuid'], ['bios_uuid', 'vsphere_bios_uuid'], ['tags', 'vsphere_tags'],
 ]
 const SYSID = 'idoit_sysid'

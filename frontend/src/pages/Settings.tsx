@@ -153,6 +153,13 @@ const IDOIT_MAPPING_GROUPS = [
     { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
     { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
     { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
+    { key: 'vsphere_guest_os', labelKey: 'vsphere_guest_os', placeholder: '' },
+    { key: 'vsphere_cpu_topology', labelKey: 'vh_topology', placeholder: '' },
+    { key: 'vsphere_network_adapters', labelKey: 'vh_nics', placeholder: '' },
+    { key: 'vsphere_controllers', labelKey: 'vh_controllers', placeholder: '' },
+    { key: 'vsphere_firmware', labelKey: 'vh_firmware', placeholder: '' },
+    { key: 'vsphere_hardware_version', labelKey: 'vh_hardware_version', placeholder: '' },
+    { key: 'vsphere_tools_version', labelKey: 'vh_tools', placeholder: '' },
   ] },
 ] as const
 

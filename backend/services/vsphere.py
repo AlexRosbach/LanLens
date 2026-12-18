@@ -23,6 +23,10 @@ from .notification import request_json_via_validated_url, request_text_via_valid
 from .scanner import _matching_ignore_rules
 from .hardware_inventory import hardware_summary
 from .hostname_authority import apply_hostname
+from .vsphere_hardware import (
+    HOST_DISK_PROPERTIES, HOST_PROPERTIES, VM_PROPERTIES, guest_os_name, hardware_changes, host_disks, host_hardware,
+    lower_keys, number as _number, same_disks, vm_hardware,
+)
 
 MAX_HOSTS = 100
 MAX_VMS = 5000
@@ -33,10 +37,30 @@ MAX_TAG_CATEGORIES = 512
 VI_PATH = "/sdk/vim25/8.0.1.0"
 IDOIT_VSPHERE_FIELDS = {"vsphere_" + name for name in (
     "instance_uuid", "bios_uuid", "vcenter_uuid", "host", "cluster", "datacenter",
-    "power_state", "disk_uuids", "disk_inventory", "tags")}
+    "power_state", "disk_uuids", "disk_inventory", "tags",
+    "guest_os", "cpu_topology", "firmware", "hardware_version", "tools_version", "network_adapters", "controllers")}
 
 VISIBLE_FIELDS = ("host_id", "cluster_id", "datacenter_id", "power_state", "macs", "ips",
-                  "guest_os", "instance_uuid", "bios_uuid", "cpu_count", "memory_size_mib", "disks", "tags")
+                  "guest_os", "instance_uuid", "bios_uuid", "cpu_count", "memory_size_mib", "disks", "hardware", "tags")
+# Saved selections from before the "hardware" field existed do not contain
+# this marker; the new field starts switched on for them.
+FIELDS_MARKER = "fields:2"
+
+
+def parse_visible_fields(raw):
+    try:
+        values = json.loads(raw) if raw else None
+    except (ValueError, TypeError):
+        values = None
+    if not isinstance(values, list):
+        return list(VISIBLE_FIELDS)
+    if values and FIELDS_MARKER not in values:
+        values = [*values, "hardware"]
+    return [key for key in VISIBLE_FIELDS if key in values]
+
+
+def dump_visible_fields(selected):
+    return json.dumps([key for key in VISIBLE_FIELDS if key in selected] + [FIELDS_MARKER])
 
 
 def valid_mapping_source(key):
@@ -132,14 +156,8 @@ def apply_device_attribute_mappings(db, connection, objects, counts, now):
 
 
 def visible_fields(row):
-    if row and row.visible_fields_json:
-        try:
-            values = json.loads(row.visible_fields_json)
-            if isinstance(values, list):
-                return [key for key in VISIBLE_FIELDS if key in values]
-        except (ValueError, TypeError):
-            pass
-    return list(VISIBLE_FIELDS)
+    return parse_visible_fields(row.visible_fields_json if row else None)
+
 
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
@@ -246,6 +264,7 @@ def disk_inventory(rest_disks, vi_config):
                        "label": _text(rest.get("label") or (info.get("label") if isinstance(info, dict) else None)),
                        "capacity_bytes": capacity if type(capacity) is int and capacity >= 0 else None,
                        "backing_file": filename,
+                       "provisioning": {True: "thin", "true": "thin", False: "thick", "false": "thick"}.get(vb.get("thinProvisioned")),
                        "datastore": filename[1:].split("]", 1)[0] if filename.startswith("[") and "]" in filename else None})
     return result
 
@@ -430,7 +449,7 @@ class VsphereClient:
         result.update({key: values[0] if len(values) == 1 else values for key, values in groups.items()})
         return result
 
-    async def _soap_objects(self, properties):
+    async def _soap_objects(self, properties, page_size=100):
         """Bounded PropertyCollector traversal with pagination and view cleanup."""
         if not self.soap_view_manager or not self.soap_root_folder:
             raise VsphereError("VMware SOAP inventory managers are unavailable")
@@ -455,7 +474,7 @@ class VsphereClient:
                 '<vim25:selectSet xsi:type="vim25:TraversalSpec"><vim25:name>inventoryView</vim25:name>'
                 '<vim25:type>ContainerView</vim25:type><vim25:path>view</vim25:path><vim25:skip>false</vim25:skip>'
                 '</vim25:selectSet></vim25:objectSet></vim25:specSet>'
-                '<vim25:options><vim25:maxObjects>100</vim25:maxObjects></vim25:options></vim25:RetrievePropertiesEx>')
+                f'<vim25:options><vim25:maxObjects>{int(page_size)}</vim25:maxObjects></vim25:options></vim25:RetrievePropertiesEx>')
             objects, seen_tokens = {}, set()
             limit = MAX_VMS + MAX_HOSTS + MAX_NETWORKS + 1000
             while True:
@@ -523,6 +542,43 @@ class VsphereClient:
             result.append(item)
         return result
 
+    async def _collect_hardware(self, host_ids, warnings, vi_ready=False):
+        """Hardware properties of hosts and VMs. Failures only cost these values."""
+        hosts, disks, vms = {}, {}, {}
+        try:
+            await self.soap_login()
+            objects = await self._soap_objects({"HostSystem": HOST_PROPERTIES}, page_size=10)
+            hosts = {identifier: value for (_, identifier), value in objects.items()}
+        except VsphereError:
+            for identifier in host_ids if vi_ready else ():
+                path = "/HostSystem/" + quote(identifier, safe="")
+                summary, _ = await self._vi_request("GET", path + "/summary")
+                hardware, _ = await self._vi_request("GET", path + "/hardware")
+                summary, hardware = (item if isinstance(item, dict) else {} for item in (summary, hardware))
+                config = summary.get("config") if isinstance(summary.get("config"), dict) else {}
+                hosts[identifier] = {"summary.hardware": summary.get("hardware"), "config.product": config.get("product"),
+                                     "hardware.systemInfo": hardware.get("systemInfo"), "hardware.biosInfo": hardware.get("biosInfo")}
+        if host_ids and not any(host_hardware(value) for value in hosts.values()):
+            warnings.append("Hardware of the ESXi hosts unavailable; check System.Read on the hosts")
+        if self.soap_cookie:
+            if "disks" in self.fields:
+                try:
+                    objects = await self._soap_objects({"HostSystem": HOST_DISK_PROPERTIES}, page_size=1)
+                    disks = {identifier: host_disks(value.get(HOST_DISK_PROPERTIES[0])) for (_, identifier), value in objects.items()}
+                except VsphereError:
+                    warnings.append("Local disks of the ESXi hosts unavailable")
+            try:
+                objects = await self._soap_objects({"VirtualMachine": VM_PROPERTIES})
+                vms = {identifier: value for (_, identifier), value in objects.items()}
+            except VsphereError:
+                warnings.append("VMware Tools version and full guest OS names unavailable")
+        result = {}
+        for identifier in host_ids:
+            result[identifier] = host_hardware(hosts.get(identifier, {}))
+            if disks.get(identifier):
+                result[identifier]["disks"] = disks[identifier]
+        return result, vms
+
     async def collect_soap(self):
         """Read standalone ESXi through the same inventory model as vCenter."""
         properties = {
@@ -564,13 +620,15 @@ class VsphereClient:
                 parent = parent_of(raw.get(parent, {}))
             return cluster, datacenter
 
+        host_facts, vm_facts = await self._collect_hardware(list(hosts), warnings)
         result, host_data = [], {}
         for identifier, value in hosts.items():
             cluster, datacenter = topology(value)
             item = {"kind": "host", "external_id": identifier, "name": _text(value.get("name")) or identifier,
                     "connection_state": _text(value.get("runtime.connectionState")).upper(),
                     "power_state": {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "standBy": "STANDBY"}.get(value.get("runtime.powerState"), "UNKNOWN"),
-                    "cluster_id": cluster, "datacenter_id": datacenter, "endpoint_uuid": scope, "endpoint_type": self.api_type}
+                    "cluster_id": cluster, "datacenter_id": datacenter, "endpoint_uuid": scope, "endpoint_type": self.api_type,
+                    **host_facts.get(identifier, {})}
             host_data[identifier] = item
             result.append(item)
         for identifier, value in vms.items():
@@ -603,7 +661,8 @@ class VsphereClient:
                 "vcenter_uuid": self.vcenter_uuid, "endpoint_uuid": scope, "endpoint_type": self.api_type,
                 "host_id": host_id, "cluster_id": host.get("cluster_id"), "datacenter_id": host.get("datacenter_id"),
                 "power_state": {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "suspended": "SUSPENDED"}.get(value.get("runtime.powerState"), "UNKNOWN"),
-                "guest_os": _text(value.get("config.guestFullName")), "macs": macs, "ips": sorted(ips, key=lambda val: (":" in val, val)),
+                "guest_os": guest_os_name(vm_facts.get(identifier, {})) or _text(value.get("config.guestFullName")),
+                "hardware": vm_hardware({}, devices, {**vm_facts.get(identifier, {}), "config.hardware.numCPU": number("config.hardware.numCPU")}, {}), "macs": macs, "ips": sorted(ips, key=lambda val: (":" in val, val)),
                 "cpu_count": number("config.hardware.numCPU"), "memory_size_mib": number("config.hardware.memoryMB"),
                 "disks": disk_inventory({}, {"hardware": {"device": devices}}) if "disks" in self.fields else [],
                 "attributes": {key: values[0] for key, values in attrs.items() if len(values) == 1}})
@@ -1042,6 +1101,7 @@ class VsphereClient:
                 summary = None
                 warnings.append("Global VM listing unavailable; using host-scoped VM lists")
                 self._diagnose("warning", "Global VM listing unavailable; trying host-scoped lists")
+            summary = lower_keys(summary)
             if summary is not None and (not isinstance(summary, list) or len(summary) > MAX_VMS):
                 raise VsphereError(f"Invalid or oversized VM inventory (maximum {MAX_VMS} VMs)")
             self._diagnose("info", "Global VM listing processed", count=len(summary or []))
@@ -1055,7 +1115,7 @@ class VsphereClient:
                 data = await get("/api/vcenter/vm?" + urlencode({"hosts": hid}))
                 if not isinstance(data, list) or len(data) > MAX_VMS:
                     raise VsphereError("Invalid host VM inventory")
-                return hid, data
+                return hid, lower_keys(data)
             topology = {}
 
             async def topology_list(kind, query=""):
@@ -1110,6 +1170,10 @@ class VsphereClient:
                                   for (_, identifier), value in soap_objects.items()}
                 except VsphereError:
                     warnings.append("Disk UUID enrichment unavailable through VI/JSON and SOAP; REST disk inventory retained")
+            host_facts, vm_facts = await self._collect_hardware(list(hosts), warnings, vi_ready)
+            for hid, host in hosts.items():
+                host.update(host_facts.get(hid, {}))
+            network_names = {key: item["name"] for (kind, key), item in topology.items() if kind == "network"}
             selected_attributes = set()
             if self.attribute_keys:
                 if self.custom_attribute_read_method == "soap" or not vi_ready:
@@ -1157,7 +1221,7 @@ class VsphereClient:
                     raise VsphereError("Invalid VM inventory")
                 vid = _resource_id(vm.get("vm"))
                 path = "/api/vcenter/vm/" + quote(vid, safe="")
-                detail = await get(path, optional=True)
+                detail = lower_keys(await get(path, optional=True))
                 if not isinstance(detail, dict):
                     warnings.append("VM details unavailable: " + vid)
                     detail = {}
@@ -1180,7 +1244,7 @@ class VsphereClient:
                 placement_ids = placements.get(vid, set())
                 host_id = unique(placement_ids)
                 host = hosts.get(host_id, {})
-                disks = []
+                disks, vi_config = [], None
                 if "disks" in self.fields:
                     vi_config = soap_disks.get(vid)
                     if vi_ready:
@@ -1189,6 +1253,10 @@ class VsphereClient:
                         if not isinstance(vi_config, dict):
                             warnings.append("Disk UUID metadata unavailable: " + vid)
                     disks = disk_inventory(detail.get("disks"), vi_config)
+                facts = vm_facts.get(vid, {})
+                config = vi_config if isinstance(vi_config, dict) else {}
+                devices = config.get("hardware", {}).get("device") if isinstance(config.get("hardware"), dict) else None
+                cpu, memory = (detail.get(key) if isinstance(detail.get(key), dict) else {} for key in ("cpu", "memory"))
                 attributes = {}
                 if selected_attributes:
                     async with semaphore:
@@ -1204,10 +1272,11 @@ class VsphereClient:
                         "bios_uuid": _uuid(identity.get("bios_uuid")),
                         "host_id": host_id, "cluster_id": host.get("cluster_id"), "datacenter_id": host.get("datacenter_id"),
                         "vcenter_uuid": self.vcenter_uuid, "disks": disks,
-                        "power_state": _text(vm.get("power_state")), "guest_os": _text(detail.get("guest_os")),
+                        "power_state": _text(vm.get("power_state")), "guest_os": guest_os_name(facts) or _text(detail.get("guest_os")),
                         "macs": hardware_macs, "ips": sorted(ips, key=lambda v: (":" in v, v)),
-                        "cpu_count": vm.get("cpu_count") if isinstance(vm.get("cpu_count"), int) else None,
-                        "memory_size_mib": vm.get("memory_size_mib") if isinstance(vm.get("memory_size_mib"), int) else None}
+                        "hardware": vm_hardware(detail, devices, facts, network_names),
+                        "cpu_count": _number(vm.get("cpu_count")) or _number(cpu.get("count")) or _number(facts.get("config.hardware.numCPU")),
+                        "memory_size_mib": _number(vm.get("memory_size_mib")) or _number(memory.get("size_mib")) or _number(facts.get("config.hardware.memoryMB"))}
 
             vms = await gather_all(*(details(vm) for vm in summary))
             if "tags" in self.fields or self.tag_categories:
@@ -1222,7 +1291,8 @@ class VsphereClient:
                 raise VsphereError("vCenter returned duplicate VM identifiers")
             self._diagnose("info", "VM detail collection completed", count=len(vms), warning_count=len(warnings),
                            with_mac=sum(bool(v["macs"]) for v in vms), with_ip=sum(bool(v["ips"]) for v in vms),
-                           selected_attribute_count=len(selected_attributes), vms_with_attributes=sum(bool(v["attributes"]) for v in vms))
+                           with_memory=sum(bool(v["memory_size_mib"]) for v in vms),
+                           hosts_with_hardware=sum(bool(h.get("hardware")) for h in hosts.values()), selected_attribute_count=len(selected_attributes), vms_with_attributes=sum(bool(v["attributes"]) for v in vms))
             return list(hosts.values()) + vms + list(topology.values()), warnings[:30]
         finally:
             try:
@@ -1275,8 +1345,17 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                 _vmware_change(db, device.id, "vsphere_inventory", None, item["name"], now, "VMware inventory linked")
             else:
                 for field in ("name", "power_state", "host_id", "cluster_id", "datacenter_id", "cpu_count", "memory_size_mib", "guest_os", "macs", "ips", "disks", "tags"):
-                    if field in item and item[field] not in (None, "", [], {}) and previous_metadata.get(field) != item[field]:
-                        _vmware_change(db, device.id, "vsphere_" + field, previous_metadata.get(field), item[field], now)
+                    previous_value = previous_metadata.get(field)
+                    if field not in item or item[field] in (None, "", [], {}) or previous_value == item[field]:
+                        continue
+                    # A value that was never read before is not a change.
+                    if previous_value in (None, "") and field in ("cpu_count", "memory_size_mib", "guest_os", "macs", "ips", "disks"):
+                        continue
+                    if field == "disks" and same_disks(previous_value, item[field]):
+                        continue
+                    _vmware_change(db, device.id, "vsphere_" + field, previous_value, item[field], now)
+                for field, old_value, new_value in hardware_changes(previous_metadata.get("hardware"), item.get("hardware")):
+                    _vmware_change(db, device.id, "vsphere_" + field, old_value, new_value, now)
                 for attribute, value in item.get("attributes", {}).items():
                     if value and previous_metadata.get("attributes", {}).get(attribute) != value:
                         # Attribute values may contain sensitive text. Record the change without copying it into history.
@@ -1313,6 +1392,15 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
         name = item["name"].casefold().rstrip(".")
         matches = [d for d in existing if name and name in (
             (d.hostname or "").casefold().rstrip("."), (d.ip_address or "").casefold())]
+        if not matches:
+            # The name in vCenter often differs from the DNS name. The
+            # management adapter identifies the host, unless a VM uses the
+            # same address (nested ESXi).
+            for index, values, used in ((mac_index, item.get("macs", []), vm_mac_counts), (ip_index, item.get("ips", []), vm_ip_counts)):
+                found = {d.id: d for value in values if not used[value] for d in index.get(value, [])}
+                if found:
+                    matches = list(found.values())
+                    break
         d = matches[0] if len(matches) == 1 else None
         status = "ambiguous" if len(matches) > 1 else "unmatched"
         if d and not d.ignored and not d.is_archived:
@@ -1385,7 +1473,8 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                 status = "ignored"
             else:
                 d = Device(mac_address=macs[0], hostname=item["name"], ip_address=ips[0] if ips else None,
-                           os_info=item.get("guest_os") or None, device_class="VM", is_registered=False,
+                           # Without full names vCenter only returns codes such as RHEL_9_64.
+                           os_info=None if re.fullmatch(r"[A-Z0-9_]*", item.get("guest_os") or "") else item["guest_os"], device_class="VM", is_registered=False,
                            is_online=False, first_seen=now, last_seen=now)
                 db.add(d)
                 db.flush()
@@ -1533,15 +1622,10 @@ def vmware_hardware_inventory(db, device_ids):
         candidates[row.device_id].append((row, fields_json))
     hardware = {}
     for device_id, matches in candidates.items():
-        if len(matches) != 1 or matches[0][0].kind != "vm":
+        if len(matches) != 1 or matches[0][0].kind not in ("vm", "host"):
             continue
         row, fields_json = matches[0]
-        try:
-            fields = json.loads(fields_json) if fields_json else list(VISIBLE_FIELDS)
-            if not isinstance(fields, list):
-                fields = list(VISIBLE_FIELDS)
-        except (ValueError, TypeError):
-            fields = list(VISIBLE_FIELDS)
+        fields = parse_visible_fields(fields_json)
         try:
             data = json.loads(row.metadata_json)
         except (ValueError, TypeError):
@@ -1563,8 +1647,11 @@ def vmware_hardware_inventory(db, device_ids):
             if (disks and len(disks) == len(data["disks"])
                     and len({disk["disk_id"] for disk in disks}) == len(disks)):
                 values["disks"] = disks
+        if "hardware" in fields and isinstance(data.get("hardware"), dict) and data["hardware"]:
+            values["hardware"] = data["hardware"]
         if values:
-            hardware[device_id] = values
+            # A host is physical: its cores are no vCPUs and it is no VM.
+            hardware[device_id] = values if row.kind == "vm" else {"host": values}
     return source_ids, hardware
 
 
@@ -1603,6 +1690,17 @@ def idoit_vsphere_values(db, device):
         if item and item.match_status != "stale":
             values["vsphere_" + kind] = item.name
     connection = db.get(VsphereConnection, row.connection_id)
+    hardware = metadata.get("hardware") if isinstance(metadata.get("hardware"), dict) else {}
+    values["vsphere_guest_os"] = metadata.get("guest_os")
+    if "hardware" in visible_fields(connection):
+        for field in ("firmware", "hardware_version", "tools_version"):
+            values["vsphere_" + field] = hardware.get(field)
+        if hardware.get("cpu_sockets") and hardware.get("cores_per_socket"):
+            values["vsphere_cpu_topology"] = f'{hardware["cpu_sockets"]} × {hardware["cores_per_socket"]}'
+        values["vsphere_network_adapters"] = "\n".join(
+            ", ".join(str(nic[key]) for key in ("label", "type", "mac", "network") if nic.get(key))
+            for nic in hardware.get("nics", []) if isinstance(nic, dict))
+        values["vsphere_controllers"] = "\n".join(str(item) for item in hardware.get("controllers", []))
     if "disks" in visible_fields(connection):
         disks = metadata.get("disks")
         if isinstance(disks, list):

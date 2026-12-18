@@ -24,7 +24,7 @@ const agent = {
   update: { capable: true, available: true, installed_version: '1.7.0', available_version: '1.8.0', installed_build: 'a', available_build: 'b', status: null, request_id: null },
 }
 
-async function open(page: Page, address = '/devices/1') {
+async function open(page: Page, address = '/devices/1', shown: Record<string, unknown> = device) {
   const writes: { method: string; path: string; body: unknown }[] = []
   await page.route(API, route => {
     const request = route.request(), path = new URL(request.url()).pathname
@@ -32,7 +32,7 @@ async function open(page: Page, address = '/devices/1') {
     const answers: Record<string, unknown> = {
       '/api/auth/me': { username: 'admin', force_password_change: false }, '/api/settings': { advanced_view_enabled: false, show_build_info: false, dhcp_ranges: [] },
       '/api/settings/update/check': { update_available: false }, '/api/devices': { items: [], total: 0 }, '/api/notifications/unread-count': { count: 0 }, '/api/dns-names/config': { dns_names_enabled: false },
-      '/api/devices/1': request.method() === 'PUT' ? { ...device, ...request.postDataJSON() } : device, '/api/devices/1/deep-scan/config': { device_id: 1, enabled: false, credential_id: null },
+      '/api/devices/1': request.method() === 'PUT' ? { ...shown, ...request.postDataJSON() } : shown, '/api/devices/1/deep-scan/config': { device_id: 1, enabled: false, credential_id: null },
       '/api/devices/1/deep-scan/findings': findings, '/api/devices/1/deep-scan/agent-status': agent,
       '/api/devices/1/timeline': [
         { id: 1, device_id: 1, event_type: 'inventory_changed', field_name: 'memory', old_value: '32 GB', new_value: '48 GB', source: 'lanlens_linux_agent', created_at: now },
@@ -105,4 +105,28 @@ test('deleting a device asks first', async ({ page }) => {
   await page.getByRole('button', { name: 'More actions', exact: true }).click()
   await page.getByRole('button', { name: 'Delete Device', exact: true }).click()
   expect(writes.filter(item => item.method === 'DELETE')).toHaveLength(0)
+})
+
+test('hardware of an ESXi host and of a VM comes from VMware', async ({ page }) => {
+  const host = { ...device, device_class: 'Hypervisor', os_info: null, vsphere_inventory: [{ name: 'esx-04', external_id: 'host-4', kind: 'host', match_status: 'existing', observed_at: now, custom_fields: [], fields: {
+    cpu_count: 64, memory_size_mib: 524288, disks: [{ disk_id: 'naa.5000', label: 'SSD 960', capacity_bytes: 960197124096, media: 'SSD' }],
+    hardware: { vendor: 'Example Inc.', model: 'Server 750', serial: 'SN-1', cpu_model: 'Example CPU 6338', cpu_sockets: 2, cpu_threads: 128, os_version: 'VMware ESXi 8.0.3', os_build: '1', nics: [{ label: 'vmnic0', speed_mbit: 25000 }] },
+  } }] }
+  await open(page, '/devices/1', host)
+  await expect(page.getByText('2 × Example CPU 6338, 64 cores', { exact: true })).toBeVisible()
+  await expect(page.getByText('Example Inc. Server 750', { exact: true })).toBeVisible()
+  await expect(page.getByText('VMware ESXi 8.0.3', { exact: true })).toBeVisible()
+  await page.goto('/devices/1?tab=hardware')
+  const hardware = page.locator('#device-hardware')
+  await expect(hardware.getByText('vmnic0 · 25 Gbit/s', { exact: true })).toBeVisible()
+  await expect(hardware.getByText('Processor cores', { exact: true })).toBeVisible()
+  await expect(hardware.getByText('vCPU count')).toHaveCount(0)
+
+  const [observation] = device.vsphere_inventory
+  await page.unrouteAll()
+  await open(page, '/devices/1?tab=hardware', { ...device, vsphere_inventory: [{ ...observation, fields: { ...observation.fields, hardware: {
+    cpu_sockets: 2, cores_per_socket: 4, firmware: 'EFI', hardware_version: 'vmx-19', nics: [{ label: 'Network adapter 1', type: 'VMXNET3', network: 'VLAN 31' }], controllers: ['SCSI controller 0 (VMware Paravirtual)'] } } }] })
+  await expect(hardware.getByText('2 × 4', { exact: true })).toBeVisible()
+  await expect(hardware.getByText('Network adapter 1 · VMXNET3 · VLAN 31', { exact: true })).toBeVisible()
+  await expect(hardware.getByText('SCSI controller 0 (VMware Paravirtual)', { exact: true })).toBeVisible()
 })

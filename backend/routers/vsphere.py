@@ -17,7 +17,7 @@ from ..models import User, VsphereConnection, VsphereInventoryObject
 from ..services.vsphere_debug import log_vsphere
 from ..services.crypto import encrypt_secret, decrypt_secret
 from ..services.settings_helpers import is_advanced_view_enabled
-from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
+from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, dump_visible_fields, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
 
 router = APIRouter(prefix="/api/vsphere", tags=["vsphere"])
 _discovery_lock = asyncio.Lock()
@@ -185,7 +185,7 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         if data.visible_fields is not None:
             if set(data.visible_fields) - set(VISIBLE_FIELDS):
                 raise HTTPException(400, "Unsupported VMware inventory field")
-            row.visible_fields_json = json.dumps([k for k in VISIBLE_FIELDS if k in data.visible_fields])
+            row.visible_fields_json = dump_visible_fields(data.visible_fields)
         row.verify_tls = data.verify_tls
         if (data.writeback_sysid or data.read_sysid) and (data.sysid_field_key is None or changed_target):
             raise HTTPException(400, "Save the vCenter connection and select a VM custom attribute first")
