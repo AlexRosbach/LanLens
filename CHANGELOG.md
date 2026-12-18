@@ -155,6 +155,16 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - The command stopped with “passlib is not installed” in the Docker image. It
   works again, now also with an external database.
 
+### Maintenance: Dependencies
+
+- Frontend: react-hot-toast 2.6.1, PostCSS 8.5.35 and the Vite React plugin
+  6.3.1.
+- MCP server: MCP SDK 2.5.0 (client and server), `@hono/node-server` 2.1.12 and
+  Node type definitions 26.6.12. The SDK adds `@opentelemetry/api` as a new
+  dependency.
+- Backend: raised minimum versions of FastAPI (0.168.1), Uvicorn (0.57.0), HTTPX
+  (0.29.0), APScheduler (3.11.3) and pydantic-settings (2.16.4).
+
 ### Fixed: QNAP host discovery on `br0`
 
 - Detect a QNAP/QTS host on its LAN-facing `br0` bridge when that bridge owns

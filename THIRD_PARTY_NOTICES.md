@@ -71,6 +71,7 @@ licensed:
 | @modelcontextprotocol/server | Apache-2.0 | MCP server, tools, resources, and stdio/HTTP protocol handling |
 | @modelcontextprotocol/node | Apache-2.0 | Node HTTP transport adapter and request guards |
 | @hono/node-server | MIT | Node adapter used by the MCP transport stack |
+| @opentelemetry/api | Apache-2.0 | Tracing interface required by the MCP SDK; LanLens configures no exporter |
 | Zod | MIT | Tool input validation and generated JSON schemas |
 
 The MCP development and packaging dependencies are also permissive:
