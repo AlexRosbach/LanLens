@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
 from .mac_vendor import normalize_mac
 from .idoit_application_status import APPLICATION_MATCHING_REVISION
+from .idoit_certificates import matching_certificates, same_date
 from .notification import request_json_via_validated_url
 from .passive_discovery import deduplicate_observations
 from .snmp import bulk_identities_for_devices, identity_for_device
@@ -3978,6 +3979,8 @@ def _matching_category_rows(category, rows, data, key):
             by_name = [row for row in rows if _normalized_match_text(row.get("hostname")) == hostname]
             return [row for row in rows if row in exact or row in by_name]
         return exact
+    if category == "C__CATG__CERTIFICATE" and key[0] == "certificate":
+        return matching_certificates(rows, data)
     return [row for row in rows if _category_identity_key(category, row) == key]
 
 
@@ -4006,8 +4009,8 @@ def _category_value_equal(field, current, expected):
                     return True
             except (ValueError, TypeError):
                 pass
-        if field == "expire_date" and scalar(value)[:10] == want[:10]:
-            return True
+    if field == "expire_date":
+        return same_date(current, expected)
     return False
 
 

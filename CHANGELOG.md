@@ -124,6 +124,14 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   transferred. Sizes such as `16Gi` are converted to GB.
 - Linux systems with a non-English language report CPU and memory correctly.
 
+### Fixed: Repeated certificates in i-doit
+
+- An existing certificate is recognized again when i-doit returns the expiration
+  date in another notation (for example `01.07.2026`), as an object or not at
+  all. Previously every sync could create the same certificate again.
+- Copies created by earlier versions stay in i-doit. LanLens maintains the oldest
+  one and creates no further copies.
+
 ### Fixed: Application matching
 
 - `7-Zip 26.01 (x64 edition)` and titles with a language such as `(x64 de)` match

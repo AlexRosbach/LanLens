@@ -100,6 +100,27 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.rows[category][0]["title"], "Guest CPU model")
         self.assertEqual(self.client.rows[category][0]["cores"], 8)
 
+    async def test_certificate_is_not_created_again_when_idoit_returns_another_date_notation(self):
+        category = "C__CATG__CERTIFICATE"
+        data = {"type": "SSL/TLS", "common_name": "srv.example.test", "expire_date": "2026-07-01",
+                "description": "Subject: CN=srv.example.test\nDiscovered by LanLens"}
+        for returned in ("2026-07-01", "01.07.2026", {"title": "01.07.2026", "prop_type": "date"}, "07/01/2026"):
+            with self.subTest(returned=returned):
+                self.client.rows[category] = []
+                self.client.category_snapshot = {}
+                result = await self.client.reconcile_category("42", category, [dict(data)])
+                self.assertEqual(result[0]["status"], "created")
+                self.client.rows[category][0]["expire_date"] = returned
+                for _ in range(3):
+                    self.client.category_snapshot = {}
+                    result = await self.client.reconcile_category("42", category, [dict(data)])
+                    self.assertEqual(result[0]["status"], "unchanged")
+                self.assertEqual(len(self.client.rows[category]), 1)
+        self.client.category_snapshot = {}
+        renewed = await self.client.reconcile_category("42", category, [{**data, "expire_date": "2026-10-01"}])
+        self.assertEqual(renewed[0]["status"], "created")
+        self.assertEqual(len(self.client.rows[category]), 2)
+
     async def test_unique_legacy_count_cpu_migrates_but_foreign_rows_are_preserved(self):
         category = "C__CATG__CPU"
         foreign = {"id": "10", "status": "2", "title": "2 vCPU", "cores": 2, "description": "Operator-managed CPU"}
