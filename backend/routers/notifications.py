@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
 from ..database import get_db
 from ..models import Notification, User
 from ..schemas import MessageResponse, NotificationResponse
+from ..services.pagination import paged
 from ..services.notification import notification_device_path, notification_device_url
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -13,13 +16,16 @@ router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 @router.get("")
 def list_notifications(
     unread_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     query = db.query(Notification)
     if unread_only:
         query = query.filter(Notification.is_read == False)
-    notifications = query.order_by(Notification.created_at.desc()).limit(100).all()
+    notifications = paged(query.order_by(Notification.created_at.desc(), Notification.id.desc()), response, offset, limit)
     return [
         NotificationResponse(
             id=n.id,

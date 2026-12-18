@@ -1,8 +1,8 @@
 # Category reconciliation and manual sync jobs
 
-Each target category is read once per sync run; the in-memory snapshot is advanced after acknowledged writes. Missing, ambiguous or duplicate incoming identities are not written. Reads that fail prevent writes to that category. Only changed fields are sent for an existing entry. No deletion of foreign or stale inventory is performed. The category save response must supply an entry ID on create (see https://kb.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.category.html). No speculative retries after failed or uncertain saves.
+Each target category is read once per sync run; the in-memory snapshot is advanced after acknowledged writes. Missing, ambiguous or duplicate incoming identities are not written. Reads that fail prevent writes to that category. Only changed fields are sent for an existing entry. No deletion of foreign or stale inventory is performed; the only exceptions are the archiving of LanLens' own memory modules on virtual machines and the certificate cleanup an administrator starts, both described below. The category save response must supply an entry ID on create (see https://kb.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.category.html). No speculative retries after failed or uncertain saves.
 
-Applications use object ID plus assigned version; parallel installed versions remain distinct. Old versions are not automatically removed. OS uses object ID. Memory module identity is stored in the title using the slot or valid serial; legacy observations without identity are skipped. Linux total memory is a separate aggregate; individual Linux modules require working dmidecode and sufficient privileges. Disk identity uses serial and the existing locator matching logic. Certificates use serial or common name plus expiry; connections use protocol and port range. Unknown categories require a title or a known singleton identity. Unresolved containers never produce raw application rows.
+Applications use object ID plus assigned version; parallel installed versions remain distinct. Old versions are not automatically removed. OS uses object ID. Memory module identity is stored in the title using the slot or valid serial; legacy observations without identity are skipped. Linux total memory is a separate aggregate; individual Linux modules require working dmidecode and sufficient privileges. Disk identity uses serial and the existing locator matching logic. Certificates use serial or common name plus expiry, independent of the date notation i-doit returns (see below); connections use protocol and port range. Unknown categories require a title or a known singleton identity. Unresolved containers never produce raw application rows.
 
 Different installed names such as x86/x64 aliases can resolve to the same Application object and version. Compatible assignments are combined before reconciliation; parallel versions remain separate. Generated publisher/container/image evidence is retained. Conflicting publishers, licenses or operator-provided descriptions still produce an ambiguous result and no write for that identity.
 
@@ -22,6 +22,40 @@ Recognized Windows Server and Windows desktop editions (including **Standard**) 
 
 Multiple service observations for a shared transport port are consolidated before reconciliation. Incomplete TLS checks without a certificate name and expiration are excluded; consistent certificate observations from multiple endpoints are combined. Model manufacturer resolution reads the documented dialog once per synchronization run and uses existing IDs; ambiguous or failed lookups do not change the manufacturer. Because the model title is a Dialog+ that depends on the manufacturer, a failed or ambiguous manufacturer lookup also leaves the model title unchanged so the remaining model fields (such as the serial number) still save, and a changed model title is always sent together with its manufacturer. Hardware manufacturer evidence takes precedence over a MAC vendor, except for a manual vendor override.
 
+### Amounts, units and missing data
+
+Clock speeds and capacities are always sent together with their unit. i-doit converts an amount with the unit of the same request, so sending only the changed half used to produce values such as `0 GHz` or `2.5 THz`. The next sync corrects existing entries.
+
+- **Frequency unit:** LanLens reads the `frequency_unit` dialog and looks for the constant `C__FREQUENCY_UNIT__GHZ`, then for the title `GHz`. If the dialog cannot be read, it uses the unit ID found in the object's own CPU entries, then the ID documented by i-doit (3), and reads the entry back to verify it. If the unit stays unresolved, neither value is written and the warning states the reason and the titles the dialog returned.
+- **Clock speed:** only values between 0.1 and 10 GHz count. If the system reports none, LanLens uses the base clock in the model name (`… @ 2.50GHz`); otherwise the field is left alone.
+- **Memory type:** firmware reports a number, which i-doit would read as the ID of one of its own dialog entries. LanLens sends the name (`DDR4`) or nothing. A wrong type left by an earlier version is replaced or cleared; a type maintained by hand is kept.
+- **Placeholders** such as `Unknown`, `Not Specified` or `To be filled by O.E.M.` are not transferred.
+
+### Memory of virtual machines
+
+A virtual machine has no memory modules. Hypervisors emulate them, for example three "modules" of 16 GB for 48 GB. LanLens writes one entry named `System memory` with the total. It recognizes a virtual machine by its VMware link or by its own firmware (VMware, Hyper-V, KVM/QEMU, Xen, VirtualBox and others), never by the MAC address vendor. Physical servers keep one entry per installed module.
+
+Module entries that LanLens wrote for a virtual machine (`[LanLens memory: …]`) are archived once the total exists; they can be restored in i-doit. Emulated VMware modules without that marker are archived only if **overwrite existing values** is enabled. Other entries are left unchanged and mentioned in the sync log.
+
 ### Container application matching
 
-Docker/Podman JSON lines, the earlier tab-separated agent output and Kubernetes-shaped pod inventory are parsed as container observations. The image repository is the Application product name; an explicit tag or digest becomes the assigned version. Registry ports and repository paths remain part of the product identity. Container names and image references remain in the assignment description; repeated containers using the same product/version are combined. Docker engine metadata and malformed structured observations are not application names. Existing plain product-name observations remain supported. Containers only match existing Application objects; they never create new catalog objects automatically.
+Docker/Podman JSON lines, the earlier tab-separated agent output and Kubernetes-shaped pod inventory are parsed as container observations. The image repository is the Application product name; an explicit tag or digest becomes the assigned version. Registry ports and repository paths remain part of the product identity. An existing Application object with exactly that name is used first; otherwise the product name in the path is matched, so `alexrosbach/lanlens` belongs to `LanLens`, `docker.n8n.io/n8nio/n8n` to `n8n`, `portainer/portainer-ce` to `Portainer` and `vaultwarden/server` to `Vaultwarden`. Spaces, hyphens and capitals do not matter (`pihole/pihole` and `Pi-hole`). Separate programs stay separate: `grafana/agent` is not matched to `Grafana`. Several matching objects are reported as ambiguous. Container names and image references remain in the assignment description; repeated containers using the same product/version are combined. Docker engine metadata and malformed structured observations are not application names. Existing plain product-name observations remain supported. Containers only match existing Application objects; they never create new catalog objects automatically.
+
+## Certificates
+
+A certificate is the same entry when the common name and the expiration date match. The date is compared as a calendar day, so `2026-07-01`, `01.07.2026` and a date returned as an object are equal. A different readable date is a renewal and gets its own entry. If i-doit returns no readable date, LanLens reuses an entry of the same name only when its description contains `Discovered by LanLens`.
+
+Earlier versions compared the raw date text and could create the same certificate on every sync. If several such copies exist and all were written by LanLens, the one with the lowest entry ID is maintained. A sync does not change or delete the other copies.
+
+### Clean up existing copies
+
+**Settings → CMDB → i-doit → Duplicate certificates in i-doit** (administrators only) searches all linked objects and lists the copies. The search only reads. After confirmation LanLens archives the selected copies; i-doit keeps archived entries and can restore them.
+
+- The entry with the lowest ID stays. It is the one later syncs maintain.
+- An entry is a copy only if name, expiration date, subject, issuer and SANs are equal and its description contains nothing but lines written by LanLens. Manually created entries and entries with added notes are never archived.
+- Entries without a readable expiration date are only counted, because they could be renewals.
+- Each object is read again right before archiving. Entries that no longer qualify are skipped and reported.
+- Each changed object gets an entry in the sync log with the archived entry IDs.
+- The task waits for a running sync. After three consecutive connection failures it stops and reports how many objects were not processed.
+
+API: `POST /api/idoit/certificate-copies/search` and `POST /api/idoit/certificate-copies/archive` with `{"objects": [{"object_id": 1, "entry_ids": [2, 3]}]}`. Both return HTTP 202 with a `job_id` for `GET /api/idoit/sync-jobs/{job_id}`. Integration tokens cannot use them.

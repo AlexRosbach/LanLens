@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
 from .mac_vendor import normalize_mac
 from .idoit_application_status import APPLICATION_MATCHING_REVISION
+from .idoit_certificates import matching_certificates, same_date
 from .notification import request_json_via_validated_url
 from .passive_discovery import deduplicate_observations
 from .snmp import bulk_identities_for_devices, identity_for_device
@@ -38,12 +39,19 @@ from .dns_names import device_display_name
 from .vsphere import IDOIT_VSPHERE_FIELDS, idoit_vsphere_values, writeback_idoit_sysid, vmware_hardware_inventory
 from .hardware_inventory import hardware_summary
 from .software_inventory import parse_software
+from .patch_history import (
+    IDOIT_PATCH_FIELDS,
+    PATCH_FINDING_KEY,
+    PATCH_FINDING_TYPE,
+    idoit_patch_values,
+    pending_logbook_entries,
+)
 from ..version import BUILD_COMMIT
 from .diagnostic_notifications import queue_diagnostic, application_failure_message
 
 logger = logging.getLogger(__name__)
 idoit_sync_lock = asyncio.Lock()
-CATEGORY_SYNC_REVISION = 6
+CATEGORY_SYNC_REVISION = 7
 VMWARE_CPU_TITLE = "Virtual CPU [LanLens VMware]"
 VMWARE_CPU_SOURCE = "Source: LanLens VMware CPU inventory"
 
@@ -121,7 +129,11 @@ DEFAULT_MAPPING = {
         "licenses": "",
         "relationships": "",
         "lanlens_inventory": "",
-        "hardware_summary": ""
+        "hardware_summary": "",
+        # Patch history (Linux apt/rpm, Windows Update). Unmapped by default;
+        # map to e.g. a custom category text/date field. The per-patch history
+        # goes to the i-doit logbook via idoit_patch_logbook_enabled instead.
+        **dict.fromkeys(IDOIT_PATCH_FIELDS, ""),
     },
 }
 
@@ -143,6 +155,7 @@ SETTING_DEFAULTS = {
     "idoit_sync_interval_minutes": "60",
     "idoit_offline_retire_days": "7",
     "idoit_sync_status_field": "",
+    "idoit_patch_logbook_enabled": "false",
     "idoit_mapping_json": json.dumps(DEFAULT_MAPPING, indent=2),
 }
 
@@ -199,6 +212,7 @@ class IdoitConfig:
     mapping: dict[str, Any]
     mapping_error: Optional[str] = None
     mapping_raw: str = ""
+    patch_logbook_enabled: bool = False
 
 
 def _normalized_sync_scope(value: Any) -> str:
@@ -249,11 +263,24 @@ def _set_setting(db: Session, key: str, value: str) -> None:
         db.add(Setting(key=key, value=value))
 
 
+def _settings_snapshot(db: Session) -> dict[str, str]:
+    """All i-doit settings in one query (the device list reads this config)."""
+    values = dict(SETTING_DEFAULTS)
+    rows = db.query(Setting.key, Setting.value).filter(Setting.key.in_(list(SETTING_DEFAULTS))).all()
+    values.update({key: value for key, value in rows if value is not None})
+    return values
+
+
 def get_config(db: Session) -> IdoitConfig:
+    settings = _settings_snapshot(db)
+
+    def setting(key: str) -> str:
+        return settings.get(key, "")
+
     # Keep both the raw mapping text and parsed representation. The UI must be
     # able to show malformed JSON back to the operator so it can be corrected
     # without direct DB access.
-    raw_mapping = _get_setting(db, "idoit_mapping_json") or SETTING_DEFAULTS["idoit_mapping_json"]
+    raw_mapping = setting("idoit_mapping_json") or SETTING_DEFAULTS["idoit_mapping_json"]
     mapping_error = None
     try:
         mapping = json.loads(raw_mapping)
@@ -269,38 +296,39 @@ def get_config(db: Session) -> IdoitConfig:
         mapping = upgraded_mapping
         raw_mapping = json.dumps(upgraded_mapping, indent=2)
     try:
-        timeout = max(3, min(120, int(_get_setting(db, "idoit_timeout_seconds") or "15")))
+        timeout = max(3, min(120, int(setting("idoit_timeout_seconds") or "15")))
     except ValueError:
         timeout = 15
     try:
-        sync_interval = max(5, min(1440, int(_get_setting(db, "idoit_sync_interval_minutes") or "60")))
+        sync_interval = max(5, min(1440, int(setting("idoit_sync_interval_minutes") or "60")))
     except ValueError:
         sync_interval = 60
     try:
-        offline_retire_days = max(1, min(3650, int(_get_setting(db, "idoit_offline_retire_days") or "7")))
+        offline_retire_days = max(1, min(3650, int(setting("idoit_offline_retire_days") or "7")))
     except ValueError:
         offline_retire_days = 7
     return IdoitConfig(
-        enabled=_get_setting(db, "idoit_enabled") == "true",
-        base_url=(_get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
-        jsonrpc_path=(_get_setting(db, "idoit_jsonrpc_path") or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
-        portal_url=(_get_setting(db, "idoit_portal_url") or _get_setting(db, "idoit_base_url") or "").strip().rstrip("/"),
-        api_key=_get_setting(db, "idoit_api_key"),
-        basic_username=_get_setting(db, "idoit_basic_username"),
-        basic_password=_get_setting(db, "idoit_basic_password"),
+        enabled=setting("idoit_enabled") == "true",
+        base_url=(setting("idoit_base_url") or "").strip().rstrip("/"),
+        jsonrpc_path=(setting("idoit_jsonrpc_path") or "/src/jsonrpc.php").strip() or "/src/jsonrpc.php",
+        portal_url=(setting("idoit_portal_url") or setting("idoit_base_url") or "").strip().rstrip("/"),
+        api_key=setting("idoit_api_key"),
+        basic_username=setting("idoit_basic_username"),
+        basic_password=setting("idoit_basic_password"),
         timeout_seconds=timeout,
-        verify_tls=_get_setting(db, "idoit_verify_tls") != "false",
-        default_object_type=_normalized_default_object_type(_get_setting(db, "idoit_default_object_type")),
-        auto_sync_enabled=_get_setting(db, "idoit_auto_sync_enabled") == "true",
-        sync_scope=_normalized_sync_scope(_get_setting(db, "idoit_sync_scope")),
-        create_policy="create_missing" if _get_setting(db, "idoit_create_policy") == "create_missing" else "match_only",
-        overwrite_existing=_get_setting(db, "idoit_overwrite_existing") == "true",
+        verify_tls=setting("idoit_verify_tls") != "false",
+        default_object_type=_normalized_default_object_type(setting("idoit_default_object_type")),
+        auto_sync_enabled=setting("idoit_auto_sync_enabled") == "true",
+        sync_scope=_normalized_sync_scope(setting("idoit_sync_scope")),
+        create_policy="create_missing" if setting("idoit_create_policy") == "create_missing" else "match_only",
+        overwrite_existing=setting("idoit_overwrite_existing") == "true",
         sync_interval_minutes=sync_interval,
         offline_retire_days=offline_retire_days,
-        sync_status_field=_normalized_sync_status_field(_get_setting(db, "idoit_sync_status_field")),
+        sync_status_field=_normalized_sync_status_field(setting("idoit_sync_status_field")),
         mapping=mapping,
         mapping_error=mapping_error,
         mapping_raw=raw_mapping,
+        patch_logbook_enabled=setting("idoit_patch_logbook_enabled") == "true",
     )
 
 
@@ -401,7 +429,7 @@ def _allowed_device_mapping_fields() -> set[str]:
         "licenses",
         "relationships",
         "lanlens_inventory",
-    } | IDOIT_VSPHERE_FIELDS
+    } | set(IDOIT_PATCH_FIELDS) | IDOIT_VSPHERE_FIELDS
 
 
 def validate_mapping(
@@ -813,6 +841,24 @@ def _first_documented_os_value(findings: dict[str, dict[str, Any]]) -> Any:
 # 4 is THz, not GHz), so the unit is carried by title and resolved to the
 # tenant's dialog ID during synchronization.
 CPU_FREQUENCY_UNIT_TITLE = "GHz"
+# Dialog constants are the same in every i-doit language and installation.
+CPU_FREQUENCY_UNIT_CONSTANTS = {"GHz": "C__FREQUENCY_UNIT__GHZ"}
+# IDs of the unmodified i-doit dialog, documented in the i-doit API reference.
+# Used only when the dialog cannot be read, and always verified afterwards.
+CPU_FREQUENCY_UNIT_DOCUMENTED_IDS = {"GHz": 3}
+
+
+def _clock_ghz(value: Any, per_ghz: float = 1000) -> Optional[float]:
+    """Return a clock speed in GHz, or None for anything that is not one.
+
+    Virtual machines and some firmware report 0 or nonsense. A missing clock
+    speed stays missing instead of becoming "0 GHz" or a THz value.
+    """
+    try:
+        ghz = round(float(str(value).strip().replace(",", ".")) / per_ghz, 2)
+    except (TypeError, ValueError):
+        return None
+    return ghz if 0.1 <= ghz <= 10 else None
 
 
 def _cpu_title(cpu_raw: Optional[str]) -> Optional[str]:
@@ -832,8 +878,10 @@ def _cpu_title(cpu_raw: Optional[str]) -> Optional[str]:
     for line in str(cpu_raw).splitlines():
         if "model name" in line.lower():
             value = line.split(":", 1)[-1].strip()
-            return value or None
-    return str(cpu_raw).strip()[:255] or None
+            return value if value not in ("", "-") else None
+    text = str(cpu_raw).strip()
+    # A complete lscpu dump without a model name is not a processor title.
+    return text[:255] if text and "\n" not in text else None
 
 
 def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
@@ -858,29 +906,32 @@ def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
         if isinstance(cores, int) or (isinstance(cores, str) and cores.isdigit()):
             details["cores"] = int(cores)
         mhz = decoded.get("MaxClockSpeed") or decoded.get("max_clock_speed")
-        try:
-            if mhz:
-                details["frequency"] = round(float(str(mhz).replace(",", ".")) / 1000, 2)
-                details["frequency_unit"] = CPU_FREQUENCY_UNIT_TITLE
-        except ValueError:
-            pass
+        if ghz := _clock_ghz(mhz):
+            details["frequency"] = ghz
+    current_clock = None
+    logical_processors = None
     for line in raw.splitlines():
         if ":" not in line:
             continue
         key, value = [part.strip() for part in line.split(":", 1)]
         key_lower = key.lower()
         if key_lower == "cpu(s)" and value.isdigit():
-            details.setdefault("cores", int(value))
+            logical_processors = int(value)
         elif "core(s) per socket" in key_lower and value.isdigit():
             details["cores"] = int(value)
-        elif key_lower in {"cpu mhz", "cpu max mhz"}:
-            try:
-                mhz = float(value.replace(",", "."))
-                if mhz > 0:
-                    details.setdefault("frequency", round(mhz / 1000, 2))
-                    details.setdefault("frequency_unit", CPU_FREQUENCY_UNIT_TITLE)
-            except ValueError:
-                pass
+        elif key_lower == "cpu max mhz" and (ghz := _clock_ghz(value)):
+            details.setdefault("frequency", ghz)
+        elif key_lower == "cpu mhz":
+            current_clock = _clock_ghz(value)
+    if "frequency" not in details:
+        # Vendors print the base clock in the model name ("... @ 2.50GHz").
+        # "CPU MHz" is only the momentary clock and therefore the last choice.
+        named = re.search(r"@\s*(\d+(?:[.,]\d+)?)\s*([GM])Hz", title or "", re.IGNORECASE)
+        ghz = _clock_ghz(named.group(1), 1 if named.group(2).upper() == "G" else 1000) if named else None
+        if ghz or current_clock:
+            details["frequency"] = ghz or current_clock
+    if "frequency" in details:
+        details["frequency_unit"] = CPU_FREQUENCY_UNIT_TITLE
     description = []
     if title:
         display_title = re.sub(r"\s*\((?:r|tm)\)", "", title, flags=re.IGNORECASE).strip()
@@ -889,6 +940,8 @@ def _cpu_details(cpu_raw: Optional[str]) -> dict[str, Any]:
         description.append(f"Cores: {details['cores']}")
     if "frequency" in details:
         description.append(f"Clock speed: {details['frequency']:g} GHz")
+    if logical_processors and "cores" not in details:
+        description.append(f"Logical processors: {logical_processors}")
     # Keep useful supplementary inventory without serializing JSON into i-doit.
     if isinstance(decoded, dict):
         for keys, label in (
@@ -945,7 +998,7 @@ def _size_to_value_unit(value: Any) -> tuple[Optional[float], Optional[int]]:
     if not match:
         return None, None
     amount = float(match.group(1))
-    unit = (match.group(2) or "").lower().replace("ib", "b")
+    unit = (match.group(2) or "").lower().replace("i", "")
     # i-doit's standard memory-unit dialog uses id 3 for GB.  Normalize all
     # source values to GB so hardware inventories do not depend on a host
     # reporting bytes, MiB, GiB, or TB.  (The old 1/2/3 mapping labelled
@@ -965,7 +1018,43 @@ def _size_to_value_unit(value: Any) -> tuple[Optional[float], Optional[int]]:
     return round(amount, 2), 3
 
 
+# SMBIOS/WMI report the module type as a number (SMBIOS 7.18.2, Win32_PhysicalMemory).
+# i-doit would read a bare number as the ID of one of its own dialog entries
+# and display an unrelated type such as DDR3, so only known names are sent.
+_SMBIOS_MEMORY_TYPES = {
+    18: "DDR", 19: "DDR2", 20: "DDR2 FB-DIMM", 24: "DDR3", 26: "DDR4", 27: "LPDDR", 28: "LPDDR2",
+    29: "LPDDR3", 30: "LPDDR4", 32: "HBM", 33: "HBM2", 34: "DDR5", 35: "LPDDR5", 36: "HBM3",
+}
+_HARDWARE_PLACEHOLDERS = {
+    "", "-", "0", "unknown", "none", "null", "n/a", "na", "not specified", "not available", "not provided",
+    "undefined", "default string", "to be filled by o.e.m.", "to be filled by oem", "no module installed",
+    "system manufacturer", "system product name", "oem", "empty",
+}
+
+
+def _hardware_label(value: Any, limit: int = 255) -> str:
+    """Return a vendor-supplied name, or "" for firmware placeholders."""
+    text = re.sub(r"\s+", " ", str(value if value is not None else "").replace("\x00", "")).strip()
+    if (text.casefold() in _HARDWARE_PLACEHOLDERS or re.fullmatch(r"(?:0x)?[0\s-]+", text, re.IGNORECASE)
+            or re.fullmatch(r"(?:unknown|undefined)\b.*", text, re.IGNORECASE)):
+        return ""
+    return text[:limit]
+
+
+def _memory_type(item: dict[str, Any]) -> Optional[str]:
+    for key in ("SMBIOSMemoryType", "type", "Type"):
+        value = item.get(key)
+        text = str(value if value is not None else "").strip()
+        if text.isdigit():
+            if name := _SMBIOS_MEMORY_TYPES.get(int(text)):
+                return name
+        elif re.fullmatch(r"(?:LP)?DDR\d?X?(?: FB-DIMM)?|HBM\d?", text, re.IGNORECASE):
+            return text.upper()
+    return None
+
+
 def _memory_entries(raw: Any) -> list[dict[str, Any]]:
+    """Return only modules or totals that a collector really reported."""
     entries: list[dict[str, Any]] = []
     items = _to_list(raw)
     if len(items) == 1 and isinstance(items[0], str) and "Memory Device" in items[0]:
@@ -973,7 +1062,7 @@ def _memory_entries(raw: Any) -> list[dict[str, Any]]:
         for block in re.split(r"(?m)^Memory Device[ \t]*$", items[0])[1:]:
             values = dict(re.findall(r"(?m)^\s+([^:\n]+):\s*([^\n]+)$", block))
             size = values.get("Size", "")
-            if not re.match(r"^\d+\s+[KMGT]B$", size, re.IGNORECASE):
+            if not re.match(r"^\d+\s+[KMGT]i?B$", size, re.IGNORECASE):
                 continue
             modules.append({"Size": size, "DeviceLocator": values.get("Locator"), "SerialNumber": values.get("Serial Number"),
                             "Manufacturer": values.get("Manufacturer"), "PartNumber": values.get("Part Number"), "type": values.get("Type")})
@@ -983,32 +1072,94 @@ def _memory_entries(raw: Any) -> list[dict[str, Any]]:
     for item in items:
         if isinstance(item, dict):
             capacity, unit = _size_to_value_unit(item.get("Capacity") or item.get("capacity") or item.get("Size") or item.get("size"))
+            if not capacity or unit is None:
+                # An empty slot or an unreadable size is not a module.
+                continue
+            locator = str(item.get("DeviceLocator") or item.get("device_locator") or item.get("Locator") or item.get("locator") or "").strip()
             entry = {
                 "quantity": 1,
-                "title": str(item.get("PartNumber") or item.get("Name") or item.get("DeviceLocator") or "Memory module")[:255],
-                "manufacturer": item.get("Manufacturer") or item.get("manufacturer"),
-                "type": item.get("MemoryType") or item.get("SMBIOSMemoryType") or item.get("type"),
+                "title": (_hardware_label(item.get("PartNumber")) or _hardware_label(item.get("Name")) or locator or "Memory module")[:255],
+                "manufacturer": _hardware_label(item.get("Manufacturer") or item.get("manufacturer")),
+                "type": _memory_type(item),
                 "capacity": capacity,
                 "unit": unit,
             }
-            locator = str(item.get("DeviceLocator") or item.get("device_locator") or item.get("Locator") or item.get("locator") or "").strip()
             serial = _drive_serial(item.get("SerialNumber") or item.get("serial"))
             if locator or serial:
                 marker = f" [LanLens memory: {(locator or serial)[:100]}]"
                 entry["title"] = entry["title"][:255-len(marker)] + marker
+            raw_type = str(item.get("SMBIOSMemoryType") or "").strip()
+            if not entry["type"] and raw_type.isdigit() and int(raw_type):
+                # Earlier releases sent this number as the type. Reconciliation
+                # clears exactly that value; it is never written itself.
+                entry["_legacy_type_id"] = int(raw_type)
             entries.append({k: v for k, v in entry.items() if v not in (None, "")})
     if entries:
         return entries[:32]
-    text = str(raw or "")
+    if any(isinstance(item, dict) for item in items):
+        return []
+    text = str(raw or "").strip()
     for line in text.splitlines():
         if line.strip().lower().startswith("mem:"):
             parts = line.split()
-            if len(parts) >= 2:
-                capacity, unit = _size_to_value_unit(parts[1])
-                if capacity:
-                    return [{"quantity": 1, "title": "System memory", "capacity": capacity, "unit": unit}]
-    capacity, unit = _size_to_value_unit(text)
-    return [{"quantity": 1, "title": "System memory", "capacity": capacity, "unit": unit}] if capacity else []
+            return _system_memory(parts[1]) if len(parts) >= 2 else []
+    # Accept a plain amount ("16 GB", or bytes), never a number out of prose.
+    if re.fullmatch(r"\d+(?:[.,]\d+)?\s*[KMGT]i?B?", text, re.IGNORECASE) or re.fullmatch(r"\d{8,}", text):
+        return _system_memory(text)
+    return []
+
+
+def _system_memory(size: Any) -> list[dict[str, Any]]:
+    capacity, unit = _size_to_value_unit(size)
+    return [{"quantity": 1, "title": "System memory", "capacity": capacity, "unit": unit}] if capacity and unit else []
+
+
+def _virtual_machine_memory(modules: list[dict[str, Any]], memory: Any) -> list[dict[str, Any]]:
+    """One entry with the total: modules of a VM are emulated, not hardware."""
+    if modules:
+        return [{"quantity": 1, "title": "System memory",
+                 "capacity": round(sum(entry["capacity"] for entry in modules), 2), "unit": 3}]
+    return _memory_entries(memory)
+
+
+_VIRTUAL_PLATFORM = re.compile(
+    r"vmware|\b(?:virtualbox|innotek|qemu|kvm|xen|bochs|openstack|ovirt|rhev|bhyve|nutanix ahv)\b"
+    r"|\bvirtual (?:machine|platform)\b|\bhvm domu\b|\bstandard pc \(|\bgoogle compute engine\b", re.IGNORECASE)
+
+
+def _with_esxi_hardware(hw: dict[str, str], esxi: dict[str, Any]) -> dict[str, str]:
+    """Add what vCenter knows about a physical host, in the form collectors use.
+
+    Only for facts no collector reported: an agent or scan on the host itself
+    also sees memory modules and is more detailed.
+    """
+    facts, result = esxi.get("hardware") or {}, dict(hw)
+    if not (hw.get("computer_system") or hw.get("model")) and (facts.get("vendor") or facts.get("model")):
+        result["computer_system"] = json.dumps({"Manufacturer": facts.get("vendor"), "Model": facts.get("model")})
+    if not (hw.get("bios") or hw.get("serial")) and facts.get("serial"):
+        result["bios"] = json.dumps({"SerialNumber": facts["serial"], "SMBIOSBIOSVersion": facts.get("bios_version")})
+    if not (hw.get("cpu") or hw.get("processor")) and facts.get("cpu_model"):
+        sockets, cores, threads = facts.get("cpu_sockets"), esxi.get("cpu_count"), facts.get("cpu_threads")
+        per_socket = lambda value: value // sockets if sockets and value and value % sockets == 0 else None
+        result["processor"] = json.dumps({key: value for key, value in {
+            "Name": facts["cpu_model"], "NumberOfCores": per_socket(cores), "NumberOfLogicalProcessors": per_socket(threads),
+            "MaxClockSpeed": facts.get("cpu_mhz")}.items() if value})
+    if not (hw.get("memory") or hw.get("physical_memory")) and esxi.get("memory_size_mib"):
+        result["memory"] = f'{esxi["memory_size_mib"] / 1024:.2f} GiB'
+    return result
+
+
+def _is_virtual_machine(hw: dict[str, str], vmware: dict[str, Any]) -> bool:
+    """Decide from the VMware link or the machine's own firmware, never from
+    the network vendor: a physical ESXi host also uses VMware MAC addresses."""
+    if vmware:
+        return True
+    identity = [_hardware_field_text(hw.get("computer_system"), ("Manufacturer", "manufacturer"), 255),
+                _hardware_field_text(hw.get("computer_system"), ("Model", "model"), 255),
+                hw.get("vendor"), hw.get("model")]
+    if any(_VIRTUAL_PLATFORM.search(str(value)) for value in identity if value):
+        return True
+    return bool(re.search(r"VMware Virtual RAM|\bVMW-\d+MB\b|Manufacturer[\"':\s]+QEMU", str(hw.get("physical_memory") or "")))
 
 
 def _drive_serial(value: Any) -> str:
@@ -1765,6 +1916,55 @@ def _append_field(fields: dict[str, Any], target: str, value: Any) -> None:
         fields[target] = value
 
 
+def _patch_history_value(findings: dict[str, dict[str, Any]]) -> Any:
+    entry = findings.get(PATCH_FINDING_TYPE, {}).get(PATCH_FINDING_KEY)
+    return entry.get("value") if isinstance(entry, dict) else None
+
+
+def _patch_logbook_cursor(state: Optional[IdoitDeviceSync], object_id: Any) -> Optional[list[str]]:
+    """Newest patch already written to the logbook of exactly this object."""
+    raw = getattr(state, "patch_logbook_state", None) if state is not None else None
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not object_id or str(data.get("object_id") or "") != str(object_id):
+        return None
+    cursor = data.get("cursor")
+    return [str(cursor[0]), str(cursor[1])] if isinstance(cursor, list) and len(cursor) == 2 else None
+
+
+async def _write_patch_logbook(client: Any, db: Session, device: Device, state: IdoitDeviceSync, object_id: str) -> dict[str, Any]:
+    """Write new patch history entries to the object's i-doit logbook.
+
+    The cursor advances after every confirmed entry, so an interrupted run
+    neither loses nor duplicates entries. The cursor is bound to the object id:
+    a relinked or recreated object receives a fresh, bounded backfill.
+    """
+    value = _patch_history_value(_latest_findings(db, device))
+    pending = pending_logbook_entries(value, _patch_logbook_cursor(state, object_id))
+    result: dict[str, Any] = {"pending": len(pending), "written": 0}
+    create = getattr(client, "create_logbook_entry", None)
+    if pending and create is None:
+        result["skipped"] = "client does not support logbook entries"
+        return result
+    for entry in pending:
+        try:
+            await create(object_id, entry["message"], entry["description"])
+        except IdoitConnectionError as exc:
+            result["failed"] = exc.message
+            result["failed_entry"] = entry["id"]
+            break
+        result["written"] += 1
+        state.patch_logbook_state = json.dumps({
+            "object_id": str(object_id), "cursor": [entry["installed_at"], entry["id"]],
+            "updated_at": datetime.utcnow().isoformat(),
+        })
+        db.commit()
+    result["remaining"] = pending_logbook_entries(value, _patch_logbook_cursor(state, object_id))
+    return result
+
+
 def _offline_retirement_due(device: Device, config: IdoitConfig) -> bool:
     if device.is_online or not device.last_seen:
         return False
@@ -1779,15 +1979,23 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     hw = _latest_hardware_findings(db, device)
     findings = _latest_findings(db, device)
     vmware = vmware_hardware_inventory(db, [device.id])[1].get(device.id, {}) if db is not None and device.id else {}
+    # An ESXi host is a physical machine that vCenter describes; everything
+    # below that depends on ``vmware`` applies to virtual machines.
+    esxi = vmware.get("host") or {}
+    if esxi:
+        vmware = {}
+        hw = _with_esxi_hardware(hw, esxi)
     model = _hardware_field_text(hw.get("computer_system"), ("Model", "model")) or hw.get("model") or _first_finding_text(findings, [("hardware", "model")], 500)
     serial = _hardware_field_text(hw.get("bios"), ("SerialNumber", "serial", "Serial")) or hw.get("serial") or _first_finding_text(findings, [("hardware", "serial")], 500)
     vendor = device.vendor_override or _hardware_field_text(hw.get("computer_system"), ("Manufacturer", "manufacturer"), 255) or hw.get("vendor") or _first_finding_text(findings, [("hardware", "vendor")], 255) or device.effective_vendor
     # An OS assignment must use a documented operating-system value. A kernel
     # release is supplementary metadata, not an OS object title, and JSON must
     # remain intact until _os_assigned_version extracts its display fields.
-    os_info = device.os_info or _first_documented_os_value(findings)
+    os_info = device.os_info or _first_documented_os_value(findings) or esxi.get("hardware", {}).get("os_version")
     cpu_raw = hw.get("cpu") or hw.get("processor") or _first_finding_text(findings, [("hardware", "cpu"), ("hardware", "processor")], 1500)
     cpu_details = _cpu_details(cpu_raw)
+    if cpu_details and (sockets := esxi.get("hardware", {}).get("cpu_sockets")):
+        cpu_details["description"] = f'{cpu_details.get("description", "")}\nProcessors: {sockets}\nTotal cores: {esxi.get("cpu_count", "unknown")}'.strip()[:1000]
     if vmware.get("cpu_count"):
         count = vmware["cpu_count"]
         cpu_details.setdefault("title", VMWARE_CPU_TITLE)
@@ -1797,10 +2005,16 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         description = [line for line in cpu_details.get("description", "").splitlines()
                        if not line.startswith(("Cores:", "Logical processors:", "Socket:"))]
         description.append(f"Virtual CPUs: {count} (VMware)")
+        topology = vmware.get("hardware") or {}
+        if topology.get("cpu_sockets") and topology.get("cores_per_socket"):
+            description.append(f'Virtual sockets: {topology["cpu_sockets"]}, cores per socket: {topology["cores_per_socket"]}')
         description.insert(0, VMWARE_CPU_SOURCE)
         cpu_details["description"] = "\n".join(description)[:1000]
     memory_modules = _memory_entries(hw.get("physical_memory")) if hw.get("physical_memory") else []
     memory = hw.get("memory") or _first_finding_text(findings, [("hardware", "memory")], 1500)
+    virtual_machine = _is_virtual_machine(hw, vmware)
+    if virtual_machine:
+        memory_modules = _virtual_machine_memory(memory_modules, memory)
     if vmware.get("memory_size_mib"):
         memory_modules = [{"quantity": 1, "title": "System memory",
                            "capacity": round(vmware["memory_size_mib"] / 1024, 2), "unit": 3}]
@@ -1815,6 +2029,9 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         # disk index they correspond to, or reuse a VMDK UUID as a disk serial.
         disks = [{"Model": disk.get("label") or "Virtual disk", "Size": disk["capacity_bytes"],
                   "DeviceID": f"VMware disk {disk['disk_id']}"} for disk in vmware["disks"]]
+    elif esxi.get("disks") and not disks:
+        disks = [{"Model": disk.get("label") or "Disk", "Size": disk["capacity_bytes"], "SerialNumber": disk.get("serial"),
+                  "DeviceID": disk["disk_id"]} for disk in esxi["disks"]]
     containers = _container_entries([
         entry["value"] for key in ("docker_containers", "podman_containers", "k3s_pods")
         if isinstance(entry := findings.get("container", {}).get(key), dict) and entry.get("value")
@@ -1830,6 +2047,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         ] if text
     ) or None
     licenses = _finding_text(findings, "audit", "licensing", 2500)
+    patch_history = _patch_history_value(findings)
     passive_discovery = _passive_discovery_summaries(db, device)
     source = {
         "label": label,
@@ -1863,7 +2081,8 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "licenses": licenses,
         "relationships": _relationships_summary(db, device),
         "lanlens_inventory": _lanlens_inventory_summary(device, findings, db),
-        "hardware_summary": hardware_summary(hw, vmware) if vmware else _hardware_summary(hw),
+        "hardware_summary": hardware_summary(hw, {"host": esxi} if esxi else vmware) if vmware or esxi else _hardware_summary(hw),
+        **idoit_patch_values(patch_history),
     }
     if IDOIT_VSPHERE_FIELDS.intersection(_mapping_fields(config)):
         source.update(idoit_vsphere_values(db, device))
@@ -1892,6 +2111,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         fields[external_id_field] = external_id_value
 
     idoit_sysid = None
+    state = None
     if db is not None:
         state = db.query(IdoitDeviceSync).filter(IdoitDeviceSync.device_id == device.id).first()
         if state and state.idoit_sysid:
@@ -1915,10 +2135,17 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         },
         "fields": fields,
     }
+    if virtual_machine:
+        payload["virtualMachine"] = True
     if operating_system := _operating_system_assignment(os_info, device.kernel_version):
         payload["operatingSystem"] = operating_system
     if applications := _software_assignments(findings):
         payload["applications"] = applications
+    if config.patch_logbook_enabled:
+        # Part of the payload (and hash) so new patches are not hidden by the
+        # unchanged-payload shortcut and are visible in the dry run.
+        payload["patchLogbook"] = pending_logbook_entries(
+            patch_history, _patch_logbook_cursor(state, state.idoit_object_id if state else None))
     return payload
 
 
@@ -2015,7 +2242,7 @@ def _safe_log_details(details: dict[str, Any]) -> str:
             summary["application_lookup"] = details["application_lookup"]
         if "application_resolution_counts" in details:
             summary["application_resolution_counts"] = details["application_resolution_counts"]
-        for key in ("application_save_counts", "drive_save_counts", "category_save_counts"):
+        for key in ("application_save_counts", "drive_save_counts", "category_save_counts", "patch_logbook"):
             if key in details:
                 summary[key] = details[key]
         if "applications" in details:
@@ -2103,20 +2330,35 @@ def _dialog_rows(raw: Any) -> Optional[list[dict[str, Any]]]:
     """Normalize a cmdb.dialog.read result into a list of {id, title} rows.
 
     The documented shape is a JSON array. Some i-doit versions serialize the
-    same entries as an object keyed by entry ID, or wrap them one level deeper
-    (a known API issue for several dialog properties). An empty dialog is a
-    valid, empty list. Anything else is rejected so a broken read never looks
-    like "manufacturer not found".
+    same entries as an object keyed by entry ID, or wrap them in further
+    levels together with empty entries (a known API issue for several dialog
+    properties). An empty dialog is a valid, empty list. Anything else is
+    rejected so a broken read never looks like "manufacturer not found".
     """
-    if isinstance(raw, dict) and raw and all(isinstance(value, dict) for value in raw.values()):
-        raw = [{"id": value.get("id", key), **value} for key, value in raw.items()]
-    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
-        raw = raw[0]
-    if raw in ({}, []):
-        return []
-    if not isinstance(raw, list) or any(not isinstance(row, dict) for row in raw):
-        return None
-    return raw
+    rows: list[dict[str, Any]] = []
+
+    def collect(value: Any, depth: int) -> bool:
+        if value in (None, "", [], {}):
+            return depth > 0 or value in ([], {})
+        if depth > 4:
+            return False
+        if isinstance(value, list):
+            return all(collect(item, depth + 1) for item in value)
+        if not isinstance(value, dict):
+            return False
+        if any(key in value for key in ("id", "title", "const")):
+            rows.append(value)
+            return True
+        if not all(str(key).isdigit() for key in value):
+            return False
+        for key, item in value.items():
+            if isinstance(item, dict) and item and "id" not in item and any(name in item for name in ("title", "const")):
+                rows.append({"id": key, **item})
+            elif not collect(item, depth + 1):
+                return False
+        return True
+
+    return rows if collect(raw, 0) else None
 
 
 def _plain_category_value(value: Any) -> Any:
@@ -2277,6 +2519,13 @@ def _windows_server_edition(value: Any) -> str | None:
     return edition.group(1) if edition else None
 
 
+_ARCHITECTURE = r"(?:x64|x86(?:[-_]64)?|amd64|arm64|aarch64|i[3-6]86|32[- ]?bit|64[- ]?bit)(?:[ -]edition)?"
+# Installers add the language as well: "(x64 de)", "(x64 en-US)".
+_ARCHITECTURE_SUFFIX = re.compile(
+    r"(?:\s*\(" + _ARCHITECTURE + r"(?:[ ,]+" + _ARCHITECTURE + r")?(?:[ ,]+[a-z]{2}(?:-[a-z]{2,4})?)?\)|\s*\[" + _ARCHITECTURE + r"\]|\s+" + _ARCHITECTURE + r")$",
+    re.IGNORECASE)
+
+
 def _application_title_candidates(value: str) -> list[str]:
     """Try exact titles after removing only trailing version/architecture noise.
 
@@ -2293,10 +2542,7 @@ def _application_title_candidates(value: str) -> list[str]:
     if normalized != title:
         candidates.append(normalized)
         title = normalized
-    arch = r"(?:x64|x86|amd64|arm64|aarch64|i[3-6]86|32[- ]?bit|64[- ]?bit)"
-    architecture_suffix = re.compile(
-        r"(?:\s*\(" + arch + r"\)|\s*\[" + arch + r"\]|\s+" + arch + r")$", re.IGNORECASE,
-    )
+    architecture_suffix = _ARCHITECTURE_SUFFIX
     # Dotted releases and explicit calendar/build formats; a bare year is a product edition.
     version = r"(?:\d{1,8}(?:\.\d{1,8}){1,5}(?:[-_]\d{1,8})*|(?:19|20)\d{2}[-.](?:0[1-9]|1[0-2])(?:[-_]\d{1,8})+|\d{1,8}(?:_\d{1,8}){1,5})"
     version_suffix = re.compile(
@@ -2317,7 +2563,58 @@ def _application_title_candidates(value: str) -> list[str]:
                 break
         else:
             break
+    for candidate in _container_image_products(candidates[0]):
+        if candidate.casefold() not in {existing.casefold() for existing in candidates}:
+            candidates.append(candidate)
     return candidates
+
+
+# Image repositories whose last part names the main component, not the product.
+_GENERIC_IMAGE_NAMES = {
+    "server", "app", "application", "web", "webapp", "www", "api", "core", "main", "base", "backend",
+    "frontend", "ui", "db", "database", "community", "enterprise", "standalone", "all-in-one",
+}
+# These are programs of their own: "grafana/agent" is "grafana agent", not Grafana.
+_SEPARATE_IMAGE_ROLES = {"agent", "client", "worker", "proxy", "runner", "exporter", "operator", "cli", "mcp"}
+# Official images whose repository differs from the product name.
+_IMAGE_PRODUCT_NAMES = {"postgres": "PostgreSQL", "mongo": "MongoDB", "httpd": "Apache HTTP Server"}
+_IMAGE_REFERENCE = re.compile(
+    r"(?:(?P<registry>(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?|localhost(?::\d+)?|[a-z0-9-]+:\d+)/)?"
+    r"(?P<path>[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*)"
+    r"(?::(?P<tag>[\w][\w.-]{0,127}))?(?:@sha256:[a-f0-9]{32,64})?")
+
+
+def _container_image_products(title: str) -> list[str]:
+    """Product names for an image reference, most specific first.
+
+    "alexrosbach/lanlens:1.7" is the application "lanlens". An ordinary
+    software title contains spaces or capitals and is returned unchanged.
+    """
+    match = _IMAGE_REFERENCE.fullmatch(title or "")
+    if not match:
+        return []
+    parts = match.group("path").split("/")
+    if len(parts) > 1 and parts[0] == "library":
+        parts = parts[1:]
+    if "/" not in title and not match.group("tag"):
+        # "postgres" may be an official image or a package of the same product.
+        return [_IMAGE_PRODUCT_NAMES[parts[0]]] if parts[0] in _IMAGE_PRODUCT_NAMES else []
+    name = parts[-1]
+    if name in _GENERIC_IMAGE_NAMES or name in _SEPARATE_IMAGE_ROLES:
+        if len(parts) < 2:
+            return []
+        name = parts[-2] if name in _GENERIC_IMAGE_NAMES else f"{parts[-2]} {name}"
+    products = [name]
+    base = re.sub(r"-(?:ce|ee|oss|alpine|slim|docker)$", "", name)
+    if base != name:
+        products.append(base)
+    if base in _IMAGE_PRODUCT_NAMES:
+        products.append(_IMAGE_PRODUCT_NAMES[base])
+    return products
+
+
+def _compact_product_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKC", value or "").casefold())
 
 
 def _application_match_key(value: str) -> str:
@@ -2367,8 +2664,7 @@ def _application_catalog_aliases(title: str) -> set[str]:
     # Architecture is not a product edition. Keep explicit catalog versions
     # intact: never map an installed release onto a different release.
     normalized = unicodedata.normalize("NFKC", title)
-    arch = r"(?:x64|x86|amd64|arm64|aarch64|i[3-6]86|32[- ]?bit|64[- ]?bit)"
-    without_arch = re.sub(r"(?:\s*\(" + arch + r"\)|\s*\[" + arch + r"\]|\s+" + arch + r")$", "", normalized, flags=re.IGNORECASE)
+    without_arch = _ARCHITECTURE_SUFFIX.sub("", normalized)
     return {_application_match_key(title), _application_match_key(without_arch)}
 
 
@@ -2767,6 +3063,20 @@ class IdoitClient:
                 object_id, matched_title = next(iter(matches.items()))
                 return {"object_id": object_id, "action": "matched_normalized", "title": wanted,
                         "matched_title": matched_title, "lookup": "normalized_catalog"}
+        # Image names are written together where products use spaces, hyphens
+        # or capitals ("pihole", "uptime-kuma"). Only for image references and
+        # only with exactly one catalog object.
+        for product in _container_image_products(wanted):
+            key = _compact_product_key(product)
+            matches = {oid: name for entries in self._application_catalog.values()
+                       for oid, name in entries.items() if len(key) >= 3 and _compact_product_key(name) == key}
+            if len(matches) > 1:
+                return {"object_id": None, "action": "ambiguous_match", "title": wanted,
+                        "candidates": list(matches.values()), "lookup": "container_image"}
+            if len(matches) == 1:
+                object_id, matched_title = next(iter(matches.items()))
+                return {"object_id": object_id, "action": "matched_normalized", "title": wanted,
+                        "matched_title": matched_title, "lookup": "container_image"}
         # A typed list can omit an object that a typed title query returns.
         # Recheck a cache miss by product title before declaring it missing.
         # This is an exact object-type/status scoped lookup, not substring matching.
@@ -3307,8 +3617,12 @@ class IdoitClient:
             return {"status": "ambiguous"}
         return {"status": "matched", "id": _object_id_as_int(next(iter(matches)))} if matches else {"status": "unmatched"}
 
-    async def resolve_dialog_id(self, category: str, prop: str, title: str, cache: dict) -> dict[str, Any]:
+    async def resolve_dialog_id(self, category: str, prop: str, title: str, cache: dict,
+                                const: Optional[str] = None) -> dict[str, Any]:
         """Resolve a plain dialog title to the tenant's existing entry ID.
+
+        A known dialog constant takes precedence: unlike the title it does not
+        depend on the i-doit language.
 
         The dialog is read once per synchronization run. Plain dialogs cannot
         be extended through the API, so an unknown title is reported instead
@@ -3322,13 +3636,70 @@ class IdoitClient:
                 raise IdoitConnectionError(
                     f"Invalid {category}.{prop} dialog response ({type(raw).__name__})", stage="dialog_read")
             cache[cache_key] = rows
-        wanted = _normalized_match_text(title)
-        matches = {oid for row in cache[cache_key]
-                   if _normalized_match_text(row.get("title")) == wanted
-                   if (oid := _object_reference_id(row.get("id")))}
-        if len(matches) > 1:
-            return {"status": "ambiguous"}
-        return {"status": "matched", "id": _object_id_as_int(next(iter(matches)))} if matches else {"status": "unmatched"}
+        for key, wanted in (("const", _normalized_match_text(const)), ("title", _normalized_match_text(title))):
+            matches = {oid for row in cache[cache_key]
+                       if wanted and _normalized_match_text(row.get(key)) == wanted
+                       if (oid := _object_reference_id(row.get("id")))}
+            if len(matches) == 1:
+                return {"status": "matched", "id": _object_id_as_int(next(iter(matches)))}
+            if matches:
+                return {"status": "ambiguous"}
+        return {"status": "unmatched", "available": [str(row.get("title") or row.get("const") or row.get("id"))[:60]
+                                                     for row in cache[cache_key][:20]]}
+
+    async def archive_category_entry(self, object_id: str, category: str, entry_id: str) -> Any:
+        """Archive one entry. i-doit keeps it and can restore it."""
+        entry = _object_id_as_int(entry_id)
+        result = await self.call("cmdb.category.delete", {
+            "objID": _object_id_as_int(object_id), "category": category, "cateID": entry})
+        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
+            raise IdoitConnectionError("i-doit rejected archiving the category entry", stage="jsonrpc_error",
+                                       endpoint=self.endpoint, jsonrpc_error=result)
+        return result
+
+    async def archive_virtual_memory_modules(self, object_id: str, include_unmarked: bool = False) -> dict[str, Any]:
+        """Archive module entries LanLens wrote for a virtual machine.
+
+        Only runs while exactly one "System memory" total exists, so the
+        object never loses its memory information. Entries without the
+        LanLens marker are touched only if they name an emulated VMware module
+        and the operator allows LanLens to overwrite existing values.
+        """
+        category = "C__CATG__MEMORY"
+        rows = [row for row in _category_entries(await self.read_category(object_id, category)) if _category_row_active(row)]
+        totals = [row for row in rows if _category_identity_key(category, row) == ("aggregate", "system memory")]
+        others = [row for row in rows if row not in totals]
+        result: dict[str, Any] = {"archived": [], "remaining": 0}
+        if len(totals) != 1 or not others:
+            result["remaining"] = len(others)
+            return result
+        for row in others:
+            title = _normalized_match_text(row.get("title"))
+            owned = " [lanlens memory: " in f" {title}" or (include_unmarked and (
+                re.fullmatch(r"vmw-\d+mb", title) is not None
+                or _normalized_match_text(row.get("manufacturer")) == "vmware virtual ram"))
+            entry_id = _category_entry_id(row)
+            if not owned or not entry_id:
+                result["remaining"] += 1
+                continue
+            await self.archive_category_entry(object_id, category, entry_id)
+            result["archived"].append(entry_id)
+        if result["archived"] and self.category_snapshot is not None:
+            self.category_snapshot.pop((str(object_id), category), None)
+        return result
+
+    async def cpu_frequency_unit_mismatch(self, object_id: str, title: str) -> Optional[str]:
+        """Read the CPU entries back and return a unit other than ``title``."""
+        if self.category_snapshot is not None:
+            self.category_snapshot.pop((str(object_id), "C__CATG__CPU"), None)
+        for row in _category_entries(await self.read_category(object_id, "C__CATG__CPU")):
+            unit = row.get("frequency_unit")
+            if not _category_row_active(row) or not isinstance(unit, dict):
+                continue
+            names = {_normalized_match_text(unit.get("title")), _normalized_match_text(unit.get("const"))} - {""}
+            if names and not names & {_normalized_match_text(title), _normalized_match_text(CPU_FREQUENCY_UNIT_CONSTANTS.get(title))}:
+                return str(unit.get("title") or unit.get("const"))
+        return None
 
     async def save_category(self, object_id: str, category: str, data: dict[str, Any], entry_id: Optional[str] = None) -> Any:
         object_int = _object_id_as_int(object_id)
@@ -3426,8 +3797,19 @@ class IdoitClient:
             if entry_id and claimed[entry_id] > 1:
                 results.append({"status": "ambiguous", "reason": "multiple_payload_rows_target_same_entry"})
                 continue
+            data = dict(data)
+            legacy_type = data.pop("_legacy_type_id", None)
+            if legacy_type and row is not None and "type" not in data:
+                current_type = row.get("type")
+                if isinstance(current_type, dict) and str(current_type.get("id")) == str(legacy_type):
+                    data["type"] = None
             changes = {field: value for field, value in data.items()
-                       if row is None or not _category_value_equal(field, row.get(field), value)}
+                       if (value is not None if row is None else not _category_value_equal(field, row.get(field), value))}
+            for pair in _UNIT_FIELD_PAIRS.get(category, ()):
+                # i-doit converts an amount with the unit of the same request.
+                # One without the other turns 2.5 GHz into 0 GHz or 2.5 THz.
+                if any(field in changes for field in pair) and all(data.get(field) not in (None, "") for field in pair):
+                    changes.update({field: data[field] for field in pair})
             if category == "C__CATG__MODEL" and "title" in changes and data.get("manufacturer") not in (None, ""):
                 # The model title Dialog+ depends on the manufacturer; send
                 # both together so i-doit resolves the title under it.
@@ -3453,7 +3835,7 @@ class IdoitClient:
                 if not new_id:
                     results.append({"status": "failed", "reason": "missing_created_entry_id"})
                     continue
-                rows.append({"id": new_id, "status": "2", **data})
+                rows.append({"id": new_id, "status": "2", **{k: v for k, v in data.items() if v is not None}})
                 results.append({"status": "created", "entry_id": new_id})
             else:
                 row.update(changes)
@@ -3500,6 +3882,19 @@ class IdoitClient:
             self.category_snapshot[(str(object_id), "C__CATG__GLOBAL")] = [{**entries[0], "description": cleaned}]
         return cleaned
 
+    async def create_logbook_entry(self, object_id: str, message: str, description: str = "",
+                                   comment: str = "LanLens patch history") -> Any:
+        # Source as constant and alert level as integer: i-doit's API rejects
+        # an integer source and ignores a string alert level.
+        return await self.call("cmdb.logbook.create", {
+            "object_id": _object_id_as_int(object_id),
+            "message": message,
+            "description": description,
+            "comment": comment,
+            "source": "C__LOGBOOK_SOURCE__EXTERNAL",
+            "alert_level": 1,
+        })
+
     async def object_sysid(self, object_id: str) -> Optional[str]:
         result = await self.read_object(object_id)
         if isinstance(result, dict):
@@ -3523,6 +3918,12 @@ class IdoitClient:
             await self.logout_best_effort()
 
 
+# Amounts are only meaningful together with their unit.
+_UNIT_FIELD_PAIRS = {
+    "C__CATG__CPU": (("frequency", "frequency_unit"),),
+    "C__CATG__MEMORY": (("capacity", "unit"),),
+    "C__CATG__DRIVE": (("capacity", "unit"),),
+}
 _SINGLE_VALUE_CATEGORIES = {"C__CATG__GLOBAL", "C__CATG__MODEL", "C__CATG__ACCOUNTING"}
 
 
@@ -3580,6 +3981,11 @@ def _category_identity_key(category, data):
         return ("ip", text("ipv4_address")) if text("ipv4_address") else ("hostname", text("hostname")) if text("hostname") else None
     if category in _SINGLE_VALUE_CATEGORIES:
         return ("singleton",)
+    if category.startswith("C__CATG__CUSTOM_FIELDS_") and not text("title"):
+        # Custom categories have no natural row identity. LanLens maintains
+        # one row (for example patch status fields); several existing rows
+        # stay ambiguous and are not overwritten.
+        return ("singleton",)
     return ("title", text("title")) if text("title") else None
 
 
@@ -3609,10 +4015,14 @@ def _matching_category_rows(category, rows, data, key):
             by_name = [row for row in rows if _normalized_match_text(row.get("hostname")) == hostname]
             return [row for row in rows if row in exact or row in by_name]
         return exact
+    if category == "C__CATG__CERTIFICATE" and key[0] == "certificate":
+        return matching_certificates(rows, data)
     return [row for row in rows if _category_identity_key(category, row) == key]
 
 
 def _category_value_equal(field, current, expected):
+    if expected is None:
+        return _plain_category_value(current) in (None, "", [])
     if field in ("application", "assigned_variant", "manufacturer") and _object_reference_id(expected):
         return _object_reference_id(current) == _object_reference_id(expected)
     if field == "mac":
@@ -3635,8 +4045,8 @@ def _category_value_equal(field, current, expected):
                     return True
             except (ValueError, TypeError):
                 pass
-        if field == "expire_date" and scalar(value)[:10] == want[:10]:
-            return True
+    if field == "expire_date":
+        return same_date(current, expected)
     return False
 
 
@@ -3709,12 +4119,37 @@ def _category_payloads(fields: dict[str, Any]) -> tuple[dict[str, Any], dict[str
     return categories, direct
 
 
-async def _resolve_cpu_frequency_units(client: Any, cpu_data: Any, cache: dict, details: dict[str, Any]) -> Optional[str]:
+def _cpu_unit_from_rows(rows: Any, title: str) -> tuple[Optional[int], bool]:
+    """Learn a unit ID from CPU entries i-doit itself returns.
+
+    Returns the ID and whether the entries contradict the documented IDs.
+    """
+    ids = set()
+    contradiction = False
+    const = _normalized_match_text(CPU_FREQUENCY_UNIT_CONSTANTS.get(title))
+    for row in _category_entries(rows):
+        unit = row.get("frequency_unit")
+        if not isinstance(unit, dict):
+            continue
+        oid = _object_reference_id(unit.get("id"))
+        names = {_normalized_match_text(unit.get("title")), _normalized_match_text(unit.get("const"))} - {""}
+        if not oid or not names:
+            continue
+        if names & {_normalized_match_text(title), const}:
+            ids.add(int(oid))
+        elif int(oid) == CPU_FREQUENCY_UNIT_DOCUMENTED_IDS.get(title):
+            contradiction = True
+    return (next(iter(ids)) if len(ids) == 1 else None), contradiction or len(ids) > 1
+
+
+async def _resolve_cpu_frequency_units(client: Any, cpu_data: Any, cache: dict, details: dict[str, Any],
+                                       object_id: Optional[str] = None) -> Optional[str]:
     """Replace symbolic CPU frequency units with the tenant's dialog IDs.
 
-    When a unit cannot be resolved, neither the frequency nor its unit is
-    written, so i-doit keeps its existing values instead of receiving a
-    guessed dialog ID or a clock speed paired with the wrong unit.
+    The dialog decides. If it cannot be read, the ID is taken from CPU entries
+    of the object, and finally from the i-doit API documentation; that last
+    case is verified after the save. When a unit stays unresolved, neither the
+    frequency nor its unit is written.
     """
     entries = [cpu_data] if isinstance(cpu_data, dict) else [entry for entry in cpu_data if isinstance(entry, dict)] if isinstance(cpu_data, list) else []
     pending = [entry for entry in entries
@@ -3725,10 +4160,27 @@ async def _resolve_cpu_frequency_units(client: Any, cpu_data: Any, cache: dict, 
     for entry in pending:
         title = entry["frequency_unit"].strip()
         if title not in resolutions:
+            failure_key = f"cpu_unit_read_failed:{title}"
             try:
-                resolutions[title] = await client.resolve_dialog_id("C__CATG__CPU", "frequency_unit", title, cache)
+                if failure_key in cache:
+                    resolutions[title] = dict(cache[failure_key])
+                else:
+                    resolutions[title] = await client.resolve_dialog_id(
+                        "C__CATG__CPU", "frequency_unit", title, cache, CPU_FREQUENCY_UNIT_CONSTANTS.get(title))
             except IdoitConnectionError as exc:
-                resolutions[title] = {"status": "read_failed", "error": exc.to_detail()}
+                resolutions[title] = cache[failure_key] = {"status": "read_failed", "error": exc.to_detail()}
+            unreadable = (resolutions[title]["status"] == "read_failed"
+                          or (resolutions[title]["status"] == "unmatched" and not resolutions[title].get("available")))
+            if unreadable and object_id:
+                try:
+                    learned, contradiction = _cpu_unit_from_rows(await client.read_category(object_id, "C__CATG__CPU"), title)
+                except IdoitConnectionError:
+                    learned, contradiction = None, True
+                if learned:
+                    resolutions[title] = {**resolutions[title], "status": "matched", "id": learned, "source": "existing_entry"}
+                elif not contradiction and title in CPU_FREQUENCY_UNIT_DOCUMENTED_IDS:
+                    resolutions[title] = {**resolutions[title], "status": "matched", "source": "documented_default",
+                                          "id": CPU_FREQUENCY_UNIT_DOCUMENTED_IDS[title]}
         resolution = resolutions[title]
         if resolution.get("status") == "matched":
             entry["frequency_unit"] = resolution["id"]
@@ -3737,11 +4189,18 @@ async def _resolve_cpu_frequency_units(client: Any, cpu_data: Any, cache: dict, 
             entry.pop("frequency_unit")
             entry.pop("frequency", None)
     details["cpu_frequency_unit_resolution"] = resolutions
-    unresolved = sorted(title for title, resolution in resolutions.items() if resolution.get("status") != "matched")
-    if unresolved:
-        return ("C__CATG__CPU: frequency unit " + ", ".join(unresolved)
-                + " not found unambiguously in the i-doit dialog; clock speed not modified")
-    return None
+    reasons = []
+    for title, resolution in sorted(resolutions.items()):
+        if resolution.get("status") == "matched":
+            continue
+        if resolution["status"] == "read_failed":
+            reason = "the i-doit dialog could not be read: " + str((resolution.get("error") or {}).get("message") or "unknown error")[:200]
+        elif resolution["status"] == "ambiguous":
+            reason = "the i-doit dialog contains it more than once"
+        else:
+            reason = "the i-doit dialog only contains " + (", ".join(resolution.get("available") or []) or "no entries")
+        reasons.append(f"frequency unit {title} not resolved ({reason})")
+    return "C__CATG__CPU: " + "; ".join(reasons) + "; clock speed not modified" if reasons else None
 
 
 def _drop_dependent_model_title(model_data: dict[str, Any]) -> str:
@@ -4099,7 +4558,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 model_data.pop("manufacturer")
                 sync_warnings.append(f"C__CATG__MODEL: manufacturer dialog lookup failed ({exc}); manufacturer not modified"
                                      + _drop_dependent_model_title(model_data))
-        cpu_warning = await _resolve_cpu_frequency_units(client, categories.get("C__CATG__CPU"), application_run, details)
+        cpu_warning = await _resolve_cpu_frequency_units(client, categories.get("C__CATG__CPU"), application_run, details, object_id)
         if cpu_warning:
             sync_warnings.append(cpu_warning)
         for category, data in categories.items():
@@ -4135,6 +4594,25 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     error = result.get("error") or {}
                     reason = error.get("message") if isinstance(error, dict) else None
                     sync_warnings.append(f"{category}: {result.get('reason', 'save rejected by i-doit')}; rejected fields: {rejected}" + (f"; {reason}" if category in ("C__CATG__DRIVE", "C__CATG__MODEL") and reason else ""))
+            if category == "C__CATG__CPU" and hasattr(client, "cpu_frequency_unit_mismatch"):
+                for unit_title, unit in (details.get("cpu_frequency_unit_resolution") or {}).items():
+                    if unit.get("source") != "documented_default" or not any(result.get("status") in {"created", "updated"} for result in category_results):
+                        continue
+                    try:
+                        mismatch = await client.cpu_frequency_unit_mismatch(object_id, unit_title)
+                    except IdoitConnectionError:
+                        mismatch = None
+                    if mismatch:
+                        sync_warnings.append(f"C__CATG__CPU: i-doit stored the clock speed as {mismatch} instead of {unit_title}; check the frequency unit dialog")
+            if category == "C__CATG__MEMORY" and payload.get("virtualMachine") and hasattr(client, "archive_virtual_memory_modules"):
+                try:
+                    memory_cleanup = await client.archive_virtual_memory_modules(object_id, config.overwrite_existing)
+                    details["virtual_memory_cleanup"] = memory_cleanup
+                    if memory_cleanup["remaining"]:
+                        log_only_warnings.append(f"C__CATG__MEMORY: {memory_cleanup['remaining']} further memory entries on this virtual machine "
+                                                 "were not written by LanLens and were left unchanged")
+                except IdoitConnectionError as exc:
+                    sync_warnings.append(f"C__CATG__MEMORY: outdated memory modules of this virtual machine could not be archived: {exc.message}")
             details["category_results"][category] = category_results if isinstance(data, list) else (category_results[0] if category_results else {"status": "skipped_empty"})
             counts = Counter(str(result.get("status", "failed")) for result in category_results)
             details["category_save_counts"][category] = {key: counts[key] for key in ("created", "updated", "unchanged", "ambiguous", "failed")}
@@ -4162,6 +4640,16 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                 db.rollback()
                 sync_warnings.append("VMware SYSID custom attribute writeback failed; check VM identity, selected attribute, existing value and permissions")
                 details["vsphere_sysid_writeback"] = "failed"
+
+        if config.patch_logbook_enabled:
+            patch_logbook = await _write_patch_logbook(client, db, device, state, object_id)
+            details["patch_logbook"] = {key: value for key, value in patch_logbook.items() if key != "remaining"}
+            if patch_logbook.get("failed"):
+                sync_warnings.append(f"Patch logbook: {patch_logbook['failed']}; {patch_logbook['written']} of "
+                                     f"{patch_logbook['pending']} entries written, the rest is retried on the next sync")
+            # The next payload no longer lists the transferred entries. Store
+            # that hash so the unchanged-payload shortcut keeps working.
+            state.payload_hash = payload_hash({**payload, "patchLogbook": patch_logbook.get("remaining", [])})
 
         now = datetime.utcnow()
         state.status = "synced_with_warnings" if sync_warnings or log_only_warnings else "synced"

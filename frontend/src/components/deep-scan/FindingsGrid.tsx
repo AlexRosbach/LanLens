@@ -21,7 +21,7 @@ function parseJsonString(raw: string): unknown {
   }
 }
 
-function normalizeStructuredValue(raw: unknown): unknown {
+export function normalizeStructuredValue(raw: unknown): unknown {
   if (typeof raw === 'string') return parseJsonString(raw)
   return raw
 }
@@ -134,7 +134,7 @@ function buildContainerTable(value: unknown): { headers: string[]; rows: string[
   }
 }
 
-function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[][] } | null {
+export function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[][] } | null {
   const normalized = normalizeStructuredValue(value)
   const items = asArray(normalized).filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
   if (items.length > 0) {
@@ -187,7 +187,7 @@ function parseTable(text: string): { headers: string[]; rows: string[][] } | nul
 // ── Compact extractors ─────────────────────────────────────────────────────────
 
 /** Extract a one-liner summary from a finding for compact mode. Returns null = hide in compact. */
-function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>['t']): string | null {
+export function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>['t']): string | null {
   const normalizedValue = normalizeStructuredValue(finding.value)
   const raw = parseValue(normalizedValue)
   const key = finding.key
@@ -447,8 +447,8 @@ function KvTable({ pairs }: { pairs: { key: string; value: string }[] }) {
     <div className="grid grid-cols-[minmax(140px,auto)_1fr] gap-x-4 gap-y-1.5">
       {pairs.map((p, i) => (
         <div key={i} className="contents">
-          <span className="text-xs text-text-subtle capitalize">{p.key}</span>
-          <span className="text-xs text-text-base break-all">{p.value || '—'}</span>
+          <span className="text-sm text-text-muted capitalize">{p.key}</span>
+          <span className="text-sm text-text-base break-all">{p.value || '—'}</span>
         </div>
       ))}
     </div>
@@ -458,7 +458,7 @@ function KvTable({ pairs }: { pairs: { key: string; value: string }[] }) {
 function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full text-xs">
+      <table className="w-full text-sm">
         <thead>
           <tr className="bg-surface2 border-b border-border">
             {headers.map((h, i) => (
@@ -470,7 +470,7 @@ function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
           {rows.map((row, ri) => (
             <tr key={ri} className="border-b border-border last:border-0 hover:bg-surface2">
               {headers.map((_, ci) => (
-                <td key={ci} className="px-3 py-1.5 text-text-base font-mono">{row[ci] ?? '—'}</td>
+                <td key={ci} className="px-3 py-2 text-text-base">{row[ci] ?? '—'}</td>
               ))}
             </tr>
           ))}
@@ -517,6 +517,7 @@ const KEY_LABEL_KEYS: Record<string, string> = {
   sql_instances: 'finding_sql_instances',
   ad_domain: 'finding_ad_domain',
   dhcp_scopes: 'finding_dhcp_scopes',
+  patch_history: 'finding_patch_history',
 }
 
 function getFindingLabel(key: string, t: ReturnType<typeof useI18n>['t']) {
@@ -535,10 +536,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
@@ -550,10 +551,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
@@ -573,7 +574,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     ]
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={pairs} />
       </div>
     )
@@ -591,7 +592,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     ]
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={pairs} />
       </div>
     )
@@ -603,7 +604,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
         </div>
       )
@@ -616,7 +617,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
       const rows = items.map((item) => [String(item.Name || '—'), Number(item.LicenseStatus) === 1 ? t('finding_licensed') : String(item.LicenseStatus ?? '—')])
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={['Name', 'Status']} rows={rows} />
         </div>
       )
@@ -626,8 +627,8 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (!rawText.includes('\n') && rawText.length < 120) {
     return (
       <div className="grid grid-cols-[minmax(160px,auto)_1fr] gap-x-4 items-start py-2 border-b border-border last:border-0">
-        <span className="text-xs font-medium text-text-muted">{label}</span>
-        <span className="text-xs text-text-base break-all">{rawText}</span>
+        <span className="text-sm font-medium text-text-muted">{label}</span>
+        <span className="text-sm text-text-base break-all">{rawText}</span>
       </div>
     )
   }
@@ -636,7 +637,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (kvPairs) {
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={kvPairs} />
       </div>
     )
@@ -646,7 +647,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (rawTable && rawTable.rows.length > 0) {
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <DataTable headers={rawTable.headers} rows={rawTable.rows} />
       </div>
     )
@@ -658,10 +659,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
@@ -670,10 +671,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
 
   return (
     <div className="py-3 border-b border-border last:border-0 space-y-2">
-      <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+      <p className="text-sm font-semibold text-text-base">{label}</p>
       <CollapsiblePre text={rawText} />
       {normalizeSource(finding.source) && (
-        <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+        <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
       )}
     </div>
   )
@@ -686,8 +687,8 @@ function CompactRow({ finding }: { finding: DeepScanFinding }) {
   if (compact === null) return null
   return (
     <div className="grid grid-cols-[minmax(120px,auto)_1fr] gap-x-4 items-start py-1.5 border-b border-border last:border-0">
-      <span className="text-xs font-medium text-text-muted capitalize">{label}</span>
-      <span className="text-xs text-text-base break-all">{compact}</span>
+      <span className="text-sm font-medium text-text-muted capitalize">{label}</span>
+      <span className="text-sm text-text-base break-all">{compact}</span>
     </div>
   )
 }
@@ -698,7 +699,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
 
   if (findings.length === 0) {
     return (
-      <p className="text-sm text-text-subtle py-6 text-center">
+      <p className="text-sm text-text-muted py-6 text-center">
         {emptyMessage || t('deep_scan_no_findings')}
       </p>
     )
@@ -718,7 +719,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
       ) : (
         <div>
           {visibleInCompact.length === 0 ? (
-            <p className="text-sm text-text-subtle py-4 text-center">
+            <p className="text-sm text-text-muted py-4 text-center">
               {emptyMessage || t('deep_scan_no_findings')}
             </p>
           ) : (
@@ -734,7 +735,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
       {!alwaysExpanded && <div className="flex justify-end mt-3">
         <button
           onClick={() => setExpanded(!expanded)}
-          className="text-xs text-text-subtle hover:text-primary transition-colors"
+          className="text-sm text-text-muted hover:text-primary transition-colors"
         >
           {expanded
             ? `▲ ${t('collapse')}`

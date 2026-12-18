@@ -14,20 +14,28 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth.dependencies import get_current_user
+from ..auth.dependencies import get_current_user, get_session_user
 from ..database import get_db
-from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, User, WindowsAgent
+from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, Segment, User, WindowsAgent
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
 from ..services.inventory_timeline import record_inventory_changes
-from ..services.agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
+from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agents, selected_agents
+from ..services.agent_queue import (
+    AGENT_VIEWS, Locations, agent_policy, complete_slot, load_settings, offer_agent_update, overview, release_slot, request_slot,
+)
+from ..services.agent_updates import (
+    ACTIVE_UPDATE_STATES, get_agent_manifest, queue_agent_update, record_update_event, release_label,
+)
 from ..services.hostname_authority import apply_hostname
+from ..services.patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, normalize_patch_history
+from ..services.text_repair import repair_value
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "windows_agent"
@@ -159,7 +167,7 @@ class AgentEnrollRequest(BaseModel):
 
 
 class AgentFinding(BaseModel):
-    finding_type: Literal["hardware", "os", "software", "service", "container", "audit", "hypervisor"]
+    finding_type: Literal["hardware", "os", "software", "service", "container", "audit", "hypervisor", "patch"]
     key: str = Field(min_length=1, max_length=256)
     value: Any = None
     source: Optional[str] = Field(default=None, max_length=64)
@@ -354,6 +362,11 @@ def enroll_agent(payload: AgentEnrollRequest, db: Session = Depends(get_db)) -> 
             WindowsAgent.update_error_code: None,
             WindowsAgent.update_requested_at: None,
             WindowsAgent.update_updated_at: None,
+            WindowsAgent.update_offered_at: None,
+            WindowsAgent.slot_capable: False,
+            WindowsAgent.last_report_seconds: None,
+            WindowsAgent.last_slot_result: None,
+            WindowsAgent.last_slot_result_at: None,
         }, synchronize_session=False)
         if replaced != 1:
             db.rollback()
@@ -421,15 +434,201 @@ def get_agent_settings(
     authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Read the central schedule without uploading inventory or changing state."""
+    """Read the central schedule without uploading inventory.
+
+    A queued agent update is only handed out while fewer than the configured
+    number of updates are running.
+    """
     agent = _authenticated_agent(authorization, db)
+    update = offer_agent_update(db, agent)
     return {
         "report_interval_minutes": agent.desired_report_interval_minutes,
         "schedule_mode": agent.desired_schedule_mode or "interval",
         "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
         "schedule_time": agent.desired_schedule_time,
-        "update": pending_agent_update(agent),
+        "reporting": agent_policy(load_settings(db)),
+        "update": update,
     }
+
+
+class AgentSlotRequest(BaseModel):
+    reason: Literal["scheduled", "manual", "initial", "retry", "update"] = "scheduled"
+    ip_addresses: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("ip_addresses")
+    @classmethod
+    def validate_ips(cls, values):
+        return [str(ipaddress.ip_address(value)) for value in values]
+
+
+class AgentSlotRelease(BaseModel):
+    lease_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    result: Literal["failed", "cancelled"] = "failed"
+
+
+@router.post("/report-slot")
+def request_report_slot(
+    payload: AgentSlotRequest,
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Ask before collecting inventory. The answer is either go, or when to ask again."""
+    return request_slot(db, _authenticated_agent(authorization, db), payload.reason, payload.ip_addresses)
+
+
+@router.post("/report-slot/release")
+def release_report_slot(
+    payload: AgentSlotRelease,
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    return {"released": release_slot(db, _authenticated_agent(authorization, db), payload.lease_id, payload.result)}
+
+
+@router.get("/overview")
+def get_agent_overview(
+    view: str = Query("all", max_length=32),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    search: str = Query("", max_length=200),
+    platform: str = Query("", pattern="^(|windows|linux)$"),
+    segment_id: Optional[int] = Query(None, ge=0),
+    token_id: Optional[int] = Query(None, ge=1),
+    include_ids: bool = False,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    if view not in AGENT_VIEWS:
+        raise HTTPException(status_code=400, detail="Unknown agent view")
+    return overview(db, view, limit, offset=offset, search=search, platform=platform,
+                    segment_id=segment_id, token_id=token_id, include_ids=include_ids)
+
+
+class AgentSelection(BaseModel):
+    # Agent IDs, not device IDs: a delayed request must never change a
+    # registration that replaced the one the operator saw.
+    agent_ids: list[str] = Field(min_length=1, max_length=10000)
+
+
+class AgentBulkSchedule(AgentSelection, AgentSchedule):
+    pass
+
+
+@router.post("/bulk/schedule")
+def set_agent_schedules(payload: AgentBulkSchedule, db: Session = Depends(get_db),
+                        _: User = Depends(get_current_user)) -> dict[str, int]:
+    result = {"changed": 0, "local": 0, "unavailable": len(set(payload.agent_ids))}
+    for agent in selected_agents(db, payload.agent_ids):
+        if agent.revoked_at is not None:
+            continue
+        result["unavailable"] -= 1
+        if agent.schedule_owner == "local":
+            # Only the endpoint can hand its schedule back to LanLens.
+            result["local"] += 1
+            continue
+        apply_schedule(agent, payload)
+        result["changed"] += 1
+    db.commit()
+    return result
+
+
+@router.post("/bulk/update")
+def update_selected_agents(payload: AgentSelection, db: Session = Depends(get_db),
+                           user: User = Depends(get_current_user)) -> dict[str, int]:
+    """Queue the shipped bundle for the selection, including failed attempts.
+
+    The gradual rollout and its limit apply as for all other updates.
+    """
+    releases = {platform: get_agent_manifest(platform)["release_id"] for platform in ("windows", "linux")}
+    result = {"queued": 0, "current": 0, "active": 0, "manual": 0, "unavailable": len(set(payload.agent_ids))}
+    for agent in selected_agents(db, payload.agent_ids):
+        if agent.revoked_at is not None:
+            continue
+        release = releases.get(agent.platform or "")
+        if agent.agent_release_id is not None and agent.agent_release_id == release:
+            key = "current"
+        elif release is None or not agent.update_capable:
+            key = "manual"
+        elif agent.update_status in ACTIVE_UPDATE_STATES:
+            key = "active"
+        elif queue_agent_update(db, agent, user.username):
+            key = "queued"
+        else:
+            continue
+        result["unavailable"] -= 1
+        result[key] += 1
+    db.commit()
+    return result
+
+
+@router.post("/bulk/revoke")
+def revoke_selected_agents(payload: AgentSelection, db: Session = Depends(get_db),
+                           _: User = Depends(get_session_user)) -> dict[str, int]:
+    """Disable registrations; stored inventory and shared tokens are retained."""
+    revoked = revoke_agents(db, payload.agent_ids)
+    return {"revoked": revoked, "unavailable": len(set(payload.agent_ids)) - revoked}
+
+
+class AgentRolloutRequest(BaseModel):
+    platform: Optional[Literal["windows", "linux"]] = None
+    segment_id: Optional[int] = None
+    limit: Optional[int] = Field(default=None, ge=1, le=10000)
+    retry_failed: bool = False
+
+
+@router.post("/updates")
+def request_agent_rollout(
+    payload: AgentRolloutRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    """Queue the bundle shipped by this server for every outdated agent.
+
+    Only the request is stored here. Agents receive it gradually, see
+    ``offer_agent_update``. Agents whose last attempt at this exact bundle
+    failed are skipped unless a retry is explicitly requested.
+    """
+    releases = {platform: get_agent_manifest(platform)["release_id"] for platform in ("windows", "linux")}
+    locations = Locations(db.query(Segment).all()) if payload.segment_id is not None else None
+    pairs = (db.query(WindowsAgent, Device.ip_address).join(Device, Device.id == WindowsAgent.device_id)
+             .filter(WindowsAgent.revoked_at.is_(None)).order_by(WindowsAgent.id).all())
+    result = {"queued": 0, "current": 0, "active": 0, "manual": 0, "failed_before": 0}
+    for agent, ip_address in pairs:
+        if payload.platform and agent.platform != payload.platform:
+            continue
+        if locations is not None and locations.find([ip_address]) != payload.segment_id:
+            continue
+        release = releases.get(agent.platform or "")
+        if release is None or not agent.update_capable:
+            result["manual"] += 1
+        elif agent.agent_release_id == release:
+            result["current"] += 1
+        elif agent.update_status in ACTIVE_UPDATE_STATES:
+            result["active"] += 1
+        elif agent.update_status in {"failed", "rolled_back"} and agent.update_release_id == release and not payload.retry_failed:
+            result["failed_before"] += 1
+        elif (payload.limit is None or result["queued"] < payload.limit) and queue_agent_update(db, agent, user.username):
+            result["queued"] += 1
+    db.commit()
+    return result
+
+
+@router.post("/updates/cancel")
+def cancel_agent_rollout(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, int]:
+    """Stop a rollout: withdraw requests no endpoint has received yet."""
+    now = datetime.utcnow()
+    cancelled = 0
+    waiting = db.query(WindowsAgent).filter(
+        WindowsAgent.update_status == "queued", WindowsAgent.update_offered_at.is_(None)).all()
+    for agent in waiting:
+        changed = db.query(WindowsAgent).filter(
+            WindowsAgent.id == agent.id, WindowsAgent.update_request_id == agent.update_request_id,
+            WindowsAgent.update_status == "queued", WindowsAgent.update_offered_at.is_(None),
+        ).update({WindowsAgent.update_status: "cancelled", WindowsAgent.update_updated_at: now}, synchronize_session=False)
+        if changed:
+            cancelled += 1
+            record_update_event(db, agent, f"Agent update cancelled by {user.username}", source="manual",
+                                target=release_label(agent.update_version, agent.update_build))
+    db.commit()
+    return {"cancelled": cancelled}
 
 
 @router.post("/update-status")
@@ -472,6 +671,14 @@ def record_agent_update_progress(
     if changed != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Update state changed concurrently")
+    if payload.status != previous_status:
+        target = release_label(agent.update_version, agent.update_build)
+        messages = {"downloading": f"Agent update to {target} is downloading",
+                    "installing": f"Agent update to {target} is being installed",
+                    "succeeded": f"Agent update to {target} installed",
+                    "failed": f"Agent update to {target} failed ({payload.error_code or 'no details reported'})",
+                    "rolled_back": f"Agent update to {target} failed ({payload.error_code or 'no details reported'}); previous version restored"}
+        record_update_event(db, agent, messages[payload.status], source=f"lanlens_{agent.platform or 'windows'}_agent", target=target)
     db.commit()
     return {"status": "recorded"}
 
@@ -549,13 +756,21 @@ def report_agent_inventory(
         db.rollback()
         raise HTTPException(status_code=409, detail="Agent identity or sequence changed")
     if update_observation:
-        db.query(WindowsAgent).filter(
+        observed = db.query(WindowsAgent).filter(
             WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
             WindowsAgent.revoked_at.is_(None), WindowsAgent.last_sequence == payload.sequence,
             WindowsAgent.update_request_id == agent.update_request_id,
             WindowsAgent.update_release_id == agent.update_release_id,
             WindowsAgent.update_status == agent.update_status,
         ).update(update_observation, synchronize_session=False)
+        if observed and agent.update_status != update_observation[WindowsAgent.update_status]:
+            target = release_label(agent.update_version, agent.update_build)
+            record_update_event(
+                db, agent, f"Agent update to {target} confirmed by an inventory report"
+                if update_observation[WindowsAgent.update_status] == "succeeded"
+                else f"Agent update to {target} failed (unsupported)",
+                source=f"lanlens_{payload.platform}_agent", target=target)
+    complete_slot(db, agent.id, now)
     previous_identity = {field: getattr(device, field) for field in ("hostname", "ip_address", "os_info", "kernel_version")}
     device = _find_or_create_device(payload, db)
     identity_changes = [f"device/{field}" for field, old in previous_identity.items() if getattr(device, field) != old]
@@ -578,10 +793,21 @@ def report_agent_inventory(
         identity = (finding.finding_type, finding.key)
         if identity in seen:
             continue
+        # Windows Agents before build 20261217.0008 send umlauts in the wrong code page.
+        value = repair_value(finding.value) if payload.platform == "windows" else finding.value
+        if finding.finding_type == PATCH_FINDING_TYPE:
+            # Agents send raw apt/rpm text or Windows Update JSON. Only the
+            # known key is accepted, and only once it parses; otherwise the
+            # previous patch history is retained.
+            if finding.key != PATCH_FINDING_KEY:
+                continue
+            value = normalize_patch_history(value)
+            if value is None:
+                continue
         seen.add(identity)
         findings.append(DeepScanFinding(
             device_id=device.id, run_id=run.id, finding_type=finding.finding_type,
-            key=finding.key, value_json=json.dumps(finding.value), source=source,
+            key=finding.key, value_json=json.dumps(value), source=source,
         ))
     db.add_all(findings)
     # Outbound hypervisor observations use the same reconciliation contract as
@@ -615,13 +841,14 @@ def report_agent_inventory(
         db.add(DeviceChangeEvent(device_id=device.id, event_type="agent_inventory_received",
                                  source=source, message=message, created_at=now))
     db.commit()
+    update = offer_agent_update(db, agent)
     return {"status": "accepted", "device_id": device.id, "run_id": run.id,
             "finding_count": len(findings), "software_count": len(payload.software), "changed_count": len(changed),
             "report_interval_minutes": agent.desired_report_interval_minutes,
             "schedule_mode": agent.desired_schedule_mode,
             "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""],
             "schedule_time": agent.desired_schedule_time,
-            "update": pending_agent_update(agent)}
+            "update": update}
 
 
 def _reconcile_agent_guests(db: Session, device_id: int, run_id: int, findings: list[AgentFinding]) -> None:

@@ -58,7 +58,7 @@ the URL and token variables are set again before use.
 
 | Scope | Allowed operations |
 |---|---|
-| `inventory:read` | Registered inventory GET routes: devices, ports, services, segments, topology, changes, software, dashboards, scan history/status, Deep Scan findings and relationships, VMware, SNMP, DNS/DHCP observations, inventory reports, passive discovery and notifications. |
+| `inventory:read` | Registered inventory GET routes: devices, ports, services, segments, topology, changes, software, dashboards, scan history/status, Deep Scan findings and relationships, VMware, SNMP, DNS/DHCP observations, inventory reports, the complete export, patches, agents, scan nodes, auto-scan rules, i-doit/CMDB logs, passive discovery and notifications. |
 | `scans:trigger` | Registered scan POST routes: network discovery, port scans, device status refresh, Deep Scan, VMware discovery, SNMP polls, passive/DHCP capture, configured DNS AXFR synchronization and TLS checks. |
 
 Managed tokens use an explicit method-and-route allowlist. They cannot change
@@ -99,6 +99,32 @@ curl --fail-with-body --silent --show-error \
   "${LANLENS_URL}/api/integrations/capabilities"
 ```
 
+## Complete data export
+
+`GET /api/inventory/export` returns everything LanLens knows about each device,
+including archived devices: master data with VMware, SNMP and i-doit status, services,
+manual connections and ports, IP history, all Deep Scan findings, installed
+software with i-doit status, the patch history, agent, host/guest relationships,
+DNS names, passive discovery, DHCP and SNMP results.
+
+- `include=software,patches` limits the answer to the named sections.
+- `changed_since=2026-12-17T00:00:00Z` returns only devices seen or changed since then.
+- `device_id=<id>` returns one device.
+- `disabled_sections` names sections whose module is switched off, with the
+  setting. A missing section is therefore never mistaken for missing data.
+- `software` and `patches` are `null` if no collector has reported them yet.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer ${LANLENS_TOKEN}" \
+  "${LANLENS_URL}/api/inventory/export?limit=50&offset=0"
+```
+
+Histories that grow with every event have their own paged routes: timeline and
+changes, ping history, port scans, Deep Scan runs, notifications. Credentials, users,
+tokens, connection settings, backups and the diagnostic log are never available
+to integration tokens.
+
 ## Pagination, counts and completeness
 
 There is no universal pagination mechanism. Use the contract for each route:
@@ -107,8 +133,11 @@ There is no universal pagination mechanism. Use the contract for each route:
 |---|---|
 | `/api/devices` | `items` array without offset/limit pagination. `total`, `online`, `offline`, `unregistered` and `archived` are inventory counters, not the number of filtered rows. Use `items.length` for returned rows. |
 | `/api/inventory/applications` | `offset` starts at 0; `limit` is 1–100, default 25. `total` is the count in the selected grouping/detail view before paging. Increment offset by returned rows until offset + returned rows reaches total. |
+| `/api/inventory/patches` | Same paging as applications. Read `patches`, `devices` (`group_by=device`) or `installations` (`patch_id=<id>` or `selected_device_id=<id>`). `days=0` returns the entire stored history. Requires the Patches feature. |
 | `/api/dashboards/{id}/preview` | `limit` is 1–5,000, a result ceiling with no offset. Compare `devices.length` with `total`. Partition larger results with narrower saved filters. |
-| History/event routes | Some use a limit or time window and provide bounded history, not an all-time export. Read each route's parameters rather than adding unsupported offset fields. |
+| `/api/inventory/export` | Complete device records. `limit` is 1–50, default 25; continue with `next_offset` until it is `null`. |
+| `/api/agents/overview` | `limit` 1–500 and `offset`; `item_total` is the number of matching agents. |
+| Lists returned as a plain array | Timeline, changes and their export, ping history, port scans, Deep Scan runs, DHCP observations, scan history, notifications, SNMP endpoints and results, i-doit and CMDB logs accept `limit` and `offset`. The response header `X-Total-Count` contains the number of matching rows; a shorter array is a page, not the complete list. Passive discovery merges repeated observations; use `raw=true` to read every stored one with paging. |
 
 For application grouping read `products`; for `group_by=device` read `devices`;
 for `application_id=<id>` read `installations`. The other arrays are empty by

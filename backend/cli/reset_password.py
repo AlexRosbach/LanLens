@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Reset the LanLens admin password directly in the SQLite database.
+Reset the LanLens admin password directly in the configured database.
 This bypasses the API entirely — works even if the app is down.
 
 Usage:
@@ -10,50 +10,49 @@ Usage:
 import argparse
 import getpass
 import os
-import sqlite3
 import sys
 
-DB_PATH = os.environ.get("DB_PATH", "/data/lanlens.db")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+os.environ.setdefault("SECRET_KEY", "init-placeholder-32chars-do-not-use")
+
+from sqlalchemy import MetaData, Table, select, update
+from sqlalchemy.exc import DBAPIError, NoSuchTableError
+
+from backend.auth.password import hash_password
+from backend.database import DB_PATH, IS_SQLITE, engine
 
 
-def hash_bcrypt(password: str) -> str:
-    try:
-        from passlib.context import CryptContext
-        ctx = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
-        return ctx.hash(password)
-    except ImportError:
-        print("ERROR: passlib is not installed.", file=sys.stderr)
-        sys.exit(1)
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
 
 
-def reset_password(new_password: str):
+def reset_password(new_password: str, bind=None):
     if len(new_password) < 8:
-        print("ERROR: Password must be at least 8 characters.", file=sys.stderr)
-        sys.exit(1)
-
-    if not os.path.exists(DB_PATH):
-        print(f"ERROR: Database not found at {DB_PATH}", file=sys.stderr)
-        sys.exit(1)
-
-    password_hash = hash_bcrypt(new_password)
-
-    conn = sqlite3.connect(DB_PATH)
+        fail("Password must be at least 8 characters.")
+    if bind is None:
+        bind = engine
+        if IS_SQLITE and not os.path.exists(DB_PATH):
+            fail(f"Database not found at {DB_PATH}")
     try:
-        cur = conn.execute("SELECT id, username FROM users WHERE username='admin'")
-        row = cur.fetchone()
-        if not row:
-            print("ERROR: No admin user found in database.", file=sys.stderr)
-            sys.exit(1)
-
-        conn.execute(
-            "UPDATE users SET password_hash=?, force_password_change=1 WHERE username='admin'",
-            (password_hash,),
-        )
-        conn.commit()
-        print("Password reset successfully.")
-        print("The admin user will be prompted to change it on next login.")
-    finally:
-        conn.close()
+        with bind.begin() as connection:
+            # Reflect the real table: an emergency reset must also work before
+            # a pending migration has added newer columns.
+            users = Table("users", MetaData(), autoload_with=connection)
+            if connection.execute(select(users.c.id).where(users.c.username == "admin")).first() is None:
+                fail("No admin user found in database.")
+            values = {"password_hash": hash_password(new_password), "force_password_change": True}
+            if {"role", "is_active", "auth_source"} <= set(users.c.keys()):
+                # Emergency recovery also restores the local administrator account
+                # if it was deactivated or demoted through user management.
+                values.update({"role": "admin", "is_active": True, "auth_source": "local", "deactivated_at": None})
+            connection.execute(update(users).where(users.c.username == "admin").values(**values))
+    except NoSuchTableError:
+        fail("The database contains no LanLens users table.")
+    except DBAPIError as error:
+        fail(f"Database access failed ({type(error.orig).__name__}).")
+    print("Password reset successfully.")
+    print("The admin user will be prompted to change it on next login.")
 
 
 def main():

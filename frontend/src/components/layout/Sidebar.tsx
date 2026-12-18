@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n'
 import { APP_VERSION, GITHUB_REPO } from '../../version'
 import { dismissUpdate, useUpdateCheck } from '../../hooks/useUpdateCheck'
 import { useUiSettingsStore } from '../../store/uiSettingsStore'
+import { useAuthStore } from '../../store/authStore'
 
 interface Props {
   onClose?: () => void
@@ -26,8 +27,10 @@ export default function Sidebar({ onClose }: Props) {
   const update = useUpdateCheck()
   const navigate = useNavigate()
   const advancedViewEnabled = useUiSettingsStore((state) => state.advancedViewEnabled)
+  const isAdmin = useAuthStore((state) => state.user?.role ?? 'admin') === 'admin'
   const showServicesNav = useUiSettingsStore((state) => state.showServicesNav)
   const showApplicationsNav = useUiSettingsStore((state) => state.showApplicationsNav)
+  const showPatchesNav = useUiSettingsStore((state) => state.showPatchesNav)
   const showDhcpMonitorNav = useUiSettingsStore((state) => state.showDhcpMonitorNav)
   const showNetworkTopologyNav = useUiSettingsStore((state) => state.showNetworkTopologyNav)
   const showCustomDashboards = useUiSettingsStore((state) => state.showCustomDashboards)
@@ -89,6 +92,11 @@ export default function Sidebar({ onClose }: Props) {
     label: t('nav_applications'),
     icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>,
   }] : []
+  const patchItems: NavItem[] = advancedViewEnabled && showPatchesNav ? [{
+    to: '/patches',
+    label: t('nav_patches'),
+    icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3zM9 12l2 2 4-4" /></svg>,
+  }] : []
   const dhcpItems: NavItem[] = advancedViewEnabled && showDhcpMonitorNav ? [{
       to: '/dhcp-monitor',
       label: t('nav_dhcp_monitor'),
@@ -149,8 +157,8 @@ export default function Sidebar({ onClose }: Props) {
   const navSections: Array<{ title: string; items: NavItem[] }> = [
     { title: t('nav_group_monitor'), items: [dashboardItem, notificationsItem] },
     { title: t('nav_group_analyze'), items: [changesItem, ...dashboardItems, ...dhcpItems, ...topologyItems] },
-    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, segmentsItem, deepScanItem] },
-    { title: t('nav_group_admin'), items: [settingsItem] },
+    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, ...patchItems, segmentsItem, ...(isAdmin ? [deepScanItem] : [])] },
+    ...(isAdmin ? [{ title: t('nav_group_admin'), items: [settingsItem] }] : []),
   ]
 
   return (

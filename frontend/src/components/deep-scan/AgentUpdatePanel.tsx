@@ -5,6 +5,7 @@ import { deepScanApi, type AgentUpdateState } from '../../api/deepScan'
 import { useI18n } from '../../i18n'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
+import { deepScanLink } from '../ui/kit'
 import { formatRelativeTime } from '../../utils/formatters'
 
 const errors: Record<string, [string, string]> = {
@@ -59,7 +60,7 @@ export default function AgentUpdatePanel({ deviceId, value, revoked, onChange }:
     {revoked && <p className="text-text-subtle">{de ? 'Diese Registrierung kann keine Updateaufträge mehr empfangen. Registriere den Agenten erneut, bevor du ein Update anforderst.' : 'This registration cannot receive update requests. Re-enroll the agent before requesting an update.'}</p>}
     {busy && !revoked && <p role="status" className="text-text-muted">{de ? 'Der Agent prüft bei bestehender Verbindung etwa jede Minute auf Aufträge. Während der Installation startet sein Dienst neu. Registrierung und Zeitplan bleiben erhalten.' : 'While connected, the agent checks for requests about once a minute. Its service restarts during installation. Registration and schedule are retained.'}</p>}
     {failed && <p role="alert" className={value.status === 'rolled_back' ? 'text-warning' : 'text-danger'}>{(errors[value.error_code ?? ''] ?? ['Details stehen im lokalen Agent-Protokoll.', 'See the local agent log for details.'])[de ? 0 : 1]}</p>}
-    {!value.capable && !revoked && <p className="max-w-2xl text-text-subtle">{de ? 'Führe den aktuellen Installationsbefehl aus den ' : 'Run the current installation command from '}<Link to="/deep-scan-settings" className="underline">{de ? 'Deep-Scan-Einstellungen' : 'Deep Scan settings'}</Link>{de ? ' einmal auf dem Gerät aus. Danach kann LanLens weitere Updates anfordern; die aktive Registrierung bleibt erhalten.' : ' once on the device. LanLens can request subsequent updates; the active registration is retained.'}</p>}
+    {!value.capable && !revoked && <p className="max-w-2xl text-text-subtle">{de ? 'Führe den aktuellen Installationsbefehl aus den ' : 'Run the current installation command from '}<Link to={deepScanLink({ tab: 'agents', view: 'install' })} className="underline">{de ? 'Deep-Scan-Einstellungen' : 'Deep Scan settings'}</Link>{de ? ' einmal auf dem Gerät aus. Danach kann LanLens weitere Updates anfordern; die aktive Registrierung bleibt erhalten.' : ' once on the device. LanLens can request subsequent updates; the active registration is retained.'}</p>}
     {value.capable && !busy && !failed && !revoked && <p className="text-text-subtle">{de ? 'Updates werden hier ausdrücklich angefordert. Der Agent lädt ausschließlich das geprüfte Paket seines konfigurierten LanLens-Servers.' : 'Updates are requested explicitly here. The agent downloads only the verified bundle from its configured LanLens server.'}</p>}
   </section>
 }

@@ -234,7 +234,7 @@ test('device multicast discovery dedupes rows and shows LLDP class hints', async
     })
   })
 
-  await page.goto('/devices/1')
+  await page.goto('/devices/1?tab=network')
 
   await expect(page.getByText('3 unique observations')).toBeVisible()
   await expect(page.locator('#device-passive-discovery tbody tr')).toHaveCount(3)
@@ -311,10 +311,12 @@ test('device detail danger zone can archive a device manually', async ({ page })
 
   page.once('dialog', (dialog) => dialog.accept())
   await page.goto('/devices/1')
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Archive Device' }).click()
 
   await expect.poll(() => archived).toBe(true)
-  await expect(page.getByRole('button', { name: 'Already archived' })).toBeVisible()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await expect(page.getByRole('button', { name: 'Already archived' })).toBeDisabled()
   await page.screenshot({ path: `${screenshotDir}/device-danger-zone-archive.png`, fullPage: true })
 })
 
@@ -395,7 +397,7 @@ test('device detail shows linked SNMP target without switch MAC table', async ({
     await route.fulfill({ json: [] })
   })
 
-  await page.goto('/devices/1')
+  await page.goto('/devices/1?tab=network')
 
   await expect(page.getByText('Edge Router', { exact: true })).toBeVisible()
   await expect(page.getByText('Edge Router SNMP', { exact: true })).toBeVisible()

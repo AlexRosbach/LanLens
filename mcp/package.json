@@ -1,6 +1,6 @@
 {
   "name": "@lanlens/mcp-server",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "description": "Official MCP companion server for LanLens",
   "type": "module",
@@ -17,19 +17,19 @@
     "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-tests/test/*.test.js",
     "test:protocol": "npm run build && tsc -p tsconfig.test.json && node --test dist-tests/test/protocol.test.js",
     "mcpb:stage": "node scripts/stage-mcpb.mjs",
-    "mcpb:pack": "npm run bundle && npm run mcpb:stage && mcpb pack build/mcpb build/lanlens-mcp-1.7.0.mcpb",
+    "mcpb:pack": "npm run bundle && npm run mcpb:stage && mcpb pack build/mcpb build/lanlens-mcp-1.8.0.mcpb",
     "mcpb:validate": "npm run bundle && npm run mcpb:stage && mcpb validate build/mcpb/manifest.json"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.1.12",
     "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
-    "@modelcontextprotocol/client": "2.4.0",
-    "@types/node": "26.6.11",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "26.6.12",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },

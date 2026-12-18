@@ -23,10 +23,12 @@ from contextlib import contextmanager
 import shlex
 import shutil
 import glob
+import gzip
 import ipaddress
 import logging
 from logging.handlers import TimedRotatingFileHandler
 import re
+import random
 import selectors
 import signal
 import ssl
@@ -49,10 +51,12 @@ UPDATE_STATE_FILE = "/etc/lanlens-agent/update.json"
 UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
-AGENT_VERSION = "1.7.0"
-AGENT_BUILD = "20261201.0008"
+AGENT_VERSION = "1.8.0"
+AGENT_BUILD = "20261218.0011"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
+RETRY_BASE_SECONDS = 60
+MAX_RETRY_SECONDS = 1800
 MAX_CONTROL_BYTES = 16384
 MAX_OUTPUT = 120000
 LOGGER = logging.getLogger("lanlens-agent")
@@ -160,13 +164,15 @@ def request_json(url, *, credential=None, payload=None, trust_untrusted_certific
         return result
 
 
-def run(command, timeout=30):
+def run(command, timeout=30, limit=None):
     """Bound execution time and bytes before buffering collector output."""
+    limit = MAX_OUTPUT if limit is None else limit
     process = None
     completed = False
     try:
+        # The server reads English field names ("Model name", "CPU max MHz").
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   start_new_session=True)
+                                   start_new_session=True, env={**os.environ, "LC_ALL": "C", "LANGUAGE": "C"})
         chunks, size = [], 0
         deadline = time.monotonic() + timeout
         with selectors.DefaultSelector() as selector:
@@ -177,12 +183,12 @@ def run(command, timeout=30):
                     LOGGER.warning("Collector timed out: %s", os.path.basename(command[0]))
                     return ""
                 for key, _ in selector.select(remaining):
-                    chunk = os.read(key.fileobj.fileno(), min(8192, MAX_OUTPUT - size + 1))
+                    chunk = os.read(key.fileobj.fileno(), min(8192, limit - size + 1))
                     if not chunk:
                         selector.unregister(key.fileobj)
                         break
                     size += len(chunk)
-                    if size > MAX_OUTPUT:
+                    if size > limit:
                         LOGGER.warning("Collector output limit exceeded: %s", os.path.basename(command[0]))
                         return ""
                     chunks.append(chunk)
@@ -352,6 +358,53 @@ def software():
     return result
 
 
+APT_HISTORY = "/var/log/apt/history.log"
+PATCH_HISTORY_BYTES = 140000
+PATCH_RPM_RECORDS = 2500
+
+
+def patch_history():
+    """Raw apt history or rpm install times for the server-side patch history.
+
+    The newest data is kept within the finding size limit. ``None`` means no
+    supported source, so the server keeps the previous observation.
+    """
+    reboot = "\n#lanlens-reboot-required:yes" if os.path.exists("/var/run/reboot-required") else ""
+    if os.access(APT_HISTORY, os.R_OK):
+        chunks, size = [], 0
+        paths = sorted(glob.glob(APT_HISTORY + "*"), key=lambda path: os.stat(path).st_mtime, reverse=True)
+        for path in paths:
+            try:
+                if path.endswith(".gz"):
+                    with gzip.open(path, "rb") as handle:
+                        data = handle.read(4 * PATCH_HISTORY_BYTES)
+                else:
+                    with open(path, "rb") as handle:
+                        handle.seek(max(0, os.fstat(handle.fileno()).st_size - 4 * PATCH_HISTORY_BYTES))
+                        data = handle.read()
+            except (OSError, EOFError, ValueError):
+                continue
+            chunks.append(data)
+            size += len(data)
+            if size >= PATCH_HISTORY_BYTES:
+                break
+        text = b"".join(reversed(chunks))[-PATCH_HISTORY_BYTES:].decode("utf-8", errors="replace")
+        return "#lanlens-patch-format:apt-history\n" + text + reboot
+    if shutil.which("rpm"):
+        output = run(["rpm", "-qa", "--qf", "%{INSTALLTIME}\t%{NAME}\t%{VERSION}-%{RELEASE}\t%{ARCH}\n"],
+                     limit=4 * MAX_OUTPUT)
+        if not output:
+            return None
+        lines = [line for line in output.splitlines() if line.split("\t", 1)[0].isdigit()]
+        lines.sort(key=lambda line: int(line.split("\t", 1)[0]))
+        text = "\n".join(lines[-PATCH_RPM_RECORDS:])
+        if len(text) > PATCH_HISTORY_BYTES:
+            # Drop the partial first record rather than send a corrupt time.
+            text = text[-PATCH_HISTORY_BYTES:].split("\n", 1)[-1]
+        return "#lanlens-patch-format:rpm-installtime\n" + text + reboot
+    return None
+
+
 def proxmox_configs(kind):
     """Preserve useful inventory without uploading credentials or raw configs."""
     folder, marker, name_field = ("qemu-server", "VMID", "name") if kind == "qemu" else ("lxc", "CTID", "hostname")
@@ -484,6 +537,12 @@ def findings():
         pods = kubernetes_pods()
         if pods:
             result.append({"finding_type": "container", "key": "k3s_pods", "value": pods})
+    # Last, so the other findings take precedence over the output limits.
+    if time.monotonic() < deadline:
+        patches = patch_history()
+        if patches:
+            result.append({"finding_type": "patch", "key": "patch_history", "value": patches,
+                           "source": "lanlens_linux_agent"})
     bounded = []
     total = 0
     for finding in result:
@@ -746,6 +805,7 @@ def prepare_installation(server, token, schedule, update_existing=False, trust_u
 
 
 def report(config, source_hash=None):
+    config["report_retryable"] = True
     try:
         mac, ips = primary_network(ensure_identity(config))
         config["sequence"] = int(config.get("sequence", 0)) + 1
@@ -765,6 +825,7 @@ def report(config, source_hash=None):
         if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 900000:
             LOGGER.error("Inventory exceeds the report size limit; report was not sent")
             config["last_error"] = "Inventory exceeds the report size limit"
+            config["report_retryable"] = False
             return False
         config["last_sent_at"] = time.time()
         save_config(config)
@@ -787,6 +848,7 @@ def report(config, source_hash=None):
                    429: "report rate limited"}
         reason = "redirect refused; check the HTTPS endpoint" if 300 <= error.code < 400 else reasons.get(error.code, "server rejected the request")
         LOGGER.error("HTTP %s: %s", error.code, reason)
+        config["report_retryable"] = retryable_status(error.code)
         config["last_error"] = "HTTP %s: %s" % (error.code, reason)
         error.close()
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -854,6 +916,27 @@ def remember_update(config, response):
     if "update" not in response:
         return
     config["pending_update"] = checked_update(response["update"]) if response["update"] is not None else None
+
+
+def remember_reporting(config, response):
+    """Store the server's timing limits. Older servers do not send any."""
+    policy = response.get("reporting")
+    if not isinstance(policy, dict):
+        config.pop("reporting", None)
+        return
+    limits = {"start_delay_seconds": 600, "max_retry_seconds": 14400}
+    config["reporting"] = {key: min(limit, max(0, policy[key])) for key, limit in limits.items() if type(policy.get(key)) is int}
+
+
+def report_retry_delay(config):
+    """Increasing, slightly random delay, so a fleet does not retry in step."""
+    failures = min(10, max(1, int(config.get("report_failures", 1))))
+    longest = (config.get("reporting") or {}).get("max_retry_seconds") or MAX_RETRY_SECONDS
+    return max(MIN_REPORT_GAP, min(longest, RETRY_BASE_SECONDS * 2 ** (failures - 1)) * random.uniform(0.8, 1.2))
+
+
+def retryable_status(code):
+    return code in (408, 429) or code >= 500
 
 
 @contextmanager
@@ -1261,6 +1344,12 @@ class AgentRuntime:
         self.server = None
         self.started_at = time.time()
         self.script_sha256 = file_sha256(__file__)
+        # Waiting for a report slot is deliberately not a service state: an
+        # older updater only accepts the states it knows and would roll back.
+        self.slot_key = None
+        self.slot_retry_at = 0
+        self.slot_position = None
+        self.lease = None
 
     def status(self):
         with self.condition:
@@ -1268,17 +1357,22 @@ class AgentRuntime:
             active = self.active_job
             pending = self.pending_job
             state = self.state
+            position = self.slot_position
+            slot_retry_at = self.slot_retry_at
         due = config.get("next_report_at")
         if pending:
             due = min(due or time.time(), time.time())
         if due is not None:
+            if due <= time.time():
+                due = max(due, slot_retry_at)
             due = max(due, report_not_before(config))
         return {**redacted_config(config), **release_info(self.script_sha256), "pid": os.getpid(), "process_stamp": process_stamp(os.getpid()),
                 "service_state": state, "started_at": utc_text(self.started_at), "updated_at": utc_text(time.time()),
                 "hostname": socket.gethostname(), "timezone": local_timezone(), "script_sha256": self.script_sha256,
                 "last_attempt_at": utc_text(config.get("last_attempt_at")), "last_success_at": utc_text(config.get("last_success_at")),
                 "last_result": config.get("last_result"), "last_error": config.get("last_error"),
-                "next_sync_at": None if active else utc_text(due), "active_job": active, "queued_job": pending}
+                "next_sync_at": None if active else utc_text(due), "active_job": active, "queued_job": pending,
+                "queue_position": None if active else position}
 
     def publish(self, strict=False):
         value = self.status()
@@ -1433,22 +1527,103 @@ class AgentRuntime:
         self.publish()
         return copy.deepcopy(self.jobs[job_id])
 
+    def _slot_gate(self, now):
+        """Earliest time to ask for a slot; each due time gets one random delay."""
+        key = self.pending_job or self.config.get("next_report_at")
+        if key != self.slot_key:
+            delay = 0 if self.pending_job else (self.config.get("reporting") or {}).get("start_delay_seconds", 0)
+            self.slot_key, self.slot_position = key, None
+            self.slot_retry_at = now + random.uniform(0, delay) if delay else 0
+        return self.slot_retry_at
+
+    def _request_slot(self):
+        """Ask LanLens before collecting. True means start now."""
+        with self.condition:
+            config = copy.deepcopy(self.config)
+            manual = bool(self.pending_job)
+        if manual:
+            reason = "manual"
+        elif config.get("report_failures"):
+            reason = "retry"
+        elif not config.get("last_success_at"):
+            reason = "initial"
+        else:
+            reason = "scheduled"
+        self.lease = None
+        try:
+            addresses = primary_network(normalise_mac(config.get("primary_mac")))[1]
+        except Exception:
+            addresses = []
+        try:
+            answer = request_json(config["server_url"] + "/api/agents/report-slot", credential=credential(config),
+                                  payload={"reason": reason, "ip_addresses": addresses},
+                                  trust_untrusted_certificate=certificate_trust(config))
+            decision = answer.get("decision")
+            if decision not in ("go", "wait"):
+                raise ValueError("Invalid report slot answer")
+        except Exception as error:
+            code = error.code if isinstance(error, urllib.error.HTTPError) else None
+            if code is not None:
+                error.close()
+                if not retryable_status(code):
+                    # 404/405: the server does not stagger reports yet. Other
+                    # refusals are explained precisely by the report itself.
+                    return True
+            if manual:
+                return True  # give the waiting person the real result now
+            with self.condition:
+                self.config["report_failures"] = int(self.config.get("report_failures", 0)) + 1
+                self.config["last_error"] = safe_error(error)
+                self.config["last_result"] = "failed"
+                delay = report_retry_delay(self.config)
+                self.slot_retry_at, self.slot_position = time.time() + delay, None
+            LOGGER.warning("LanLens did not answer the report request (%s); next attempt in %d seconds", safe_error(error), delay)
+            self.publish()
+            return False
+        if decision == "go":
+            lease_id = answer.get("lease_id")
+            if isinstance(lease_id, str) and re.fullmatch(r"[0-9a-f]{32}", lease_id):
+                self.lease = (lease_id, config)
+            return True
+        retry = answer.get("retry_after_seconds")
+        position = answer.get("position")
+        retry = min(3600, max(5, retry)) if type(retry) is int else 300
+        with self.condition:
+            self.slot_retry_at = time.time() + retry
+            self.slot_position = position if type(position) is int and position > 0 else None
+        LOGGER.info("Report queued by LanLens; position %s, asking again in %s seconds", position, retry)
+        self.publish()
+        return False
+
+    def _release_slot(self, result):
+        lease, self.lease = self.lease, None
+        if lease is None:
+            return
+        lease_id, config = lease
+        try:
+            request_json(config["server_url"] + "/api/agents/report-slot/release", credential=credential(config),
+                         payload={"lease_id": lease_id, "result": result}, trust_untrusted_certificate=certificate_trust(config))
+        except Exception as error:
+            LOGGER.warning("Report slot could not be returned; it expires automatically: %s", safe_error(error))
+
     def _work_loop(self):
         refresh_at = time.monotonic() + SETTINGS_POLL_SECONDS
         while not self.stopping.is_set():
             job_id = None
             with self.condition:
                 now = time.time()
-                earliest = report_not_before(self.config)
                 due = self.pending_job or now >= self.config.get("next_report_at", now)
-                if due and now >= earliest:
+                ready = bool(due) and now >= max(report_not_before(self.config), self._slot_gate(now))
+                if not ready and time.monotonic() < refresh_at:
+                    self.condition.wait(timeout=min(1, max(0.05, refresh_at - time.monotonic())))
+                    continue
+            if ready and self._request_slot():
+                with self.condition:
                     job_id = self.pending_job or uuid.uuid4().hex
                     self.jobs.setdefault(job_id, {"job_id": job_id, "state": "queued", "reason": "scheduled"})
                     self.pending_job = None
                     self.active_job = job_id  # reserve it before releasing the condition; concurrent callers join it
-                elif time.monotonic() < refresh_at:
-                    self.condition.wait(timeout=min(1, max(0.05, refresh_at - time.monotonic())))
-                    continue
+                    self.slot_key = self.slot_position = None
             if job_id:
                 try:
                     self._run_job(job_id)
@@ -1460,7 +1635,12 @@ class AgentRuntime:
                         self.config["next_report_at"] = next_scheduled_at(self.config)
                     LOGGER.error("Sync worker failed safely: %s", safe_error(error))
                     self.publish()
-            else:
+                state = self.jobs[job_id]["state"]
+                if state == "succeeded":
+                    self.lease = None  # the accepted report already freed it
+                else:
+                    self._release_slot("cancelled" if state == "cancelled" else "failed")
+            elif time.monotonic() >= refresh_at:
                 self.refresh_settings()
                 refresh_at = time.monotonic() + SETTINGS_POLL_SECONDS
             try:
@@ -1495,6 +1675,14 @@ class AgentRuntime:
                 working["last_success_at"] = finished
             working["last_result"] = "succeeded" if accepted else "failed"
             working["next_report_at"] = next_scheduled_at(working, finished)
+            if accepted:
+                working.pop("report_failures", None)
+            else:
+                working["report_failures"] = int(working.get("report_failures", 0)) + 1
+                if working.get("report_retryable", True):
+                    # Do not lose a whole day because of one busy minute.
+                    working["next_report_at"] = min(working["next_report_at"], finished + report_retry_delay(working))
+            working.pop("report_retryable", None)
             try:
                 save_config(working)
             except OSError:
@@ -1523,6 +1711,7 @@ class AgentRuntime:
                                         trust_untrusted_certificate=certificate_trust(working))
                 if apply_server_schedule(working, response, strict=True):
                     working["next_report_at"] = next_scheduled_at(working)
+                remember_reporting(working, response)
                 release_id = release_info(self.script_sha256).get("agent_release_id")
                 if (release_id and release_id != working.get("last_report_release_id")
                         and release_id != working.get("metadata_report_for_release")):
@@ -1592,12 +1781,14 @@ class AgentRuntime:
                     candidate.update({"agent_id": enrolled["agent_id"], "agent_secret": enrolled["agent_secret"], "primary_mac": mac})
                     new_credentials = {"agent_id": candidate["agent_id"], "agent_secret": candidate["agent_secret"]}
                     _, candidate["sequence"] = confirmed_identity(candidate, mac)
-                    for key in ("last_attempt_at", "last_success_at", "last_sent_at", "last_result", "last_error", "server_schedule", "pending_update"):
+                    for key in ("last_attempt_at", "last_success_at", "last_sent_at", "last_result", "last_error", "server_schedule", "pending_update",
+                                "reporting", "report_failures"):
                         candidate.pop(key, None)
                 if owner == "server" or changed_server:
                     central = request_json(target + "/api/agents/settings", credential=credential(candidate),
                                            trust_untrusted_certificate=certificate_trust(candidate))
                     apply_server_schedule(candidate, central, strict=True)
+                    remember_reporting(candidate, central)
                     remember_update(candidate, central)
                 candidate["next_report_at"] = time.time() if changed_server else next_scheduled_at(candidate)
                 save_config(candidate)
@@ -1693,7 +1884,9 @@ def show_status(as_json=False):
         for label, content in (("Target server", value["server_url"]), ("Device", value["hostname"]),
                 ("Last attempt", human_time(value.get("last_attempt_at"))), ("Last successful sync", human_time(value.get("last_success_at"))),
                 ("Last result", value.get("last_result") or "none"), ("Schedule", schedule_label(value) + " · " + value["schedule_owner"]),
-                ("Next sync", human_time(value.get("next_sync_at"))), ("Timezone", value["timezone"]),
+                ("Next sync", human_time(value.get("next_sync_at")) + (
+                    " (waiting in the LanLens queue, position %s)" % value["queue_position"] if value.get("queue_position") else "")),
+                ("Timezone", value["timezone"]),
                 ("Version", value.get("agent_version", AGENT_VERSION) + " / " + value.get("agent_build", AGENT_BUILD))):
             print("%-22s %s" % (label, content))
         if value.get("last_error"):

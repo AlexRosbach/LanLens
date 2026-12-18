@@ -78,7 +78,9 @@ class DeviceBulkAndListPerformanceTests(unittest.TestCase):
                 event.remove(self.engine, "before_cursor_execute", record_statement)
             self.assertEqual(len(statements), 1)
             self.assertEqual(sources, {ids[0], ids[1], ids[3]})
-            self.assertEqual(summaries, {ids[0]: "VMware: 4 vCPU · 8 GiB RAM", ids[1]: "VMware: 4 vCPU · 8 GiB RAM"})
+            # An ESXi host has physical cores, never vCPUs.
+            self.assertEqual(summaries, {ids[0]: "VMware: 4 vCPU · 8 GiB RAM", ids[1]: "VMware: 4 vCPU · 8 GiB RAM",
+                                         ids[3]: "VMware: 4 cores · 8 GiB RAM"})
             connection = db.get(VsphereConnection, 1)
             connection.enabled = False
             db.commit()

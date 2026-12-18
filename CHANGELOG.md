@@ -3,6 +3,198 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
+## 1.8.0 — unreleased
+
+### New: User management, LDAP and Microsoft Entra ID
+
+- Turn on user management, LDAP / Active Directory and Microsoft Entra ID
+  separately under Settings → Features. Each one only exposes its settings,
+  API routes and sign-in option while it is enabled.
+- Create, edit, deactivate and reactivate local accounts and assign the roles
+  administrator, operator or viewer. The backend enforces roles on every
+  request, so deactivation and role changes take effect immediately.
+- Sign in with directory credentials (LDAP/LDAPS/StartTLS, optional nested AD
+  groups) or with “Sign in with Microsoft” (OIDC with PKCE). Directory groups
+  or Entra app roles map to LanLens roles.
+- A successful connection or sign-in test is required before directory sign-in
+  can be switched on. Secrets are stored encrypted and never returned.
+- Local administrator sign-in always remains available. The last active local
+  administrator cannot be removed, and `reset-password` restores the `admin`
+  account in an emergency.
+- An access audit log records user lifecycle and sign-in configuration changes
+  without secret values.
+
+### New: Patch history for Linux and Windows
+
+- See which updates were installed on a device, and when, under **Device → Patches**: Debian/Ubuntu apt history (including rotated logs), rpm
+  installation times on RHEL-family and SUSE systems, and the Windows Update
+  history with `Get-HotFix` as a fallback. The view shows the last patch, patches
+  in the last 30 and 90 days, failed installations and whether a reboot is
+  required.
+- Collected by SSH and WinRM Deep Scans and by the Linux and Windows Agents
+  without new permissions. Defender signature updates are left out. A collector
+  that is unavailable never deletes the existing history.
+- New patches appear in the device change timeline.
+- Turn on **Patches** under Settings → Features to see patches across all devices,
+  below Applications and with the same grouping, filters and drill-down: which
+  patch or KB, on which devices, when and with what result.
+- The i-doit field mapping is grouped and has its own **Patches** section with
+  nine fields, including last patch, pending reboot, failed patches, KB numbers
+  and the patch list.
+- Optionally write each new patch to the logbook of the linked i-doit object
+  (**Settings → CMDB → i-doit**). Entries are transferred once; when the option is first
+  enabled, only the 25 most recent entries per object are transferred.
+- Map the new *Patch status (summary)* and *Last patch date* sources to fields of
+  an i-doit custom category. LanLens keeps one row of a custom category up to
+  date.
+- Upgrade note: agents pick up the new collector with their next update. The
+  database migration adds `idoit_device_sync.patch_logbook_state`.
+
+### New: Staggered agent reports and gradual agent updates
+
+- Agents keep their schedule, but ask LanLens before collecting inventory.
+  LanLens lets a limited number report at the same time, overall and per
+  segment, and tells every other agent when to ask again. The queue survives a
+  LanLens restart.
+- **Deep Scan → Agents** lists every installed agent with schedule, last report,
+  version and update state. Search and filter the list, edit one agent, or
+  select several (also all matches across pages) to change their schedule,
+  update or disable them together.
+- The same page contains the limits, the random start delay, the slot
+  lifetime and the retry limit, together with an estimate of how long a full
+  round takes. A segment can have its own limit, for example 1 for a site
+  behind a slow VPN link.
+- A failed report is repeated the same day with increasing delays. Previously
+  an agent with a fixed time only tried again on its next scheduled day.
+- Update all outdated agents from **Deep Scan → Agents**, gradually and
+  optionally starting with a small test group. Each request, download,
+  installation, failure and rollback is recorded in the change history of the
+  device.
+- Upgrade note: agents need the version included here to take part in the
+  queue. Older agents keep reporting directly at their scheduled time and are
+  marked as not queue-capable. New agents also work with older LanLens servers.
+- The database migration adds the table `agent_report_slots`, the column
+  `segments.agent_report_limit` and five columns in `windows_agents`.
+
+### Changed: Device page and patch page
+
+- The device page is divided into overview, hardware, software, patches,
+  network, history and data sources instead of one long page. The overview
+  names what needs attention, such as a pending restart or an agent update.
+- Editing opens next to the page. Archiving and deleting are under **More
+  actions**. Installed software can be searched, the history filtered.
+- The patch page shows how many devices were patched in the period, have
+  failed patches that are still missing, or need a restart. Devices with
+  problems come first.
+- A port scan no longer appears to run forever in time zones east of UTC.
+
+### Changed: Deep Scan section
+
+- Deep Scan now has four pages: an overview, agents, agentless scans and
+  VMware. The overview shows what needs attention and where the data comes from.
+- Agents: one list with search, filters and bulk changes, a guided
+  installation that shows which servers enrolled, update distribution with the
+  agents that need help, and reporting limits including each location's own.
+- Agentless scans: rules show how many devices they cover and how the latest
+  scans ended. Credentials show where they are used and can be tested.
+- VMware: the inventory can be searched and filtered; field mapping, connection
+  and schedule have their own pages.
+- Addresses of the previous tabs still work.
+
+### Added: Complete data via the REST API
+
+- `GET /api/inventory/export` returns complete device records in pages,
+  including software, patches, agent and all Deep Scan findings.
+- Integration tokens can also read agents, scan nodes, auto-scan rules, plugins
+  and the i-doit/CMDB logs. Credentials and administration stay excluded.
+- Lists that were cut off at a limit accept `offset` and state the total in the
+  `X-Total-Count` header.
+
+### Fixed: Wrong or invented values in i-doit
+
+- CPU clock speeds no longer appear as `0 GHz` or `2.5 THz`. LanLens always sends
+  value and unit together, finds the GHz unit in more i-doit versions and
+  corrects wrong entries at the next sync. Remaining warnings name the cause.
+- Memory types such as DDR3 were a misread firmware number. LanLens now sends
+  the real type or leaves the field empty, and removes the wrong value.
+- Virtual machines have one memory entry with the total instead of emulated
+  modules. Module entries LanLens created earlier are archived in i-doit.
+- Missing information stays missing: placeholders such as `Unknown`, clock
+  speeds of 0 and core counts derived from logical processors are not
+  transferred. Sizes such as `16Gi` are converted to GB.
+- Linux systems with a non-English language report CPU and memory correctly.
+
+### Fixed: Repeated certificates in i-doit
+
+- An existing certificate is recognized again when i-doit returns the expiration
+  date in another notation (for example `01.07.2026`), as an object or not at
+  all. Previously every sync could create the same certificate again.
+- Copies created by earlier versions can be found and archived under **Settings →
+  CMDB → i-doit → Duplicate certificates in i-doit**. The search lists them
+  first; the oldest entry stays, and manual entries are never touched.
+
+### Fixed and extended: Hardware from VMware
+
+- Memory and guest operating system of VMs are read from vCenter 7 and 8 again.
+  LanLens looked for another spelling of these two fields.
+- VMs: CPU sockets and cores, network adapters with type and network, storage
+  controllers, firmware, Secure Boot, vTPM, hardware version, VMware Tools
+  version, passed-through devices and thin or thick disks.
+- ESXi hosts: manufacturer, model, serial number, processors, memory, BIOS,
+  ESXi version, network adapters and local disks. Previously LanLens read no
+  hardware of hosts at all.
+- Hosts are also linked to a device through their management adapter when the
+  name in vCenter differs from the host name in LanLens.
+- The values appear on the device page, in the VMware inventory, in the REST API
+  and in the i-doit export. Seven new VMware fields can be mapped to i-doit.
+
+### Fixed: Application matching
+
+- `7-Zip 26.01 (x64 edition)` and titles with a language such as `(x64 de)` match
+  their application.
+- Container images match the application they contain: `alexrosbach/lanlens` →
+  LanLens, `n8nio/n8n` → n8n, `pihole/pihole` → Pi-hole.
+
+### Fixed: Umlauts in the change timeline
+
+- The Windows Agent delivers umlauts correctly on every system language.
+  Existing timeline entries and reports from agents that are not updated yet
+  are repaired for display.
+
+### Fixed: PostgreSQL and MariaDB
+
+- The Docker image now includes the drivers for PostgreSQL, MariaDB and MySQL.
+  They were missing although the documentation described both databases.
+- Upgrades of an existing PostgreSQL database no longer fail because of
+  SQLite-only column types, and missing indexes are added.
+- Findings larger than 64 KB, such as long software lists, can be stored in
+  MariaDB and MySQL.
+- `copy-database` moves an existing SQLite inventory, including agent
+  registrations and history, to an empty external database.
+- LanLens waits for a database that is still starting and reports connection
+  problems without showing the password. The connection pool is configurable.
+
+### Fixed: `reset-password`
+
+- The command stopped with “passlib is not installed” in the Docker image. It
+  works again, now also with an external database.
+
+### Maintenance: Dependencies
+
+- Frontend: react-hot-toast 2.6.1, PostCSS 8.5.35 and the Vite React plugin
+  6.3.1.
+- MCP server: MCP SDK 2.5.0 (client and server), `@hono/node-server` 2.1.12 and
+  Node type definitions 26.6.12. The SDK adds `@opentelemetry/api` as a new
+  dependency.
+- Backend: raised minimum versions of FastAPI (0.168.1), Uvicorn (0.57.0), HTTPX
+  (0.29.0), APScheduler (3.11.3) and pydantic-settings (2.16.4).
+
+### Fixed: QNAP host discovery on `br0`
+
+- Detect a QNAP/QTS host on its LAN-facing `br0` bridge when that bridge owns
+  the default route and is inside the configured scan range. Internal bridges
+  remain excluded, so container-only interfaces cannot become the host identity.
+
 ## 1.7.0 — Build 20261206.0002
 
 ### New: Applications inventory and i-doit catalog visibility
@@ -33,7 +225,7 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Roll out Windows and Linux agents with reusable installation tokens, choose a
   one-year or no expiry, see usage counts and revoke tokens without disrupting
   agents that are already enrolled.
-- Disable an individual Windows or Linux agent from **Device → Deep Scan →
+- Disable an individual Windows or Linux agent from **Device → Data sources →
   Disable agent**. Stored inventory and other agents are kept; reusable tokens
   created before the revocation cannot restore the same device, so recovery
   uses a fresh installation token.

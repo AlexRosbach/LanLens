@@ -25,7 +25,7 @@ By default, each endpoint uses one single-use installation token. Token expirati
 
 ## Centrally disabling an agent
 
-Sign in to LanLens, open **Device → Deep Scan → Disable agent**, and confirm the
+Sign in to LanLens, open **Device → Data sources → Disable agent**, and confirm the
 action. The server immediately rejects that registration's subsequent reports,
 settings requests and update progress. The device, its inventory and scan history
 remain available. This works for Windows and Linux, including agents enrolled
@@ -85,12 +85,17 @@ instance and use the wizard. The daemon checks the new HTTPS endpoint and
 registration before atomically replacing its saved configuration. Until that
 succeeds, the previous server and credentials remain active. Only after saving
 does it attempt to revoke the old registration. If cleanup at the old server
-fails, disable that registration in the old server's **Device → Deep Scan** view.
+fails, disable that registration in the old server's **Device → Data sources** view.
 Revoking a reusable installation token alone does not disable it. Inventory already
 stored on either server is retained. The Linux client uses normal certificate
 verification for a new server unless the settings wizard explicitly enables the
 untrusted-certificate exception; install the new server's CA in the operating
 system trust store whenever possible.
+
+Before collecting, the agent asks LanLens whether it may start. While it waits,
+`lanlens-agent status` shows the position in the queue next to **Next sync**; the
+service state stays `idle`. A failed report is repeated the same day. See
+[Staggered agent reports](agent-reporting.md).
 
 Manual and scheduled inventory share one worker. A request during a scan joins
 that work instead of creating an overlapping scan; a request immediately after
@@ -101,7 +106,7 @@ The service also writes `/var/log/lanlens-agent/agent.log`, rotates daily in UTC
 
 ## Updates requested from LanLens
 
-Use **Device → Deep Scan → Agent updates** to inspect the installed version and
+Use **Device → Data sources → Agent updates** to inspect the installed version and
 request the bundle shipped by the current LanLens server. The daemon retrieves
 the request through its outbound HTTPS connection; no SSH or inbound port is
 needed. A separate root-owned systemd update service verifies the fixed manifest

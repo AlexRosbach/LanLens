@@ -57,6 +57,18 @@ export function formatRelativeTime(dateStr: string, lang = 'en'): string {
   }
 }
 
+/** "today, 05:04" or "yesterday, 05:04"; older and later days with their date. */
+export function formatDayTime(dateStr: string, lang = 'en'): string {
+  const date = parseDateStr(dateStr)
+  if (Number.isNaN(date.getTime())) return dateStr
+  const midnight = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+  const days = Math.round((midnight(date) - midnight(new Date())) / 86_400_000)
+  const day = Math.abs(days) <= 1
+    ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(days, 'day')
+    : date.toLocaleDateString(lang, { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return `${day}, ${date.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
+}
+
 export function formatDateTime(dateStr: string): string {
   try {
     return format(parseDateStr(dateStr), 'dd.MM.yyyy HH:mm')

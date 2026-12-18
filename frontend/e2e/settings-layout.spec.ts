@@ -433,5 +433,10 @@ test('settings debug tab filters diagnostics and cmdb mapping is collapsible', a
   await expect(page.locator('td', { hasText: 'Hostname' })).not.toBeVisible()
   await page.getByRole('button', { name: 'Expand' }).click()
   await expect(page.locator('td', { hasText: 'Hostname' })).toBeVisible()
+  await expect(page.getByText('Operating system and software', { exact: true })).toBeVisible()
+  for (const label of ['Last patch date', 'Reboot required (yes/no)', 'Installed KB numbers', 'Patch list (latest 50)']) {
+    await expect(page.getByRole('textbox', { name: label, exact: true })).toBeVisible()
+  }
+  await page.getByRole('textbox', { name: 'Last patch date', exact: true }).fill('C__CATG__CUSTOM_FIELDS_PATCH.f_date_c_1')
   await page.screenshot({ path: testInfo.outputPath('settings-cmdb-mapping-expanded.png'), fullPage: false })
 })

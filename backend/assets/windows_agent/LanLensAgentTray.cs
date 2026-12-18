@@ -370,6 +370,7 @@ public sealed class AgentWindow : Form
         }
         _headerServer.Text = String.IsNullOrEmpty(_currentServer) ? Environment.MachineName : _currentServer; _server.Text = _currentServer; _serverStatus.Text = _currentServer;
         _last.Text = TrayUi.LocalTime(TrayUi.Text(reply, "lastSuccessAt"), _german); _next.Text = TrayUi.LocalTime(TrayUi.Text(reply, "nextDueAt"), _german);
+        string position = TrayUi.Text(reply, "queuePosition"); if (position.Length > 0 && position != "0") _next.Text += T(" · Warteschlange, Position ", " · queue position ") + position;
         _zone.Text = TrayUi.Text(reply, "timezone"); if (_zone.Text.Length == 0) _zone.Text = TimeZoneInfo.Local.Id;
         _agentVersion.Text = TrayUi.Text(reply, "agentVersion"); if (_agentVersion.Text.Length == 0) _agentVersion.Text = T("Nicht gemeldet", "Not reported");
         string build = TrayUi.Text(reply, "agentBuild"); if (build.Length > 0) _agentVersion.Text += "\n" + build;

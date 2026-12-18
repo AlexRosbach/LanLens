@@ -2,7 +2,9 @@ import ipaddress
 import re
 import threading
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -16,6 +18,7 @@ from ..schemas import (
     DhcpObservationResponse,
     MessageResponse,
 )
+from ..services.pagination import paged
 from ..services.dhcp_monitor import capture_dhcp_observations, is_capture_running, observation_to_response, sniff_dhcp_requests, try_begin_capture
 from ..services.mac_vendor import normalize_mac
 from ..services.settings_helpers import is_advanced_feature_enabled
@@ -50,12 +53,14 @@ def _normalize_server_mac(value: str | None) -> str | None:
 
 @router.get("/observations", response_model=list[DhcpObservationResponse])
 def list_observations(
-    limit: int = Query(100, ge=1, le=500),
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     _require_dhcp_monitor_enabled(db)
-    rows = db.query(DhcpObservation).order_by(DhcpObservation.observed_at.desc()).limit(limit).all()
+    rows = paged(db.query(DhcpObservation).order_by(DhcpObservation.observed_at.desc(), DhcpObservation.id.desc()), response, offset, limit)
     authorized_servers = db.query(DhcpAuthorizedServer).filter(DhcpAuthorizedServer.enabled == True).all()
     return [observation_to_response(row, authorized_servers) for row in rows]
 

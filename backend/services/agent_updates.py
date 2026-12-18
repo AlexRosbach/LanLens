@@ -6,11 +6,15 @@ The endpoint's configured HTTPS trust policy authenticates this publisher.
 """
 import hashlib
 import json
+import secrets
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ..models import WindowsAgent
+from sqlalchemy.orm import Session
+
+from ..models import DeviceChangeEvent, WindowsAgent
 from ..version import APP_VERSION, BUILD_CODE
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets"
@@ -44,6 +48,39 @@ def pending_agent_update(agent: WindowsAgent) -> dict[str, str] | None:
     return {"request_id": agent.update_request_id, "release_id": agent.update_release_id,
             "manifest_path": f"/api/agents/{agent.platform}/manifest", "version": agent.update_version,
             "build": agent.update_build}
+
+
+def release_label(version: str | None, build: str | None) -> str:
+    return f"{version or 'unknown'} (build {build})" if build else (version or "unknown")
+
+
+def record_update_event(db: Session, agent: WindowsAgent, message: str, *, source: str, target: str | None = None) -> None:
+    """Keep every step in the device timeline; the agent row only holds the latest request."""
+    db.add(DeviceChangeEvent(
+        device_id=agent.device_id, event_type="agent_update", field_name="agent_version", source=source,
+        old_value=release_label(agent.agent_version, agent.agent_build), new_value=target, message=message[:1000]))
+
+
+def queue_agent_update(db: Session, agent: WindowsAgent, requested_by: str) -> bool:
+    """Queue the bundle shipped by this server. The caller checks eligibility and commits."""
+    manifest = get_agent_manifest(agent.platform)
+    now = datetime.utcnow()
+    updated = db.query(WindowsAgent).filter(
+        WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
+        WindowsAgent.revoked_at.is_(None), WindowsAgent.update_capable.is_(True),
+        WindowsAgent.update_request_id == agent.update_request_id,
+    ).update({
+        WindowsAgent.update_request_id: secrets.token_hex(16), WindowsAgent.update_release_id: manifest["release_id"],
+        WindowsAgent.update_version: manifest["version"], WindowsAgent.update_build: manifest["build"],
+        WindowsAgent.update_status: "queued", WindowsAgent.update_error_code: None,
+        WindowsAgent.update_requested_at: now, WindowsAgent.update_updated_at: now,
+        WindowsAgent.update_offered_at: None,
+    }, synchronize_session=False)
+    if updated != 1:
+        return False
+    target = release_label(manifest["version"], manifest["build"])
+    record_update_event(db, agent, f"Agent update to {target} requested by {requested_by}", source="manual", target=target)
+    return True
 
 
 def agent_update_view(agent: WindowsAgent) -> dict[str, Any]:

@@ -3,7 +3,7 @@ import csv
 import io
 import json
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -23,7 +23,10 @@ from ..schemas import (
     TopologyNode,
     TopologyResponse,
 )
+from ..services.pagination import TOTAL_HEADER, paged
+from ..services.patch_inventory import list_patch_inventory
 from ..services.software_inventory import list_software_inventory
+from ..services.text_repair import repair_text
 from ..services.settings_helpers import is_advanced_feature_enabled
 from ..services.snmp import bulk_identities_for_devices
 from ..services.mac_vendor import normalize_mac
@@ -45,6 +48,8 @@ SAFE_SETTING_PREFIXES = (
     "telegram_",
     "webhook_",
     "port_scan_",
+    "agent_reports_",
+    "agent_updates_",
 )
 SAFE_SETTING_KEYS = {"network_interface"}
 SECRET_SETTING_KEY_PARTS = (
@@ -137,10 +142,10 @@ def _network_change_export_row(event: DeviceChangeEvent, device: Device) -> dict
         "device_class": device.device_class or "",
         "event_type": event.event_type,
         "field": event.field_name or "",
-        "old_value": event.old_value or "",
-        "new_value": event.new_value or "",
+        "old_value": repair_text(event.old_value or ""),
+        "new_value": repair_text(event.new_value or ""),
         "source": event.source,
-        "message": event.message or "",
+        "message": repair_text(event.message or ""),
     }
 
 
@@ -210,6 +215,34 @@ def get_applications(
                                    device_class=device_class, source=source, group_by=group_by,
                                    selected_device_id=selected_device_id,
                                    catalog_status=catalog_status, sync_status=sync_status)
+
+
+@router.get("/patches")
+def get_patches(
+    search: str = Query("", max_length=200),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=100),
+    patch_id: Optional[str] = Query(None, pattern=r"^[a-f0-9]{64}$"),
+    device: str = Query("", max_length=200),
+    patch: str = Query("", max_length=200),
+    version: str = Query("", max_length=200),
+    device_class: str = Query("", max_length=200),
+    source: str = Query("", max_length=200),
+    category: str = Query("", pattern="^[a-z_]{0,40}$"),
+    result: str = Query("", pattern="^[a-z_]{0,40}$"),
+    platform: str = Query("", pattern="^(|windows|linux)$"),
+    days: int = Query(0, ge=0, le=3650),
+    group_by: str = Query("patch", pattern="^(patch|device)$"),
+    selected_device_id: Optional[int] = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    if not is_advanced_feature_enabled(db, "show_patches_nav"):
+        raise HTTPException(status_code=403, detail="Patch inventory is disabled")
+    return list_patch_inventory(db, selected_device_id=selected_device_id, search=search, offset=offset, limit=limit,
+                                selected_patch_id=patch_id, device=device, patch=patch, version=version,
+                                device_class=device_class, source=source, category=category, result=result,
+                                platform=platform, days=days, group_by=group_by)
 
 
 _catalog_refresh_jobs: dict[str, dict[str, Any]] = {}
@@ -408,17 +441,14 @@ def list_network_changes(
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
     search: Optional[str] = Query(None, max_length=120),
-    limit: int = Query(100, ge=1, le=500),
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     query = _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
-    rows = (
-        query
-        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
-        .limit(limit)
-        .all()
-    )
+    rows = paged(query.order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()), response, offset, limit)
     return [_change_event_response(event, device) for event, device in rows]
 
 
@@ -431,16 +461,17 @@ def export_network_changes(
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
     search: Optional[str] = Query(None, max_length=120),
-    limit: int = Query(1000, ge=1, le=5000),
+    limit: Annotated[int, Query(ge=1, le=5000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    rows = (
+    counted = Response()
+    rows = paged(
         _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
-        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
-        .limit(limit)
-        .all()
-    )
+        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()),
+        counted, offset, limit)
+    total = counted.headers[TOTAL_HEADER]
     export_rows = [_network_change_export_row(event, device) for event, device in rows]
 
     if format == "json":
@@ -459,7 +490,7 @@ def export_network_changes(
             },
             "changes": export_rows,
         }
-        return Response(json.dumps(payload, indent=2, default=str), media_type="application/json", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.json"})
+        return Response(json.dumps(payload, indent=2, default=str), media_type="application/json", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.json", TOTAL_HEADER: total})
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -495,7 +526,7 @@ def export_network_changes(
             row["source"],
             row["message"],
         ]])
-    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.csv"})
+    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.csv", TOTAL_HEADER: total})
 
 
 @router.get("/report")
@@ -665,7 +696,8 @@ def export_selective_backup(db: Session = Depends(get_db), _: User = Depends(get
         "generated_at": datetime.utcnow().isoformat(),
         "settings": settings,
         "segments": [
-            {"name": s.name, "description": s.description, "ip_start": s.ip_start, "ip_end": s.ip_end, "color": s.color}
+            {"name": s.name, "description": s.description, "ip_start": s.ip_start, "ip_end": s.ip_end, "color": s.color,
+             "agent_report_limit": s.agent_report_limit}
             for s in db.query(Segment).order_by(Segment.name.asc()).all()
         ],
         "devices": [_safe_device_export(device, services_by_device.get(device.id, [])) for device in db.query(Device).all()],

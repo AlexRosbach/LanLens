@@ -7,7 +7,7 @@ is exited.
 
 ## HTTPS certificates
 
-TLS verification is enabled by default. On the Deep Scan → Windows Agent installation page, enable **Explicitly trust an untrusted certificate** if necessary. No certificate fingerprint is required.
+TLS verification is enabled by default. Under **Deep Scan → Agents → Install**, open **More options** and enable **Trust an untrusted certificate** if necessary. No certificate fingerprint is required.
 
 The generated installation command allows untrusted certificate chains for downloading the installer, compiling and enrolling the agent, and subsequent inventory reports. The setting is persisted as a boolean in the protected agent.json configuration. HTTPS and a presented server certificate are required; redirects are disabled. With the explicit exception, chain, hostname and validity-date verification are bypassed. Bootstrap and installer use request-local certificate callbacks instead of PowerShell web cmdlets. The Windows trust store is not changed. Existing explicit fingerprint configurations retain their pin checks.
 
@@ -19,7 +19,7 @@ The Linux agent always uses the system CA trust store; see [Linux agent operatio
 
 Run the ordinary installation command again to update an existing Windows agent. No update switch or new enrollment token is required for an active registration, even if the original token has already been used or expired. Revoking a used single-use installation token disables that agent; expiration alone does not. Revoking a reusable token only blocks new enrollments. Deep Scan → Windows Agent also lets you copy that command without creating another token. Run elevated using the original server URL and certificate option. The existing agent registration, report sequence and configuration are retained. The service writes `C:\ProgramData\LanLensAgent\agent.log` (UTC); daily archives are named `agent-YYYY-MM-DD.log`. Older archives are removed after 30 calendar days when logging. Logs include collector status, report endpoint, counts, sequence, HTTP status and accepted device/run IDs, but never enrollment tokens, bearer credentials or inventory payloads. New enrollments persist the selected MAC to prevent switching adapters on reboot. Existing configurations without a saved MAC continue using the previous selection behavior; a 409 identity mismatch requires checking the enrolled device MAC. In Device → Deep Scan, agent status reports the last accepted sequence and run, and findings are grouped by source even without SSH/WinRM configuration. First and changed reports appear in Change Timeline; identical reports update the last-report status without adding timeline noise.
 
-To disable a lost or compromised endpoint, sign in and use **Device → Deep Scan →
+To disable a lost or compromised endpoint, sign in and use **Device → Data sources →
 Disable agent**. Reports, settings and update progress from that registration are
 then rejected; inventory/history and other fleet agents are retained. This works
 independently of the installation token, including reusable tokens. Re-enrollment
@@ -74,7 +74,7 @@ settings directory. The old registration is kept until the new endpoint,
 registration and device identity are verified and the new private configuration
 is saved. The service then sends inventory to the new server and attempts to
 revoke the old registration. If old-server cleanup fails, the result tells you
-to revoke the old registration manually. Use **Device → Deep Scan → Disable
+to revoke the old registration manually. Use **Device → Data sources → Disable
 agent** on the old server; revoking a reusable token alone is insufficient.
 Previously stored server inventory remains.
 Failure during validation or saving leaves the existing configuration usable.
@@ -88,7 +88,7 @@ Every fresh installation performs one initial inventory report immediately after
 
 ## Updates requested from LanLens
 
-Open **Device → Deep Scan → Agent updates** in LanLens to compare installed and
+Open **Device → Data sources → Agent updates** in LanLens to compare installed and
 available builds, then request the verified package from the configured server.
 The service downloads only the fixed package files, checks their size/SHA-256,
 stages them privately and launches the verified installer separately. The
@@ -111,7 +111,7 @@ For an active saved identity, running the installation command for the same serv
 
 ### Recovering a revoked registration
 
-Create a **new installation command** in Deep Scan → Windows Agent and run it on the existing installation. The installer checks the saved identity through the authenticated `/api/agents/identity` endpoint. An active identity keeps its credentials and ignores the command's enrollment token. Only a definitive HTTP 401 allows registration with the supplied fresh token; used, expired or revoked tokens are still rejected by the server. A timeout, temporary server failure or an older server without this endpoint never causes automatic registration or deletion of local credentials. The installer may still update local program files if the asset downloads succeed, and warns when identity verification was unavailable.
+Create a **new installation command** under Deep Scan → Agents → Install and run it on the existing installation. The installer checks the saved identity through the authenticated `/api/agents/identity` endpoint. An active identity keeps its credentials and ignores the command's enrollment token. Only a definitive HTTP 401 allows registration with the supplied fresh token; used, expired or revoked tokens are still rejected by the server. A timeout, temporary server failure or an older server without this endpoint never causes automatic registration or deletion of local credentials. The installer may still update local program files if the asset downloads succeed, and warns when identity verification was unavailable.
 
 Recovery uses the saved MAC and requires that adapter to be available. A legacy configuration without a MAC must have its enrolled `primary_mac` restored first; the installer never guesses which adapter was registered. A platform or saved-MAC mismatch is an error. Recovery stops the service and waits for its process to exit before reading its latest saved settings and replaces the configuration atomically after successful enrollment. The new identity starts at sequence zero; reporting interval, TLS settings and other saved options remain. If the new executable cannot start, the previous executable is restored with the newly issued credentials, never with the revoked identity. Missing or corrupt local credentials still require restoration or an explicit fresh installation.
 

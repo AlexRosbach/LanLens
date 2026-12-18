@@ -1,11 +1,10 @@
 """Deep scan trigger, configuration, run history, and findings retrieval."""
 
 import json
-import secrets
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -34,9 +33,11 @@ from ..schemas import (
     MessageResponse,
     SCAN_PROFILES,
 )
+from ..services.pagination import paged
 from ..services.deep_scanner import run_deep_scan
 from ..services.inventory_timeline import finding_source
-from ..services.agent_updates import ACTIVE_UPDATE_STATES, agent_update_view, get_agent_manifest
+from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agent
+from ..services.agent_updates import ACTIVE_UPDATE_STATES, agent_update_view, get_agent_manifest, queue_agent_update
 
 router = APIRouter(prefix="/api/devices/{device_id}/deep-scan", tags=["deep_scan"])
 
@@ -250,18 +251,18 @@ async def trigger_deep_scan(
 @router.get("/runs", response_model=List[DeepScanRunResponse])
 def list_runs(
     device_id: int,
-    limit: int = Query(default=10, ge=1, le=100),
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> List[DeepScanRunResponse]:
     _get_device_or_404(device_id, db)
-    runs = (
+    runs = paged(
         db.query(DeepScanRun)
         .filter(DeepScanRun.device_id == device_id)
-        .order_by(DeepScanRun.started_at.desc())
-        .limit(limit)
-        .all()
-    )
+        .order_by(DeepScanRun.started_at.desc(), DeepScanRun.id.desc()),
+        response, offset, limit)
     return [_run_to_response(r) for r in runs]
 
 
@@ -364,46 +365,16 @@ def revoke_device_agent(
     result = {"device_id": device_id, "agent_id": data.agent_id, "revoked": True}
     if agent.revoked_at is not None:
         return result
-    now = datetime.utcnow()
-    if agent.enrollment_token_id is not None:
-        # Keep the token-before-agent lock order used by enrollment. Shared
-        # rollout tokens remain valid for the other fleet endpoints.
-        db.query(AgentEnrollmentToken).filter(
-            AgentEnrollmentToken.id == agent.enrollment_token_id,
-            AgentEnrollmentToken.reusable.is_(False),
-            AgentEnrollmentToken.revoked_at.is_(None),
-        ).update({AgentEnrollmentToken.revoked_at: now}, synchronize_session=False)
-    changed = db.query(WindowsAgent).filter(
-        WindowsAgent.id == agent.id, WindowsAgent.agent_id == data.agent_id,
-        WindowsAgent.revoked_at.is_(None),
-    ).update({WindowsAgent.revoked_at: now}, synchronize_session=False)
-    if changed != 1:
-        db.rollback()
+    if not revoke_agent(db, agent, data.agent_id):
         current = db.query(WindowsAgent).filter(WindowsAgent.device_id == device_id).first()
         if current and current.agent_id == data.agent_id and current.revoked_at is not None:
             return result
         raise HTTPException(status_code=409, detail="The agent registration changed; refresh the device before revoking it")
-    db.add(DeviceChangeEvent(
-        device_id=device_id, event_type="agent_revoked", source="manual",
-        message="Agent registration revoked centrally; stored inventory retained",
-    ))
-    db.commit()
     return result
 
 
-class AgentReportIntervalUpdate(BaseModel):
+class AgentReportIntervalUpdate(AgentSchedule):
     report_interval_minutes: int = Field(ge=5, le=1440)
-    schedule_mode: Literal["interval", "weekly"] = "interval"
-    schedule_days: list[int] = Field(default_factory=list, max_length=7)
-    schedule_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-
-    @model_validator(mode="after")
-    def validate_schedule(self):
-        if self.schedule_mode == "weekly" and (not self.schedule_days or self.schedule_time is None):
-            raise ValueError("weekly schedule requires at least one day and a time")
-        if any(day < 0 or day > 6 for day in self.schedule_days) or len(set(self.schedule_days)) != len(self.schedule_days):
-            raise ValueError("schedule_days must be unique weekdays from 0 through 6")
-        return self
 
 
 @router.put("/agent-report-interval")
@@ -421,10 +392,7 @@ def update_agent_report_interval(
         raise HTTPException(status_code=409, detail="The outbound agent enrollment is revoked")
     if agent.schedule_owner == "local":
         raise HTTPException(status_code=409, detail="This agent manages its schedule locally. Select central management in the Windows tray settings or Linux CLI first, then synchronize.")
-    agent.desired_report_interval_minutes = data.report_interval_minutes
-    agent.desired_schedule_mode = data.schedule_mode
-    agent.desired_schedule_days = ",".join(str(day) for day in sorted(data.schedule_days)) if data.schedule_mode == "weekly" else None
-    agent.desired_schedule_time = data.schedule_time if data.schedule_mode == "weekly" else None
+    apply_schedule(agent, data)
     db.commit()
     return {"report_interval_minutes": agent.desired_report_interval_minutes, "schedule_mode": agent.desired_schedule_mode,
             "schedule_days": [int(day) for day in (agent.desired_schedule_days or "").split(",") if day != ""], "schedule_time": agent.desired_schedule_time}
@@ -434,7 +402,7 @@ def update_agent_report_interval(
 def request_agent_update(
     device_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
     """Queue the bundle shipped by this server; no remote command is accepted."""
     _get_device_or_404(device_id, db)
@@ -447,22 +415,9 @@ def request_agent_update(
         raise HTTPException(status_code=409, detail="Run the current installation command once to enable centrally managed updates")
     if agent.update_status in ACTIVE_UPDATE_STATES:
         return agent_update_view(agent)
-    manifest = get_agent_manifest(agent.platform)
-    if agent.agent_release_id == manifest["release_id"]:
+    if agent.agent_release_id == get_agent_manifest(agent.platform)["release_id"]:
         raise HTTPException(status_code=409, detail="The agent already runs the current bundle")
-    now = datetime.utcnow()
-    previous_request = agent.update_request_id
-    updated = db.query(WindowsAgent).filter(
-        WindowsAgent.id == agent.id, WindowsAgent.agent_id == agent.agent_id,
-        WindowsAgent.revoked_at.is_(None), WindowsAgent.update_capable.is_(True),
-        WindowsAgent.update_request_id == previous_request,
-    ).update({
-        WindowsAgent.update_request_id: secrets.token_hex(16), WindowsAgent.update_release_id: manifest["release_id"],
-        WindowsAgent.update_version: manifest["version"], WindowsAgent.update_build: manifest["build"],
-        WindowsAgent.update_status: "queued", WindowsAgent.update_error_code: None,
-        WindowsAgent.update_requested_at: now, WindowsAgent.update_updated_at: now,
-    }, synchronize_session=False)
-    if updated != 1:
+    if not queue_agent_update(db, agent, user.username):
         db.rollback()
         raise HTTPException(status_code=409, detail="Agent update request changed concurrently; refresh the device")
     db.commit()

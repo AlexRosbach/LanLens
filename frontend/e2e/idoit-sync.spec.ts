@@ -170,3 +170,45 @@ test('German device sync notes fit a mobile screen and retain readable diagnosti
   await statusPanel.locator('summary').click()
   await expect(statusPanel.getByText('C__CATG__OPERATING_SYSTEM: no unique Operating System object match')).toBeVisible()
 })
+
+test('duplicate certificates are listed first and archived only after confirmation', async ({ page }) => {
+  await setup(page, {})
+  const copies = (object_id: number, name: string, ids: number[]) => ({ object_id, device_id: object_id, device_name: name,
+    common_name: `${name}.example.test`, expire_date: '2027-07-01', keep_entry_id: 1, copy_entry_ids: ids })
+  const base = { total: 3, success: 3, failure: 0, skipped: 0, copies: 0, unclear: 0, archived: 0, changed: 0, results: [], errors: [] }
+  const archived: unknown[] = []
+  let searches = 0
+  await page.route('**/api/idoit/certificate-copies/**', route => {
+    const search = route.request().url().endsWith('/search')
+    if (search) searches += 1
+    else archived.push(route.request().postDataJSON())
+    return route.fulfill({ status: 202, json: { job_id: search ? `search-${searches}` : 'archive', status: 'queued' } })
+  })
+  await page.route('**/api/idoit/sync-jobs/**', route => {
+    const job = new URL(route.request().url()).pathname.split('/').pop()
+    const result = job === 'search-1'
+      ? { ...base, copies: 5, unclear: 2, results: [copies(11, 'web-01', [2, 3, 4]), copies(12, 'web-02', [7, 8])] }
+      : job === 'archive' ? { ...base, total: 1, archived: 2, changed: 1 } : base
+    return route.fulfill({ json: { job_id: job, status: 'completed', result } })
+  })
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
+  await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
+  await page.getByRole('button', { name: 'Search for duplicates' }).click()
+  const table = page.getByTestId('certificate-copies')
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await expect(page.getByText('Copies found: 5.')).toBeVisible()
+  await expect(page.getByText('Entries without an expiration date: 2.')).toBeVisible()
+  await table.getByRole('checkbox', { name: 'Select web-02.example.test on web-02' }).uncheck()
+  await page.getByRole('button', { name: 'Archive copies (3)' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Archive copies in i-doit?' })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(archived).toEqual([])
+  await page.getByRole('button', { name: 'Archive copies (3)' }).click()
+  await dialog.getByRole('button', { name: 'Archive copies (3)' }).click()
+  await expect(page.getByText('Archived copies: 2')).toBeVisible()
+  await expect(page.getByText('Skipped because the entry has changed since the search: 1')).toBeVisible()
+  await expect(page.getByText('No duplicate certificates found')).toBeVisible()
+  expect(archived).toEqual([{ objects: [{ object_id: 11, entry_ids: [2, 3, 4] }] }])
+  expect(searches).toBe(2)
+})

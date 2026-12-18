@@ -1731,7 +1731,7 @@ class IdoitSyncMatchingTest(unittest.IsolatedAsyncioTestCase):
         resized = [{**disks[0], "capacity": 200}]
         results = await client.reconcile_category("42", "C__CATG__DRIVE", resized)
         self.assertEqual(results[0]["status"], "updated")
-        self.assertEqual(client.writes, [("C__CATG__DRIVE", 1, {"capacity": 200})])
+        self.assertEqual(client.writes, [("C__CATG__DRIVE", 1, {"capacity": 200, "unit": 3})])
 
     async def test_unresolved_applications_are_retried_and_containers_do_not_append_raw_rows(self):
         db = self.Session()

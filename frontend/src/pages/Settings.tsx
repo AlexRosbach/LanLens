@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
@@ -17,6 +17,8 @@ import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBac
 import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
+import CertificateCleanup from '../components/settings/CertificateCleanup'
+import AccessManagement from '../components/settings/AccessManagement'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
@@ -37,7 +39,7 @@ interface SnmpDiagnosticsSelection {
   isError: boolean
 }
 
-type SettingsSection = 'system' | 'features' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
+type SettingsSection = 'system' | 'features' | 'access' | 'network' | 'automation' | 'lifecycle' | 'notifications' | 'inventory' | 'backup' | 'database' | 'cmdb' | 'debug' | 'api'
 
 interface IdoitMapping {
   name?: string
@@ -94,43 +96,71 @@ type NotificationRuleKey =
   | 'webhook_notify_idoit_incomplete'
   | 'smtp_notify_idoit_incomplete'
 
-const IDOIT_MAPPING_FIELDS = [
-  { key: 'hostname', labelKey: 'idoit_field_hostname', placeholder: 'C__CATG__IP.hostname' },
-  { key: 'ip_address', labelKey: 'idoit_field_ip_address', placeholder: 'C__CATG__IP.ipv4_address' },
-  { key: 'mac_address', labelKey: 'idoit_field_mac_address', placeholder: 'C__CATG__NETWORK_PORT.mac' },
-  { key: 'vendor', labelKey: 'idoit_field_vendor', placeholder: 'C__CATG__MODEL.manufacturer' },
-  { key: 'asset_tag', labelKey: 'idoit_field_asset_tag', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
-  { key: 'cmdb_id', labelKey: 'idoit_field_cmdb_id', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
-  { key: 'purpose', labelKey: 'idoit_field_purpose', placeholder: '' },
-  { key: 'notes', labelKey: 'idoit_field_notes', placeholder: '' },
-  { key: 'os_info', labelKey: 'idoit_field_os_info', placeholder: '', automaticLabelKey: 'idoit_os_object_assignment' },
-  { key: 'cpu', labelKey: 'idoit_field_cpu', placeholder: 'C__CATG__CPU.title' },
-  { key: 'model', labelKey: 'idoit_field_model', placeholder: 'C__CATG__MODEL.title' },
-  { key: 'serial', labelKey: 'idoit_field_serial', placeholder: 'C__CATG__MODEL.serial' },
-  { key: 'memory', labelKey: 'idoit_field_memory', placeholder: 'C__CATG__MEMORY.title' },
-  { key: 'disks', labelKey: 'idoit_field_disks', placeholder: 'C__CATG__DRIVE.title' },
-  { key: 'open_ports', labelKey: 'idoit_field_open_ports', placeholder: '' },
-  { key: 'services', labelKey: 'idoit_field_services', placeholder: '' },
-  { key: 'mdns_discovery', labelKey: 'idoit_field_mdns_discovery', placeholder: '' },
-  { key: 'upnp_discovery', labelKey: 'idoit_field_upnp_discovery', placeholder: '' },
-  { key: 'passive_discovery', labelKey: 'idoit_field_passive_discovery', placeholder: '' },
-  { key: 'tls_certificates', labelKey: 'idoit_field_tls_certificates', placeholder: '' },
-  { key: 'containers', labelKey: 'idoit_field_containers', placeholder: '' },
-  { key: 'hypervisor', labelKey: 'idoit_field_hypervisor', placeholder: '' },
-  { key: 'licenses', labelKey: 'idoit_field_licenses', placeholder: '' },
-  { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
-  { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
-  { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
-  { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
-  { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
-  { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
-  { key: 'vsphere_host', labelKey: 'vsphere_host', placeholder: '' },
-  { key: 'vsphere_cluster', labelKey: 'vsphere_cluster', placeholder: '' },
-  { key: 'vsphere_datacenter', labelKey: 'vsphere_datacenter', placeholder: '' },
-  { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
-  { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
-  { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
-  { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
+const IDOIT_MAPPING_GROUPS = [
+  { key: 'general', labelKey: 'idoit_mapping_group_general', fields: [
+    { key: 'hostname', labelKey: 'idoit_field_hostname', placeholder: 'C__CATG__IP.hostname' },
+    { key: 'asset_tag', labelKey: 'idoit_field_asset_tag', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
+    { key: 'cmdb_id', labelKey: 'idoit_field_cmdb_id', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
+    { key: 'purpose', labelKey: 'idoit_field_purpose', placeholder: '' },
+    { key: 'notes', labelKey: 'idoit_field_notes', placeholder: '' },
+  ] },
+  { key: 'hardware', labelKey: 'idoit_mapping_group_hardware', fields: [
+    { key: 'vendor', labelKey: 'idoit_field_vendor', placeholder: 'C__CATG__MODEL.manufacturer' },
+    { key: 'model', labelKey: 'idoit_field_model', placeholder: 'C__CATG__MODEL.title' },
+    { key: 'serial', labelKey: 'idoit_field_serial', placeholder: 'C__CATG__MODEL.serial' },
+    { key: 'cpu', labelKey: 'idoit_field_cpu', placeholder: 'C__CATG__CPU.title' },
+    { key: 'memory', labelKey: 'idoit_field_memory', placeholder: 'C__CATG__MEMORY.title' },
+    { key: 'disks', labelKey: 'idoit_field_disks', placeholder: 'C__CATG__DRIVE.title' },
+    { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
+  ] },
+  { key: 'software', labelKey: 'idoit_mapping_group_software', fields: [
+    { key: 'os_info', labelKey: 'idoit_field_os_info', placeholder: '', automaticLabelKey: 'idoit_os_object_assignment' },
+    { key: 'containers', labelKey: 'idoit_field_containers', placeholder: '' },
+    { key: 'hypervisor', labelKey: 'idoit_field_hypervisor', placeholder: '' },
+    { key: 'licenses', labelKey: 'idoit_field_licenses', placeholder: '' },
+  ] },
+  { key: 'patches', labelKey: 'idoit_mapping_group_patches', fields: [
+    { key: 'last_patch_at', labelKey: 'idoit_field_last_patch_at', placeholder: '' },
+    { key: 'patch_last_title', labelKey: 'idoit_field_patch_last_title', placeholder: '' },
+    { key: 'patch_reboot_required', labelKey: 'idoit_field_patch_reboot_required', placeholder: '' },
+    { key: 'patch_failed_count', labelKey: 'idoit_field_patch_failed_count', placeholder: '' },
+    { key: 'patch_count_30d', labelKey: 'idoit_field_patch_count_30d', placeholder: '' },
+    { key: 'patch_count_90d', labelKey: 'idoit_field_patch_count_90d', placeholder: '' },
+    { key: 'patch_kb_numbers', labelKey: 'idoit_field_patch_kb_numbers', placeholder: '' },
+    { key: 'patch_list', labelKey: 'idoit_field_patch_list', placeholder: '' },
+    { key: 'patch_summary', labelKey: 'idoit_field_patch_summary', placeholder: '' },
+  ] },
+  { key: 'network', labelKey: 'idoit_mapping_group_network', fields: [
+    { key: 'ip_address', labelKey: 'idoit_field_ip_address', placeholder: 'C__CATG__IP.ipv4_address' },
+    { key: 'mac_address', labelKey: 'idoit_field_mac_address', placeholder: 'C__CATG__NETWORK_PORT.mac' },
+    { key: 'open_ports', labelKey: 'idoit_field_open_ports', placeholder: '' },
+    { key: 'services', labelKey: 'idoit_field_services', placeholder: '' },
+    { key: 'tls_certificates', labelKey: 'idoit_field_tls_certificates', placeholder: '' },
+    { key: 'mdns_discovery', labelKey: 'idoit_field_mdns_discovery', placeholder: '' },
+    { key: 'upnp_discovery', labelKey: 'idoit_field_upnp_discovery', placeholder: '' },
+    { key: 'passive_discovery', labelKey: 'idoit_field_passive_discovery', placeholder: '' },
+    { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
+    { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
+  ] },
+  { key: 'vmware', labelKey: 'idoit_mapping_group_vmware', fields: [
+    { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
+    { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
+    { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
+    { key: 'vsphere_host', labelKey: 'vsphere_host', placeholder: '' },
+    { key: 'vsphere_cluster', labelKey: 'vsphere_cluster', placeholder: '' },
+    { key: 'vsphere_datacenter', labelKey: 'vsphere_datacenter', placeholder: '' },
+    { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
+    { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
+    { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
+    { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
+    { key: 'vsphere_guest_os', labelKey: 'vsphere_guest_os', placeholder: '' },
+    { key: 'vsphere_cpu_topology', labelKey: 'vh_topology', placeholder: '' },
+    { key: 'vsphere_network_adapters', labelKey: 'vh_nics', placeholder: '' },
+    { key: 'vsphere_controllers', labelKey: 'vh_controllers', placeholder: '' },
+    { key: 'vsphere_firmware', labelKey: 'vh_firmware', placeholder: '' },
+    { key: 'vsphere_hardware_version', labelKey: 'vh_hardware_version', placeholder: '' },
+    { key: 'vsphere_tools_version', labelKey: 'vh_tools', placeholder: '' },
+  ] },
 ] as const
 
 const IDOIT_EXPORT_EDIT_FIELDS = [
@@ -455,10 +485,26 @@ export default function Settings() {
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [passiveHaGroups, setPassiveHaGroups] = useState<PassiveDiscoveryHaGroup[]>([])
   const [activeSection, setActiveSection] = useState<SettingsSection>('system')
+  const [databaseInfo, setDatabaseInfo] = useState<{ type: string; version: string } | null>(null)
+  useEffect(() => {
+    if (activeSection !== 'database') return
+    settingsApi.getDatabase().then(setDatabaseInfo).catch(() => setDatabaseInfo(null))
+  }, [activeSection])
+  // Access sections follow the *saved* feature flags: the backend hides the
+  // corresponding routes until a flag is persisted.
+  const [savedAccess, setSavedAccess] = useState<{ user_management_enabled: boolean; ldap_enabled: boolean; entra_enabled: boolean } | null>(null)
+  const accessFeaturesSaved = !!savedAccess && (savedAccess.user_management_enabled || savedAccess.ldap_enabled || savedAccess.entra_enabled)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rememberAccess = (data: AllSettings) => setSavedAccess({
+    user_management_enabled: data.user_management_enabled,
+    ldap_enabled: data.ldap_enabled,
+    entra_enabled: data.entra_enabled,
+  })
   const setAdvancedViewEnabled = useUiSettingsStore((state) => state.setAdvancedViewEnabled)
   const setShowCmdbIntegrations = useUiSettingsStore((state) => state.setShowCmdbIntegrations)
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
   const setShowApplicationsNav = useUiSettingsStore((state) => state.setShowApplicationsNav)
+  const setShowPatchesNav = useUiSettingsStore((state) => state.setShowPatchesNav)
   const setShowDhcpMonitorNav = useUiSettingsStore((state) => state.setShowDhcpMonitorNav)
   const setShowNetworkTopologyNav = useUiSettingsStore((state) => state.setShowNetworkTopologyNav)
   const setShowPluginApi = useUiSettingsStore((state) => state.setShowPluginApi)
@@ -480,10 +526,12 @@ export default function Settings() {
     // not re-fetch and overwrite form fields or the mapping editor mid-edit.
     settingsApi.get().then((data) => {
       setSettings(data)
+      rememberAccess(data)
       setAdvancedViewEnabled(data.advanced_view_enabled)
       setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
       setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
+      setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
       setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
       setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -509,6 +557,24 @@ export default function Settings() {
       toast.error(t('settings_load_failed'))
     })
   }, [])
+
+  useEffect(() => {
+    // Returning from an Entra ID test sign-in (redirected by the backend).
+    const entraTest = searchParams.get('entra_test')
+    if (!entraTest) return
+    setActiveSection('access')
+    if (entraTest === 'ok') toast.success(t('entra_test_ok'))
+    else toast.error(t('entra_test_failed'))
+    const next = new URLSearchParams(searchParams)
+    next.delete('entra_test')
+    setSearchParams(next, { replace: true })
+  }, [searchParams])
+
+  useEffect(() => {
+    if (savedAccess && !accessFeaturesSaved && activeSection === 'access') {
+      setActiveSection('features')
+    }
+  }, [activeSection, savedAccess, accessFeaturesSaved])
 
   useEffect(() => {
     if (settings && !settings.advanced_view_enabled && ['automation', 'lifecycle', 'inventory', 'database', 'cmdb', 'debug'].includes(activeSection)) {
@@ -1375,10 +1441,12 @@ export default function Settings() {
       toast.success(result.data.message || t('settings_imported'))
       settingsApi.get().then((data) => {
         setSettings(data)
+        rememberAccess(data)
         setAdvancedViewEnabled(data.advanced_view_enabled)
         setShowCmdbIntegrations(data.advanced_view_enabled && data.show_cmdb_integrations)
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
         setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
+      setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
         setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
         setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
         setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1427,6 +1495,7 @@ export default function Settings() {
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
         idoit_sync_status_field: idoitConfig.idoit_sync_status_field,
+        idoit_patch_logbook_enabled: Boolean(idoitConfig.idoit_patch_logbook_enabled),
         idoit_mapping_json: idoitConfig.idoit_mapping_raw,
         // Do not send an empty API key: the backend interprets omitted as
         // "keep existing secret", while an explicit non-empty value rotates it.
@@ -1607,11 +1676,19 @@ export default function Settings() {
         current.show_applications_nav,
         current.show_vsphere,
         current.rest_api_enabled,
+        {
+          user_management_enabled: current.user_management_enabled,
+          ldap_enabled: current.ldap_enabled,
+          entra_enabled: current.entra_enabled,
+        },
+        current.show_patches_nav,
       )
+      rememberAccess(current)
       setAdvancedViewEnabled(current.advanced_view_enabled)
       setShowCmdbIntegrations(current.advanced_view_enabled && current.show_cmdb_integrations)
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
       setShowApplicationsNav(current.advanced_view_enabled && current.show_applications_nav)
+      setShowPatchesNav(current.advanced_view_enabled && current.show_patches_nav)
       setShowDhcpMonitorNav(current.advanced_view_enabled && current.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(current.advanced_view_enabled && current.show_network_topology_nav)
       setShowPluginApi(current.advanced_view_enabled && current.show_plugin_api)
@@ -1657,6 +1734,7 @@ export default function Settings() {
     { key: 'notifications' as const, label: t('notifications') },
     { key: 'backup' as const, label: t('backup_restore') },
     { key: 'features' as const, label: 'Features & advanced' },
+    ...(accessFeaturesSaved ? [{ key: 'access' as const, label: t('access_settings_tab') }] : []),
     ...(current.advanced_view_enabled || current.rest_api_enabled ? [{ key: 'api' as const, label: t('api_settings') }] : []),
     ...(current.advanced_view_enabled ? [
       { key: 'automation' as const, label: t('automation_settings_tab') },
@@ -1672,7 +1750,7 @@ export default function Settings() {
   // level surfaces related settings without making every technical section
   // compete for attention in one crowded strip.
   const settingsNavGroups: { key: string; label: string; sections: SettingsSection[] }[] = [
-    { key: 'general', label: t('system'), sections: ['system', 'features'] },
+    { key: 'general', label: t('system'), sections: ['system', 'features', 'access'] },
     { key: 'network', label: t('network_discovery'), sections: ['network'] },
     { key: 'operations', label: t('automation_settings_tab'), sections: ['automation', 'lifecycle', 'notifications'] },
     { key: 'data', label: t('inventory_tools_title'), sections: ['inventory', 'api', 'backup', 'database', 'cmdb', 'debug'] },
@@ -1700,6 +1778,7 @@ export default function Settings() {
             show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
             show_services_nav: checked ? current.show_services_nav : false,
             show_applications_nav: checked ? current.show_applications_nav : false,
+                show_patches_nav: checked ? current.show_patches_nav : false,
             show_vsphere: checked ? current.show_vsphere : false,
             show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
             show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -1735,6 +1814,34 @@ export default function Settings() {
           label: 'Custom dashboards',
           description: 'Create reusable device filters and save them as dashboard views.',
           onChange: (checked: boolean) => setSettings({ ...current, show_custom_dashboards: checked }),
+        },
+      ],
+    },
+    {
+      id: 'access',
+      title: t('feature_category_access'),
+      description: t('feature_category_access_hint'),
+      items: [
+        {
+          key: 'user-management',
+          checked: current.user_management_enabled,
+          label: t('feature_user_management'),
+          description: t('feature_user_management_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, user_management_enabled: checked }),
+        },
+        {
+          key: 'ldap',
+          checked: current.ldap_enabled,
+          label: t('feature_ldap'),
+          description: t('feature_ldap_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, ldap_enabled: checked }),
+        },
+        {
+          key: 'entra',
+          checked: current.entra_enabled,
+          label: t('feature_entra'),
+          description: t('feature_entra_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, entra_enabled: checked }),
         },
       ],
     },
@@ -1861,6 +1968,14 @@ export default function Settings() {
           label: t('show_applications_nav'),
           description: t('show_applications_nav_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_applications_nav: checked }),
+        },
+        {
+          key: 'patches',
+          checked: current.show_patches_nav,
+          disabled: !current.advanced_view_enabled,
+          label: t('show_patches_nav'),
+          description: t('show_patches_nav_hint'),
+          onChange: (checked: boolean) => setSettings({ ...current, show_patches_nav: checked }),
         },
         {
           key: 'services',
@@ -2067,6 +2182,7 @@ export default function Settings() {
                 show_cmdb_integrations: checked ? current.show_cmdb_integrations : false,
                 show_services_nav: checked ? current.show_services_nav : false,
                 show_applications_nav: checked ? current.show_applications_nav : false,
+                show_patches_nav: checked ? current.show_patches_nav : false,
                 show_vsphere: checked ? current.show_vsphere : false,
                 show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
                 show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -2107,6 +2223,14 @@ export default function Settings() {
           </div>
         </div>
       </div>
+      )}
+
+      {activeSection === 'access' && savedAccess && (
+        <AccessManagement
+          userManagement={savedAccess.user_management_enabled}
+          ldap={savedAccess.ldap_enabled}
+          entra={savedAccess.entra_enabled}
+        />
       )}
 
       {activeSection === 'api' && <ApiTokensCard onManageFeatures={() => setActiveSection('features')} />}
@@ -2348,15 +2472,21 @@ export default function Settings() {
             <h2 className="text-lg font-semibold text-text-base mb-1">
               {t('database_connection')}
             </h2>
+            {databaseInfo && (
+              <p className="text-sm text-text-base mb-3" data-testid="database-type">
+                {t('database_in_use', { type: `${databaseInfo.type} ${databaseInfo.version}`.trim() })}
+              </p>
+            )}
             <p className="text-sm text-text-subtle mb-3">
               {t('sqlite_default_description')}
             </p>
             <div className="bg-surface2 rounded-lg border border-border p-3 space-y-2 text-xs font-mono">
               <p className="text-text-subtle"># docker-compose.yml environment:</p>
-              <p className="text-success">DATABASE_URL=mysql+pymysql://user:pass@mariadb:3306/lanlens</p>
+              <p className="text-success">DATABASE_URL=postgresql://user:password@postgres:5432/lanlens</p>
+              <p className="text-success">DATABASE_URL=mariadb://user:password@mariadb:3306/lanlens</p>
             </div>
             <p className="text-xs text-text-subtle mt-3">
-              {t('pymysql_hint')}
+              {t('database_move_hint')}
             </p>
           </Card>
         </div>
@@ -3647,6 +3777,21 @@ export default function Settings() {
                       </span>
                     </label>
                   </div>
+                  <div className="rounded-lg border border-border bg-surface2/30 p-3 max-w-2xl">
+                    <label className="flex items-start gap-2 text-sm text-text-base">
+                      <input
+                        className="mt-0.5"
+                        type="checkbox"
+                        data-testid="idoit-patch-logbook"
+                        checked={Boolean(idoitConfig.idoit_patch_logbook_enabled)}
+                        onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_patch_logbook_enabled: e.target.checked })}
+                      />
+                      <span>
+                        <span className="font-medium">{t('idoit_patch_logbook_enabled')}</span>
+                        <span className="mt-1 block text-xs text-text-subtle">{t('idoit_patch_logbook_enabled_hint')}</span>
+                      </span>
+                    </label>
+                  </div>
                   <div className="max-w-xs">
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_sync_interval_minutes')}</label>
                     <Input
@@ -3757,24 +3902,33 @@ export default function Settings() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border">
-                            {IDOIT_MAPPING_FIELDS.map((field) => (
-                              <tr key={field.key}>
-                                <td className="px-3 py-2 text-text-muted whitespace-nowrap">{t(field.labelKey)}</td>
-                                <td className="px-3 py-2 min-w-80">
-                                  {'automaticLabelKey' in field ? (
-                                    <div className="rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-text-subtle">
-                                      {t(field.automaticLabelKey)}
-                                    </div>
-                                  ) : (
-                                    <Input
-                                      value={idoitMappingState.mapping?.fields?.[field.key] || ''}
-                                      onChange={(e) => updateIdoitFieldMapping(field.key, e.target.value)}
-                                      placeholder={field.placeholder}
-                                    />
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            {IDOIT_MAPPING_GROUPS.flatMap((group) => [
+                              <tr key={group.key} className="bg-surface2/60">
+                                <th scope="colgroup" colSpan={2} className="px-3 py-2 text-left font-semibold text-text-base">
+                                  {t(group.labelKey)}
+                                  {group.key === 'patches' && <p className="mt-1 max-w-3xl text-xs font-normal text-text-subtle">{t('idoit_mapping_patches_hint')}</p>}
+                                </th>
+                              </tr>,
+                              ...group.fields.map((field) => (
+                                <tr key={field.key}>
+                                  <td className="px-3 py-2 text-text-muted whitespace-nowrap">{t(field.labelKey)}</td>
+                                  <td className="px-3 py-2 min-w-80">
+                                    {'automaticLabelKey' in field ? (
+                                      <div className="rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-text-subtle">
+                                        {t(field.automaticLabelKey)}
+                                      </div>
+                                    ) : (
+                                      <Input
+                                        aria-label={t(field.labelKey)}
+                                        value={idoitMappingState.mapping?.fields?.[field.key] || ''}
+                                        onChange={(e) => updateIdoitFieldMapping(field.key, e.target.value)}
+                                        placeholder={field.placeholder}
+                                      />
+                                    )}
+                                  </td>
+                                </tr>
+                              )),
+                            ])}
                           </tbody>
                         </table>
                       </div>
@@ -3875,6 +4029,7 @@ export default function Settings() {
                   {applicationTestResult && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-3 text-xs text-text-muted">{JSON.stringify(applicationTestResult, null, 2)}</pre>}
                 </section>
                 <IdoitExportReviewPanel />
+                {idoitConfig.idoit_enabled && <CertificateCleanup onArchived={() => { loadIdoitLogs().catch(() => {}) }} />}
 
                 <div className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
                   <div className="mb-3 flex items-center justify-between gap-3">

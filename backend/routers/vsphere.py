@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -16,7 +17,7 @@ from ..models import User, VsphereConnection, VsphereInventoryObject
 from ..services.vsphere_debug import log_vsphere
 from ..services.crypto import encrypt_secret, decrypt_secret
 from ..services.settings_helpers import is_advanced_view_enabled
-from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
+from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, dump_visible_fields, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
 
 router = APIRouter(prefix="/api/vsphere", tags=["vsphere"])
 _discovery_lock = asyncio.Lock()
@@ -184,7 +185,7 @@ async def save_config(data: ConfigUpdate, db: Session = Depends(get_db), _: User
         if data.visible_fields is not None:
             if set(data.visible_fields) - set(VISIBLE_FIELDS):
                 raise HTTPException(400, "Unsupported VMware inventory field")
-            row.visible_fields_json = json.dumps([k for k in VISIBLE_FIELDS if k in data.visible_fields])
+            row.visible_fields_json = dump_visible_fields(data.visible_fields)
         row.verify_tls = data.verify_tls
         if (data.writeback_sysid or data.read_sysid) and (data.sysid_field_key is None or changed_target):
             raise HTTPException(400, "Save the vCenter connection and select a VM custom attribute first")
@@ -409,17 +410,40 @@ def discovery_status(db: Session = Depends(get_db), _: User = Depends(get_curren
     return dict(_discovery_job)
 
 
+def _matches(item, term, cluster_id):
+    metadata = json.loads(item.metadata_json)
+    if cluster_id and metadata.get("cluster_id") != cluster_id:
+        return False
+    return not term or any(term in str(value).casefold() for value in (
+        item.name, *(metadata.get("ips") or []), *(metadata.get("macs") or [])))
+
+
 @router.get("/inventory")
 def inventory(kind: str = Query("vm", pattern="^(host|vm|cluster|datacenter|network)$"), offset: int = Query(0, ge=0),
-              limit: int = Query(25, ge=1, le=100), db: Session = Depends(get_db),
-              _: User = Depends(get_current_user)):
+              limit: int = Query(25, ge=1, le=100), search: str = Query("", max_length=200),
+              match_status: str = Query("", max_length=32), cluster_id: str = Query("", max_length=128),
+              db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """One page of the discovered objects; the counters ignore the filters."""
     _require_advanced(db)
     row = _config(db)
     if not row or not row.enabled:
-        return {"items": [], "total": 0}
-    q = db.query(VsphereInventoryObject).filter_by(connection_id=row.id, kind=kind)
-    return {"total": q.count(), "items": [
+        return {"items": [], "total": 0, "kinds": {}, "statuses": {}}
+    objects = db.query(VsphereInventoryObject).filter_by(connection_id=row.id)
+    kinds = dict(objects.with_entities(VsphereInventoryObject.kind, func.count()).group_by(VsphereInventoryObject.kind).all())
+    q = objects.filter_by(kind=kind)
+    statuses = dict(q.with_entities(VsphereInventoryObject.match_status, func.count()).group_by(VsphereInventoryObject.match_status).all())
+    if match_status:
+        q = q.filter(VsphereInventoryObject.match_status == match_status)
+    q = q.order_by(VsphereInventoryObject.name, VsphereInventoryObject.id)
+    term = search.strip().casefold()
+    if term or cluster_id:
+        # Addresses and topology live in the stored JSON document.
+        found = [item for item in q if _matches(item, term, cluster_id)]
+        total, page = len(found), found[offset:offset + limit]
+    else:
+        total, page = q.count(), q.offset(offset).limit(limit)
+    return {"total": total, "kinds": kinds, "statuses": statuses, "items": [
         {"id": item.id, "external_id": item.external_id, "name": item.name, "device_id": item.device_id if item.match_status in ("existing", "created", "stale") else None,
          "match_status": item.match_status, "metadata": json.loads(item.metadata_json)}
-        for item in q.order_by(VsphereInventoryObject.name, VsphereInventoryObject.id).offset(offset).limit(limit)
+        for item in page
     ]}

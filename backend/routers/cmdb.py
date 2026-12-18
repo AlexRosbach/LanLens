@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 import json
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import exists, or_
 from sqlalchemy.orm import Session, joinedload
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..auth.dependencies import get_current_user
 from ..database import get_db
 from ..models import CmdbSyncLog, Device, DeviceChangeEvent, User
+from ..services.pagination import paged
 from ..services.cmdb import (
     build_payload,
     device_export,
@@ -262,15 +263,13 @@ async def preview_import(limit: int = Query(20, ge=1, le=100), db: Session = Dep
 
 
 @router.get("/logs")
-def list_logs(limit: int = 50, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_logs(limit: int = 50, offset: Annotated[int, Query(ge=0)] = 0, response: Response = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_cmdb_enabled(db)
-    rows = (
+    rows = paged(
         db.query(CmdbSyncLog, Device)
         .outerjoin(Device, CmdbSyncLog.device_id == Device.id)
-        .order_by(CmdbSyncLog.created_at.desc())
-        .limit(min(max(limit, 1), 200))
-        .all()
-    )
+        .order_by(CmdbSyncLog.created_at.desc(), CmdbSyncLog.id.desc()),
+        response, offset, min(max(limit, 1), 200))
     return [
         {
             "id": row.id,

@@ -18,6 +18,7 @@ export interface IdoitConfig {
   idoit_sync_interval_minutes: number
   idoit_offline_retire_days: number
   idoit_sync_status_field: string
+  idoit_patch_logbook_enabled?: boolean
   idoit_mapping_json: string
   idoit_mapping_raw: string
   idoit_mapping_parsed?: Record<string, unknown>
@@ -47,6 +48,7 @@ export interface IdoitConfigUpdate {
   idoit_sync_interval_minutes: number
   idoit_offline_retire_days: number
   idoit_sync_status_field: string
+  idoit_patch_logbook_enabled?: boolean
   idoit_mapping_json: string
 }
 
@@ -152,6 +154,30 @@ async function waitForSync<T>(jobId: string, onProgress?: (progress: SyncProgres
   }
 }
 
+export interface CertificateCopies {
+  object_id: number
+  device_id: number
+  device_name: string
+  common_name: string
+  expire_date: string
+  keep_entry_id: number
+  copy_entry_ids: number[]
+}
+
+export interface CertificateCleanupResult {
+  total: number
+  failure: number
+  skipped: number
+  results: CertificateCopies[]
+  copies: number
+  unclear: number
+  archived: number
+  changed: number
+  errors: { object_id: number; device_id: number; device_name: string; message?: string }[]
+}
+
+export type CleanupProgress = Pick<SyncProgress, 'current' | 'total'>
+
 export const idoitApi = {
   getConfig: () => apiClient.get<IdoitConfig>('/idoit/config').then((r) => r.data),
 
@@ -170,6 +196,12 @@ export const idoitApi = {
     apiClient.post<IdoitSysidLookupResult>(`/idoit/devices/${id}/test-sysid`, sysid ? { sysid } : {}).then((r) => r.data),
 
   syncAll: (onProgress?: (progress: SyncProgress) => void) => apiClient.post<{job_id: string}>('/idoit/sync-all').then(r => waitForSync<IdoitBulkSyncResult>(r.data.job_id, onProgress)),
+
+  searchCertificateCopies: (onProgress?: (progress: CleanupProgress) => void) =>
+    apiClient.post<{job_id: string}>('/idoit/certificate-copies/search').then(r => waitForSync<CertificateCleanupResult>(r.data.job_id, onProgress)),
+
+  archiveCertificateCopies: (objects: { object_id: number; entry_ids: number[] }[], onProgress?: (progress: CleanupProgress) => void) =>
+    apiClient.post<{job_id: string}>('/idoit/certificate-copies/archive', { objects }).then(r => waitForSync<CertificateCleanupResult>(r.data.job_id, onProgress)),
 
   enableSyncAll: () => apiClient.post<IdoitEnableSyncAllResult>('/idoit/devices/enable-sync-all').then((r) => r.data),
 

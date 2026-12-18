@@ -15,7 +15,7 @@ const guestFindings = [
   id: index + 1, device_id: 1, run_id: 1, finding_type: 'hardware', source: 'lanlens_windows_agent', collection_source: 'windows_agent', observed_at: '2026-11-26T09:00:00Z', ...finding,
 }))
 
-async function openDevice(page: Page, observations: unknown[] = [vmware], findings: unknown[] = guestFindings, agentRevoked = false, agentPlatform: 'windows' | 'linux' = 'windows', agentSchedule: Record<string, unknown> = {}) {
+async function openDevice(page: Page, observations: unknown[] = [vmware], findings: unknown[] = guestFindings, agentRevoked = false, agentPlatform: 'windows' | 'linux' = 'windows', agentSchedule: Record<string, unknown> = {}, tab: 'sources' | 'hardware' = 'sources') {
   await page.addInitScript(() => localStorage.setItem('lanlens.language', 'en'))
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -37,10 +37,20 @@ async function openDevice(page: Page, observations: unknown[] = [vmware], findin
     if (path === '/api/devices/1/deep-scan/agent-status') json = { device_id: 1, agent_id: 'fixture-registration', platform: agentPlatform, revoked: agentRevoked, last_seen_at: now, last_sequence: 2, last_run_id: 1, summary: null, report_interval_minutes: 60, schedule_mode: 'interval', schedule_days: [], schedule_time: null, ...agentSchedule }
     return route.fulfill({ json })
   })
-  await page.goto('/devices/1')
+  await page.goto(`/devices/1?tab=${tab}`)
+  if (tab === 'hardware') {
+    await expect(page.getByRole('button', { name: 'All', exact: true }).or(page.getByText('No data yet', { exact: true })).first()).toBeVisible()
+    return page.locator('#device-hardware')
+  }
   const panel = page.locator('#device-deep-scan')
   await expect(panel.getByText('Device ID: 1 · POST /api/agents/report', { exact: true })).toBeVisible()
   return panel
+}
+
+const openHardware = (page: Page, observations?: unknown[], findings?: unknown[]) => openDevice(page, observations, findings, false, 'windows', {}, 'hardware')
+async function showHardware(page: Page) {
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Hardware', exact: true }).click()
+  return page.locator('#device-hardware')
 }
 
 for (const platform of ['windows', 'linux'] as const) {
@@ -112,7 +122,7 @@ test('legacy agent explains the one-time local upgrade without offering an ineff
   const panel = await openDevice(page, [], [], false, 'windows', { update: { ...agentUpdate, capable: false, available: false, installed_version: null, installed_build: null } })
   const updates = panel.getByRole('region', { name: 'Agent updates' })
   await expect(updates).toContainText('One local upgrade required')
-  await expect(updates.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings')
+  await expect(updates.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings?tab=agents&view=install')
   await expect(updates.getByRole('button')).toHaveCount(0)
 })
 
@@ -129,7 +139,7 @@ test('rolled-back update keeps its result when requesting a retry fails', async 
 
 test('VMware wins hardware despite a newer guest report; source filters retain raw values', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 })
-  const panel = await openDevice(page)
+  const panel = await openHardware(page)
   await expect(panel.getByText(/hardware values take precedence/)).toBeVisible()
   await expect(panel.getByText('32.00 GiB', { exact: true })).toBeVisible()
   await expect(panel.getByText(/Virtual disk 1 · 100.00 GiB/)).toBeVisible()
@@ -154,7 +164,7 @@ test('VMware wins hardware despite a newer guest report; source filters retain r
 })
 
 test('missing VMware fields use guest hardware without replacing VMware CPU', async ({ page }) => {
-  const panel = await openDevice(page, [{ ...vmware, fields: { cpu_count: 8 } }])
+  const panel = await openHardware(page, [{ ...vmware, fields: { cpu_count: 8 } }])
   await expect(panel.getByText('8', { exact: true })).toBeVisible()
   await expect(panel).toContainText('4.00 GB')
   await expect(panel).toContainText('40.0 GB')
@@ -167,7 +177,7 @@ for (const [name, observations] of [
   ['invalid', [{ ...vmware, fields: { cpu_count: 0, memory_size_mib: -1, disks: [] } }]],
 ] as const) {
   test(`${name} VMware data leaves guest hardware authoritative`, async ({ page }) => {
-    const panel = await openDevice(page, [...observations])
+    const panel = await openHardware(page, [...observations])
     await expect(panel).toContainText('2 threads')
     await expect(panel).toContainText('4.00 GB')
     await expect(panel).toContainText('40.0 GB')
@@ -176,7 +186,7 @@ for (const [name, observations] of [
 }
 
 test('incomplete VMware disks keep guest disk sizes as fallback', async ({ page }) => {
-  const panel = await openDevice(page, [{ ...vmware, fields: { cpu_count: 8, disks: [{ disk_id: '2000' }] } }])
+  const panel = await openHardware(page, [{ ...vmware, fields: { cpu_count: 8, disks: [{ disk_id: '2000' }] } }])
   await expect(panel).toContainText('40.0 GB')
   await expect(panel).not.toContainText('2 threads')
 })
@@ -186,10 +196,11 @@ test('revoked agent shows recovery action while retaining inventory', async ({ p
   await expect(panel.getByRole('alert')).toContainText('The registration was revoked. The server rejects further reports.')
   await expect(panel.getByRole('alert')).toContainText('Create a new installation command')
   await expect(panel.getByRole('alert')).toContainText('as administrator in PowerShell')
-  await expect(panel.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings')
-  await panel.getByRole('button', { name: 'Windows Agent · 4 · History', exact: true }).click()
-  await expect(panel).toContainText('Guest CPU model')
-  await expect(panel).toContainText('4.00 GB')
+  await expect(panel.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings?tab=agents&view=install&platform=windows')
+  const hardware = await showHardware(page)
+  await hardware.getByRole('button', { name: 'Windows Agent · 4 · History', exact: true }).click()
+  await expect(hardware).toContainText('Guest CPU model')
+  await expect(hardware).toContainText('4.00 GB')
 })
 
 for (const platform of ['windows', 'linux'] as const) {
@@ -220,8 +231,9 @@ for (const platform of ['windows', 'linux'] as const) {
     await expect(panel.getByRole('alert')).toContainText('Existing inventory is retained')
     await expect(button).toHaveCount(0)
     await expect(panel.getByRole('group', { name: 'Central agent schedule' })).toHaveCount(0)
-    await expect(panel).toContainText('Guest CPU model')
-    await expect(panel.getByRole('button', { name: `${platform === 'linux' ? 'Linux' : 'Windows'} Agent · 4 · History`, exact: true })).toBeVisible()
+    const hardware = await showHardware(page)
+    await expect(hardware).toContainText('Guest CPU model')
+    await expect(hardware.getByRole('button', { name: `${platform === 'linux' ? 'Linux' : 'Windows'} Agent · 4 · History`, exact: true })).toBeVisible()
   })
 }
 
@@ -281,7 +293,7 @@ test('revoked Linux agent directs a fresh command to root or sudo', async ({ pag
   await expect(panel.getByRole('alert')).toContainText('Create a new installation command')
   await expect(panel.getByRole('alert')).toContainText('as root or with sudo')
   await expect(panel.getByRole('alert')).not.toContainText('PowerShell')
-  await expect(panel).toContainText('Demo CPU')
+  await expect(await showHardware(page)).toContainText('Demo CPU')
 })
 
 test('Linux text findings retain hardware details without conflicting totals', async ({ page }) => {
@@ -291,7 +303,7 @@ test('Linux text findings retain hardware details without conflicting totals', a
     { key: 'physical_memory', value: 'Memory Device\n  Size: 4096 MB\n  Speed: 3200 MT/s' },
     { key: 'disks', value: 'NAME  SIZE  TYPE  MODEL\nsda   40G   disk  Demo Drive' },
   ].map((finding, index) => ({ ...guestFindings[0], ...finding, id: index + 1, source: 'lanlens_linux_agent', collection_source: 'linux_agent' }))
-  const panel = await openDevice(page, [vmware], findings)
+  const panel = await openHardware(page, [vmware], findings)
   await expect(panel).toContainText('Demo CPU')
   await panel.getByRole('button', { name: /Show all|Expand/ }).click()
   await expect(panel).toContainText('3200 MT/s')

@@ -784,7 +784,7 @@ def _linked_target_for_device(db: Session, device: Device) -> Optional[SnmpSwitc
     return (
         db.query(SnmpSwitch)
         .filter(or_(*filters))
-        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.desc().nullslast(), SnmpSwitch.name.asc())
+        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.is_(None).asc(), SnmpSwitch.last_poll_at.desc(), SnmpSwitch.name.asc())
         .first()
     )
 
@@ -1029,7 +1029,7 @@ def _add_linked_target_identities(db: Session, devices: list[Device], result: di
     switches = (
         db.query(SnmpSwitch)
         .filter(or_(*filters))
-        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.desc().nullslast(), SnmpSwitch.name.asc())
+        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.is_(None).asc(), SnmpSwitch.last_poll_at.desc(), SnmpSwitch.name.asc())
         .all()
     )
     for switch in switches:

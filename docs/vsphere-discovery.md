@@ -20,13 +20,28 @@ Disabling VMware blocks discovery, tests and mapping-definition lookups, and pre
 
 Discovery collects accessible hosts, VMs, datacenters, clusters and networks. Host placement supplies cluster/datacenter relationships when unambiguous. Powered-off or suspended VMs remain visible without VMware Tools or guest IP addresses. Their power state does not establish network reachability. Standalone ESXi supplies its host and VM inventory through SOAP; it has no vCenter CIS tagging service.
 
-VM observations contain available instance/BIOS UUIDs, hardware MAC addresses, guest IPs, guest OS, provisioned vCPU/RAM, disks and selected attributes. A standalone VM without a vCenter instance UUID uses its BIOS UUID only when the ESXi host UUID is available, within that endpoint/host scope. Missing host UUIDs disable this fallback and standalone SYSID writeback. Duplicate UUIDs, contradictory identities or a changed/disappearing ESXi host UUID are treated as conflicts, never as permission to merge devices. Repeated scans retain the original scope check; a conflicting scan cannot establish a replacement identity by itself.
+VM observations contain available instance/BIOS UUIDs, hardware MAC addresses, guest IPs, guest OS, provisioned vCPU/RAM, disks, the hardware details listed below and selected attributes. A standalone VM without a vCenter instance UUID uses its BIOS UUID only when the ESXi host UUID is available, within that endpoint/host scope. Missing host UUIDs disable this fallback and standalone SYSID writeback. Duplicate UUIDs, contradictory identities or a changed/disappearing ESXi host UUID are treated as conflicts, never as permission to merge devices. Repeated scans retain the original scope check; a conflicting scan cannot establish a replacement identity by itself.
 
-Existing devices are matched conservatively by real MAC, unique guest IP and exact case-insensitive VM name/hostname. Prior scoped VM identity protects existing associations when hardware changes. Conflicting candidates remain inventory-only. A scanner-generated IP identifier can be upgraded to a verified MAC; real MACs and operator data are not replaced. Unmatched VMs with non-conflicting real MACs are created as unregistered devices. Exact existing hostname/IP matches link host observations to LanLens devices.
+Existing devices are matched conservatively by real MAC, unique guest IP and exact case-insensitive VM name/hostname. Prior scoped VM identity protects existing associations when hardware changes. Conflicting candidates remain inventory-only. A scanner-generated IP identifier can be upgraded to a verified MAC; real MACs and operator data are not replaced. Unmatched VMs with non-conflicting real MACs are created as unregistered devices. Hosts are linked to existing LanLens devices by exact hostname or IP. If the name in VMware matches no device, the MAC or IP address of a VMkernel adapter is used, except for addresses that also belong to a VM (nested ESXi). Unmatched hosts stay in the VMware inventory; no device is created for them.
 
 A successful scan marks previously observed objects that are absent from its result as stale. It also retires obsolete **VMware-generated** host relationships when a VM moves to an unlinked host, disappears or becomes ambiguous. Manual and other collectors' host relationships are preserved. The change is recorded in the device timeline; an old ESXi host is no longer exported as a current VMware relationship.
 
 The limits are 100 hosts, 5,000 VMs, 2,000 networks and 128 disks per VM. Discovery runs as a background job with a 900-second collection deadline. REST requests are concurrency-limited; SOAP inventory is retrieved in pages of up to 100 objects, with bounded total objects and checked continuation tokens. A failed discovery does not replace the previous inventory snapshot. Manual and scheduled operations share a lock.
+
+## Hardware details
+
+| Object | Values |
+|---|---|
+| VM | vCPU, sockets and cores per socket, RAM, disks with capacity, datastore and thin/thick provisioning, network adapters with type, MAC and network, storage controllers, firmware, Secure Boot, vTPM, VM hardware version, VMware Tools version, passed-through devices and vGPU profiles |
+| ESXi host | Manufacturer, model, serial number or service tag, asset tag, processor model, sockets, cores and threads, RAM, BIOS version, ESXi version and build, physical network adapters with driver and speed, local disks |
+
+**System, firmware and adapters** in the field selection switches these details on or off. It is on by default, also for selections saved by an earlier version.
+
+Host details, VMware Tools versions and full guest OS names are read with the SOAP PropertyCollector, in small pages. If SOAP is unavailable, VI/JSON supplies the main host values. Missing read access costs only these values: discovery continues and reports a warning. Values VMware does not report stay empty. Placeholder serial numbers such as `To be filled by O.E.M.` are ignored. Shared storage is not listed as a disk of a host. VMware does not report individual memory modules.
+
+vCenter 7 and 8 name the RAM and guest OS fields `memory_size_MiB` and `guest_OS`, later versions use lower case. Both are supported.
+
+For a linked host without its own agent or scan data, the standard i-doit export contains manufacturer, model, serial number, processor (cores per processor; number of processors and total cores in the description), RAM, local disks and ESXi version. Data from an agent or scan on the host is more detailed and takes precedence there. Additional mapping sources for VMs are guest OS, CPU topology, network adapters, storage controllers, firmware, VM hardware version and VMware Tools version; they are not mapped by default.
 
 ## Disks and hardware source priority
 

@@ -1,15 +1,16 @@
 import asyncio
 import json
 from uuid import uuid4
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, joinedload
 
 from ..auth.dependencies import get_current_user
 from ..database import get_db, SessionLocal
 from ..models import Device, IdoitSyncLog, User
+from ..services.pagination import paged
 from ..services.idoit import (
     IdoitConfig,
     idoit_sync_lock,
@@ -29,6 +30,7 @@ from ..services.idoit import (
     validate_idoit_https_url,
     _normalized_default_object_type,
 )
+from ..services.idoit_certificate_cleanup import certificate_cleanup
 from ..services.notification import validate_webhook_url
 from ..services.idoit_scheduler import get_idoit_scheduler_status, update_idoit_interval
 from ..services.settings_helpers import is_advanced_feature_enabled
@@ -70,6 +72,7 @@ class IdoitConfigPayload(BaseModel):
     idoit_sync_interval_minutes: Optional[int] = None
     idoit_offline_retire_days: Optional[int] = None
     idoit_sync_status_field: Optional[str] = None
+    idoit_patch_logbook_enabled: Optional[bool] = None
     idoit_mapping_json: Optional[Any] = None
 
 
@@ -125,6 +128,7 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_sync_interval_minutes": cfg.sync_interval_minutes,
         "idoit_offline_retire_days": cfg.offline_retire_days,
         "idoit_sync_status_field": cfg.sync_status_field,
+        "idoit_patch_logbook_enabled": cfg.patch_logbook_enabled,
         # Keep the editable setting as a string and expose the parsed object
         # separately. That avoids clients guessing whether idoit_mapping_json is
         # raw JSON text or already-decoded data.
@@ -177,6 +181,7 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         mapping=cfg.mapping,
         mapping_error=cfg.mapping_error,
         mapping_raw=cfg.mapping_raw,
+        patch_logbook_enabled=bool(data.get("idoit_patch_logbook_enabled", cfg.patch_logbook_enabled)),
     )
 
 
@@ -296,7 +301,8 @@ def test_mapping(db: Session = Depends(get_db), _: User = Depends(get_current_us
 def preview_export(
     registered_only: bool = Query(True),
     include_offline: bool = Query(True),
-    limit: int = Query(250, ge=1, le=1000),
+    limit: Annotated[int, Query(ge=1, le=1000)] = 250,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -309,7 +315,7 @@ def preview_export(
         query = query.filter(Device.is_registered == True)  # noqa: E712
     if not include_offline:
         query = query.filter(Device.is_online == True)  # noqa: E712
-    devices = query.order_by(Device.label.asc(), Device.hostname.asc(), Device.id.asc()).limit(limit).all()
+    devices = query.order_by(Device.label.asc(), Device.hostname.asc(), Device.id.asc()).offset(offset).limit(limit).all()
     rows = build_export_rows(db, devices, get_config(db))
     return {
         "rows": rows,
@@ -413,7 +419,7 @@ _sync_tasks: set = set()
 def _job_progress(job, summary):
     job["progress"] = {key: summary[key] for key in ("total", "success", "failure", "skipped")}
     job["progress"]["warnings"] = summary.get("warnings", 0)
-    job["progress"]["current"] = len(summary["results"])
+    job["progress"]["current"] = summary.get("current", len(summary["results"]))
 
 
 def _sync_job_outcome(result: dict[str, Any], bulk: bool) -> tuple[str, Optional[dict[str, Any]]]:
@@ -446,13 +452,18 @@ def _sync_job_outcome(result: dict[str, Any], bulk: bool) -> tuple[str, Optional
     return "failed", {"message": "i-doit sync did not complete successfully; see sync logs", "stage": "sync"}
 
 
-async def _run_sync_job(job_id, device_id):
+async def _run_sync_job(job_id, device_id, work=None):
     job = _sync_jobs[job_id]
     try:
         async with idoit_sync_lock:
             job["status"] = "running"
             with SessionLocal() as db:
                 _require_idoit_enabled(db)
+                if work is not None:
+                    result = await work(db, lambda summary: _job_progress(job, summary))
+                    partial = result["failure"] or result["skipped"]
+                    job.update(status="partial" if partial else "completed", result=result)
+                    return
                 if device_id is None:
                     result = await sync_all_registered_devices_to_idoit(
                         db, mode="manual", skip_unchanged=False,
@@ -480,17 +491,20 @@ _MAX_ACTIVE_SYNC_JOBS = 32
 _SYNC_JOB_HISTORY_LIMIT = 32
 
 
-def _start_sync_job(device_id):
+def _start_sync_job(device_id, work=None):
     """Queue a manual sync; jobs run one after another behind idoit_sync_lock.
 
     asyncio.Lock wakes waiters in FIFO order, so several manual requests for
     different devices (or a bulk sync) simply wait for their turn instead of
     being rejected. A second request for a target that is already queued or
     running reuses that job rather than syncing the same device twice.
+
+    ``work`` is another i-doit task that must not overlap with a sync. Such a
+    job is always queued as requested.
     """
     active = [job for job in _sync_jobs.values() if job["status"] in _ACTIVE_SYNC_JOB_STATES]
     for job in active:
-        if job["device_id"] == device_id:
+        if work is None and job["device_id"] == device_id and not job.get("task"):
             return {"job_id": job["job_id"], "status": job["status"]}
     if len(active) >= _MAX_ACTIVE_SYNC_JOBS:
         raise HTTPException(429, "Too many manual i-doit syncs are waiting; please try again shortly")
@@ -500,7 +514,9 @@ def _start_sync_job(device_id):
     job_id = uuid4().hex
     _sync_jobs[job_id] = {"job_id": job_id, "device_id": device_id, "status": "queued",
                           "progress": None, "result": None, "error": None}
-    task = asyncio.create_task(_run_sync_job(job_id, device_id))
+    if work is not None:
+        _sync_jobs[job_id]["task"] = "certificate_cleanup"
+    task = asyncio.create_task(_run_sync_job(job_id, device_id, work))
     _sync_tasks.add(task)
     task.add_done_callback(_sync_tasks.discard)
     return {"job_id": job_id, "status": "queued"}
@@ -518,6 +534,36 @@ async def sync_device(device_id: int, db: Session = Depends(get_db), _: User = D
 async def sync_all_devices(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_idoit_enabled(db)
     return _start_sync_job(None)
+
+
+class CertificateCopies(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_id: int = Field(ge=1)
+    entry_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=5000)
+
+
+class CertificateCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objects: list[CertificateCopies] = Field(min_length=1, max_length=20000)
+
+
+@router.post("/certificate-copies/search", status_code=202)
+async def search_certificate_copies(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """Find superfluous copies of certificates LanLens wrote. Reads only."""
+    _require_idoit_enabled(db)
+    return _start_sync_job(None, lambda session, progress: certificate_cleanup(session, None, progress))
+
+
+@router.post("/certificate-copies/archive", status_code=202)
+async def archive_certificate_copies(payload: CertificateCleanupRequest, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """Archive selected copies after checking each object again."""
+    _require_idoit_enabled(db)
+    selected: dict[int, set[int]] = {}
+    for item in payload.objects:
+        selected.setdefault(item.object_id, set()).update(item.entry_ids)
+    return _start_sync_job(None, lambda session, progress: certificate_cleanup(session, selected, progress))
 
 
 @router.get("/sync-jobs/{job_id}")
@@ -561,15 +607,13 @@ def _read_log_details(raw: Optional[str]) -> dict[str, Any]:
 
 
 @router.get("/logs")
-def list_logs(limit: int = 50, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_logs(limit: int = 50, offset: Annotated[int, Query(ge=0)] = 0, response: Response = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_idoit_enabled(db)
-    rows = (
+    rows = paged(
         db.query(IdoitSyncLog, Device)
         .outerjoin(Device, IdoitSyncLog.device_id == Device.id)
-        .order_by(IdoitSyncLog.created_at.desc())
-        .limit(min(max(limit, 1), 200))
-        .all()
-    )
+        .order_by(IdoitSyncLog.created_at.desc(), IdoitSyncLog.id.desc()),
+        response, offset, min(max(limit, 1), 200))
     return [
         {
             "id": row.id,

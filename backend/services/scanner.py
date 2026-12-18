@@ -425,7 +425,11 @@ def _detect_host_network() -> Optional[ipaddress.IPv4Network]:
             interfaces.insert(0, default_iface)
 
         for iface in interfaces:
-            if _is_ignored_detection_interface(iface):
+            # A bridge is normally an internal/container interface, but NAS
+            # platforms such as QNAP use ``br0`` as the LAN-facing interface
+            # selected by the default route. Never discard that authoritative
+            # route solely because its name resembles a virtual bridge.
+            if _is_ignored_detection_interface(iface) and iface != default_iface:
                 continue
             addrs = netifaces.ifaddresses(iface)
             if netifaces.AF_INET not in addrs:
@@ -468,7 +472,10 @@ def _detect_local_host_result(scan_start: str, scan_end: str) -> Optional[Discov
             interfaces.insert(0, default_iface)
 
         for iface in interfaces:
-            if _is_ignored_detection_interface(iface):
+            # Prefer the default-route interface even when it is named br0.
+            # QNAP/QTS commonly exposes its physical LAN this way; the
+            # configured scan range remains the second required safeguard.
+            if _is_ignored_detection_interface(iface) and iface != default_iface:
                 continue
             addresses = netifaces.ifaddresses(iface)
             link_rows = addresses.get(netifaces.AF_LINK, [])

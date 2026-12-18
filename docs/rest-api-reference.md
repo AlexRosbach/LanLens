@@ -16,7 +16,11 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 
 | Method | Path | Managed-token permission | Success response |
 |---|---|---|---|
+| GET | `/api/agents/overview` | `inventory:read` | `AgentOverview` |
+| GET | `/api/auto-scan-rules` | `inventory:read` | `List[AutoScanRuleResponse]` |
+| GET | `/api/auto-scan-rules/{rule_id}` | `inventory:read` | `AutoScanRuleResponse` |
 | GET | `/api/cmdb/devices` | `inventory:read` | `CmdbDeviceExport` |
+| GET | `/api/cmdb/logs` | `inventory:read` | `list[CmdbLog]` |
 | GET | `/api/dashboards` | `inventory:read` | `list[CustomDashboardResponse]` |
 | GET | `/api/dashboards/fields` | `inventory:read` | `DashboardFieldCatalog` |
 | GET | `/api/dashboards/queries` | `inventory:read` | `list[SavedDeviceQueryResponse]` |
@@ -29,6 +33,7 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/devices/new` | `inventory:read` | `DeviceListResponse` |
 | GET | `/api/devices/{device_id}` | `inventory:read` | `DeviceResponse` |
 | GET | `/api/devices/{device_id}/deep-scan/agent-status` | `inventory:read` | `AgentStatus \| null` |
+| GET | `/api/devices/{device_id}/deep-scan/config` | `inventory:read` | `DeepScanConfigResponse` |
 | GET | `/api/devices/{device_id}/deep-scan/findings` | `inventory:read` | `List[DeepScanFindingResponse]` |
 | GET | `/api/devices/{device_id}/deep-scan/relationships` | `inventory:read` | `List[DeviceHostRelationshipResponse]` |
 | POST | `/api/devices/{device_id}/deep-scan/run` | `scans:trigger` | `MessageResponse` |
@@ -55,11 +60,15 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/dns-names/devices/{device_id}` | `inventory:read` | `list[DeviceDnsNameResponse]` |
 | POST | `/api/dns-names/sync` | `scans:trigger` | `DnsSyncResult` |
 | GET | `/api/health` | `Public` | `Health` |
+| GET | `/api/idoit/export/preview` | `inventory:read` | `IdoitExportPreview` |
+| GET | `/api/idoit/logs` | `inventory:read` | `list[IdoitLog]` |
 | GET | `/api/ignore-rules` | `inventory:read` | `list[DeviceIgnoreRuleResponse]` |
 | GET | `/api/integrations/capabilities` | `Authenticated token` | `IntegrationCapabilities` |
 | GET | `/api/inventory/applications` | `inventory:read` | `ApplicationsResult` |
 | GET | `/api/inventory/changes` | `inventory:read` | `list[NetworkChangeEventResponse]` |
 | GET | `/api/inventory/changes/export` | `inventory:read` | `NetworkChangeExport` |
+| GET | `/api/inventory/export` | `inventory:read` | `InventoryExport` |
+| GET | `/api/inventory/patches` | `inventory:read` | `PatchesResult` |
 | GET | `/api/inventory/report` | `inventory:read` | `InventoryReport \| Markdown \| CSV` |
 | GET | `/api/inventory/topology` | `inventory:read` | `TopologyResponse` |
 | GET | `/api/notifications` | `inventory:read` | `list[NotificationResponse]` |
@@ -68,12 +77,15 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/passive-discovery/ha-groups` | `inventory:read` | `list[PassiveDiscoveryHaGroupResponse]` |
 | GET | `/api/passive-discovery/observations` | `inventory:read` | `list[PassiveDiscoveryObservationResponse]` |
 | GET | `/api/passive-discovery/status` | `inventory:read` | `PassiveDiscoveryStatusResponse` |
+| GET | `/api/plugins` | `inventory:read` | `list[PluginManifestResponse]` |
+| GET | `/api/scan-nodes` | `inventory:read` | `list[ScanNode]` |
 | GET | `/api/scan/history` | `inventory:read` | `list[ScanRunResponse]` |
 | POST | `/api/scan/start` | `scans:trigger` | `MessageResponse` |
 | GET | `/api/scan/status` | `inventory:read` | `ScanStatusResponse` |
 | GET | `/api/segments` | `inventory:read` | `List[SegmentResponse]` |
 | GET | `/api/services` | `inventory:read` | `list[GlobalService]` |
 | GET | `/api/services/groups` | `inventory:read` | `List[ServiceGroupResponse]` |
+| GET | `/api/snmp/custom-queries` | `inventory:read` | `list[SnmpCustomQuery]` |
 | GET | `/api/snmp/custom-results` | `inventory:read` | `list[SnmpCustomResult]` |
 | GET | `/api/snmp/devices/{device_id}/identity` | `inventory:read` | `SnmpIdentity` |
 | GET | `/api/snmp/devices/{device_id}/ports` | `inventory:read` | `SnmpPortVisualization` |
@@ -86,10 +98,29 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | POST | `/api/vsphere/discover/start` | `scans:trigger` | `VsphereDiscoveryStatus` |
 | GET | `/api/vsphere/discover/status` | `inventory:read` | `VsphereDiscoveryStatus` |
 | GET | `/api/vsphere/inventory` | `inventory:read` | `VsphereInventory` |
+| GET | `/api/deep-scan/overview` | `inventory:read` | `DeepScanOverview` |
 
 ## Parameters and requests
 
 Every `{...}` placeholder is a required path parameter. Query parameters below are optional unless marked required. Omit an optional value to use its default; `None` means no filter. `ge`/`le` are inclusive bounds and `max_length` bounds strings. No endpoint in this catalog accepts credentials in query parameters.
+
+### Added in 1.8.0
+
+Parameters and response schemas of these calls are part of `GET /api/integrations/capabilities`.
+
+| Call | Parameters | Content |
+|---|---|---|
+| `/api/inventory/export` | `include`, `device_id`, `changed_since`, `limit` (1–50), `offset` | `items` with all sections per device, `total`, `next_offset`, `disabled_sections`. See [Complete data export](rest-api.md#complete-data-export). |
+| `/api/deep-scan/overview` | – | Figures for agents, scan rules, credentials (IDs only) and VMware, as shown on the Deep Scan start page. |
+| `/api/agents/overview` | `view`, `search`, `platform`, `segment_id`, `token_id`, `limit` (1–500), `offset` | Installed agents with schedule, last report, version and update state, plus queue and limits. |
+| `/api/devices/{device_id}/deep-scan/config`, `/api/auto-scan-rules`, `/api/auto-scan-rules/{rule_id}` | – | Scan configuration. Credentials appear only as an ID. |
+| `/api/scan-nodes`, `/api/plugins`, `/api/snmp/custom-queries` | – | Scan nodes without token, plugins, SNMP queries. |
+| `/api/idoit/export/preview` | `registered_only`, `include_offline`, `limit`, `offset` | Values LanLens would transfer to i-doit. |
+| `/api/inventory/patches` | unchanged | Also `summary` for the whole fleet, and per patch or device how many installations are still missing (`succeeded_device_count`, `unresolved_count`). |
+| `/api/vsphere/inventory` | additionally `search`, `match_status`, `cluster_id` | Also counts per object type (`kinds`) and match state (`statuses`). |
+| `/api/idoit/logs`, `/api/cmdb/logs` | `limit` (1–200), `offset` | Synchronization results. |
+
+Lists returned as an array accept `limit` and `offset` and state the number of matching rows in the `X-Total-Count` header.
 
 ### GET `/api/cmdb/devices`
 
@@ -586,6 +617,32 @@ Set format=json for JSON; the default response is CSV. This is inventory change 
 
 **Implementation:** `backend/routers/inventory.py` → `export_network_changes`.
 
+### GET `/api/inventory/patches`
+
+**Success:** HTTP 200; `PatchesResult`.
+
+| Parameter | Location | Type | Default / validation |
+|---|---|---|---|
+| `search` | query | `str` | `Query('', max_length=200)` |
+| `offset` | query | `int` | `Query(0, ge=0)` |
+| `limit` | query | `int` | `Query(25, ge=1, le=100)` |
+| `patch_id` | query | `Optional[str]` | `Query(None, pattern='^[a-f0-9]{64}$')` |
+| `device` | query | `str` | `Query('', max_length=200)` |
+| `patch` | query | `str` | `Query('', max_length=200)` |
+| `version` | query | `str` | `Query('', max_length=200)` |
+| `device_class` | query | `str` | `Query('', max_length=200)` |
+| `source` | query | `str` | `Query('', max_length=200)` |
+| `category` | query | `str` | `Query('', pattern='^[a-z_]{0,40}$')` |
+| `result` | query | `str` | `Query('', pattern='^[a-z_]{0,40}$')` |
+| `platform` | query | `str` | `Query('', pattern='^(\|windows\|linux)$')` |
+| `days` | query | `int` | `Query(0, ge=0, le=3650)` |
+| `group_by` | query | `str` | `Query('patch', pattern='^(patch\|device)$')` |
+| `selected_device_id` | query | `Optional[int]` | `Query(None, ge=1)` |
+
+Filters are combined on the same installation. `days=0` covers the entire stored history. Requires the Patches feature (HTTP 403 otherwise).
+
+**Implementation:** `backend/routers/inventory.py` → `get_patches`.
+
 ### GET `/api/inventory/report`
 
 **Success:** HTTP 200; `InventoryReport | Markdown | CSV`.
@@ -988,6 +1045,36 @@ Returned when `application_id` is supplied. Catalog existence and verified devic
 ```
 
 **Source:** `backend/services/software_inventory.py`.
+
+### PatchesResult
+
+Default patch grouping. `devices` is filled with `group_by=device`, `installations` with `patch_id` or `selected_device_id`. `omitted_packages` counts packages of very large update runs that are not stored by name.
+
+```json
+{
+  "patch_count": 1,
+  "device_count": 1,
+  "installation_count": 1,
+  "omitted_packages": 0,
+  "patches": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "openssl",
+      "kb": "",
+      "platform": "linux",
+      "category": "upgrade",
+      "versions": ["3.0.2"],
+      "device_count": 1,
+      "installation_count": 1,
+      "failed_count": 0,
+      "last_installed_at": "2026-12-10T06:00:00"
+    }
+  ],
+  "devices": [],
+  "installations": [],
+  "total": 1
+}
+```
 
 ### NetworkChangeExport
 

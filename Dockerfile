@@ -8,7 +8,7 @@ COPY frontend/package.json ./
 COPY frontend/package-lock.json ./
 RUN npm ci --silent
 
-ARG LANLENS_APP_VERSION=1.7.0
+ARG LANLENS_APP_VERSION=1.8.0
 ARG LANLENS_BUILD_CODE=dev
 ARG LANLENS_BUILD_COMMIT=unknown
 ARG LANLENS_BUILD_BRANCH=unknown
@@ -49,12 +49,13 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
   && pip install --no-cache-dir --upgrade pip 'setuptools>=78.1.1' \
   && pip install --no-cache-dir -r /tmp/requirements.txt \
   && python -m pip check \
+  && python -c "import psycopg, pymysql; assert psycopg.pq.__impl__ == 'binary'" \
   && python -m pip uninstall -y pip \
   && rm -rf "$(python -c "import sysconfig; print(sysconfig.get_path('stdlib'))")/ensurepip" \
   && apt-get purge -y --auto-remove gcc python3-dev \
   && rm -rf /var/lib/apt/lists/* /tmp/requirements.txt
 
-ARG LANLENS_APP_VERSION=1.7.0
+ARG LANLENS_APP_VERSION=1.8.0
 ARG LANLENS_BUILD_CODE=dev
 ARG LANLENS_BUILD_COMMIT=unknown
 ARG LANLENS_BUILD_BRANCH=unknown
@@ -65,7 +66,7 @@ LABEL org.opencontainers.image.title="LanLens" \
       org.opencontainers.image.version=$LANLENS_APP_VERSION \
       org.opencontainers.image.revision=$LANLENS_BUILD_COMMIT \
       org.opencontainers.image.created=$LANLENS_BUILD_CREATED \
-      org.opencontainers.image.licenses="MIT AND GPL-2.0-only AND GPL-3.0-only AND LGPL-2.1-only AND Apache-2.0" \
+      org.opencontainers.image.licenses="MIT AND GPL-2.0-only AND GPL-3.0-only AND LGPL-2.1-only AND LGPL-3.0-only AND Apache-2.0" \
       org.opencontainers.image.source="https://github.com/AlexRosbach/LanLens"
 
 WORKDIR /app
@@ -97,7 +98,10 @@ RUN chmod +x /entrypoint.sh /usr/local/bin/render-lanlens-nginx
 # Create the reset-password CLI wrapper
 RUN printf '#!/bin/sh\nexec python /app/backend/cli/reset_password.py "$@"\n' \
     > /usr/local/bin/reset-password \
-  && chmod +x /usr/local/bin/reset-password
+  && chmod +x /usr/local/bin/reset-password \
+  && printf '#!/bin/sh\nexec python /app/backend/cli/copy_database.py "$@"\n' \
+    > /usr/local/bin/copy-database \
+  && chmod +x /usr/local/bin/copy-database
 
 # Persistent data volume (SQLite database lives here)
 VOLUME ["/data"]

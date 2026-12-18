@@ -14,6 +14,7 @@ import Segments from './pages/Segments'
 import Settings from './pages/Settings'
 import Services from './pages/Services'
 import Applications from './pages/Applications'
+import Patches from './pages/Patches'
 import DhcpMonitor from './pages/DhcpMonitor'
 import CustomDashboards from './pages/CustomDashboards'
 import { useAuthStore } from './store/authStore'
@@ -34,6 +35,14 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   if (!authenticated) return <Navigate to="/login" replace />
   if (user?.force_password_change) return <Navigate to="/change-password" replace />
 
+  return <>{children}</>
+}
+
+function AdminRoute({ children }: { children: ReactNode }) {
+  // Non-administrators cannot change settings; the backend enforces this too.
+  const { user } = useAuthStore()
+  // A missing role means an older backend without roles: treat as administrator.
+  if (user && (user.role ?? 'admin') !== 'admin') return <Navigate to="/" replace />
   return <>{children}</>
 }
 
@@ -102,9 +111,10 @@ export default function App() {
               <Route path="segments" element={<Segments />} />
               <Route path="services" element={<Services />} />
               <Route path="applications" element={<Applications />} />
+              <Route path="patches" element={<Patches />} />
               <Route path="dhcp-monitor" element={<DhcpMonitor />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="deep-scan-settings" element={<DeepScanSettings />} />
+              <Route path="settings" element={<AdminRoute><Settings /></AdminRoute>} />
+              <Route path="deep-scan-settings" element={<AdminRoute><DeepScanSettings /></AdminRoute>} />
               <Route path="notifications" element={<Notifications />} />
               <Route path="changes" element={<NetworkChanges />} />
               <Route path="topology" element={<NetworkTopology />} />

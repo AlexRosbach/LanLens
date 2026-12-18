@@ -13,7 +13,9 @@ builds or Docker images.
 | FastAPI | MIT | API framework | Permissive |
 | Uvicorn | BSD-3-Clause | ASGI server | Permissive |
 | SQLAlchemy | MIT | Database ORM | Permissive |
-| PyJWT | MIT | HMAC JWT handling | Permissive; replaces python-jose and its unused ECDSA/RSA dependency chain |
+| psycopg and psycopg-binary | LGPL-3.0-only | PostgreSQL driver; the binary package bundles libpq (PostgreSQL License) and OpenSSL (Apache-2.0) | Weak copyleft; preserve notices and allow replacement/modification of the library when distributing bundled forms |
+| PyMySQL | MIT | MariaDB / MySQL driver | Permissive |
+| PyJWT | MIT | HMAC session JWTs; RS256 validation of Microsoft Entra ID tokens | Permissive; RS256 uses the `cryptography` extra |
 | defusedxml | Python-2.0 | Safe parsing of nmap XML output | Permissive |
 | bcrypt | Apache-2.0 | Password hashing | Permissive |
 | python-nmap | GPL-3.0 | Per-device port scanning wrapper | Copyleft; preserve license notices and source availability when redistributing bundled builds |
@@ -28,6 +30,7 @@ builds or Docker images.
 | pydantic-settings | MIT | Settings management | Permissive |
 | Paramiko | LGPL-2.1 | SSH-related connectivity support | Weak copyleft; preserve notices and allow replacement/modification of the library when distributing bundled forms |
 | pywinrm | MIT | Windows remote management | Permissive |
+| ldap3 | LGPL-3.0-or-later | Optional LDAP / Active Directory sign-in | Weak copyleft; preserve notices and allow replacement/modification of the library when distributing bundled forms |
 
 ### Frontend
 
@@ -68,6 +71,7 @@ licensed:
 | @modelcontextprotocol/server | Apache-2.0 | MCP server, tools, resources, and stdio/HTTP protocol handling |
 | @modelcontextprotocol/node | Apache-2.0 | Node HTTP transport adapter and request guards |
 | @hono/node-server | MIT | Node adapter used by the MCP transport stack |
+| @opentelemetry/api | Apache-2.0 | Tracing interface required by the MCP SDK; LanLens configures no exporter |
 | Zod | MIT | Tool input validation and generated JSON schemas |
 
 The MCP development and packaging dependencies are also permissive:

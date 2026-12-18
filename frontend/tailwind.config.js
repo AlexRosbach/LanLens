@@ -1,6 +1,4 @@
-import type { Config } from 'tailwindcss'
-
-const config: Config = {
+const config = {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
@@ -18,6 +16,7 @@ const config: Config = {
         'warning-dim': 'var(--color-warning-dim)',
         danger: 'rgb(var(--color-danger) / <alpha-value>)',
         'danger-dim': 'var(--color-danger-dim)',
+        accent: 'var(--color-accent)',
         'text-base': 'var(--color-text-base)',
         'text-muted': 'var(--color-text-muted)',
         'text-subtle': 'var(--color-text-subtle)',

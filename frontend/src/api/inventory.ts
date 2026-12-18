@@ -136,6 +136,73 @@ export interface ApplicationInventory {
   idoit_configured?: boolean
   catalog_refreshed_at?: string | null
 }
+export interface PatchFilters {
+  search: string
+  device: string
+  patch: string
+  version: string
+  device_class: string
+  source: string
+  category: string
+  result: string
+  platform: string
+  days: string
+}
+export interface PatchProduct {
+  id: string
+  name: string
+  kb: string
+  platform: 'windows' | 'linux'
+  category: string
+  versions: string[]
+  device_count: number
+  installation_count: number
+  failed_count: number
+  succeeded_device_count: number
+  last_installed_at: string
+}
+export interface PatchDevice {
+  id: number
+  name: string
+  ip_address: string | null
+  device_class: string | null
+  patch_count: number
+  installation_count: number
+  failed_count: number
+  segment_name: string | null
+  /** Patches that failed and were never installed afterwards. */
+  unresolved_count: number
+  last_installed_at: string
+  reboot_required: boolean | null
+}
+export interface PatchInstallation {
+  device_id: number
+  device_name: string
+  ip_address: string | null
+  source: string | null
+  patch_id: string
+  patch_name: string
+  kb: string
+  platform: 'windows' | 'linux'
+  version: string
+  previous_version: string
+  installed_at: string
+  category: string
+  result: string
+  operation: string
+}
+export interface PatchInventory {
+  patches: PatchProduct[]
+  devices: PatchDevice[]
+  installations: PatchInstallation[]
+  total: number
+  patch_count: number
+  device_count: number
+  installation_count: number
+  omitted_packages: number
+  /** The whole fleet in the chosen period, independent of the other filters. */
+  summary?: { devices: number; patched: number; failed: number; reboot_required: number }
+}
 export interface ApplicationCatalogRefresh {
   job_id: string
   status: 'queued' | 'running' | 'completed' | 'partial' | 'failed'
@@ -161,6 +228,8 @@ export const inventoryApi = {
   applications: (params: Partial<ApplicationFilters> & { offset?: number; limit?: number; application_id?: string; group_by?: 'application' | 'device'; selected_device_id?: number }) =>
     apiClient.get<ApplicationInventory>('/inventory/applications', { params }).then((r) => r.data),
   refreshApplicationCatalog: pollCatalogRefresh,
+  patches: ({ days, ...params }: Partial<PatchFilters> & { offset?: number; limit?: number; patch_id?: string; group_by?: 'patch' | 'device'; selected_device_id?: number }) =>
+    apiClient.get<PatchInventory>('/inventory/patches', { params: { ...params, days: days || undefined } }).then((r) => r.data),
   topology: () => apiClient.get<TopologyResponse>('/inventory/topology').then((r) => r.data),
   changes: (params?: {
     event_type?: string

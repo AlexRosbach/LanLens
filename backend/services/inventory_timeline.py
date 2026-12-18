@@ -3,6 +3,8 @@ import json
 from datetime import datetime
 from sqlalchemy import case, func
 from ..models import Credential, DeepScanFinding, DeepScanRun, DeviceChangeEvent
+from .patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, patch_entries, summarize_patch_history
+from .text_repair import repair_value
 
 
 def finding_source():
@@ -20,6 +22,12 @@ def finding_source():
 
 
 def _decode(raw):
+    # Compare repaired text on both sides: correcting the code page of an older
+    # report is not an inventory change.
+    return repair_value(_decode_json(raw))
+
+
+def _decode_json(raw):
     try:
         value = json.loads(raw)
         if isinstance(value, str) and value.lstrip().startswith(("[", "{")):
@@ -58,9 +66,19 @@ def _software(value):
     return result
 
 
+def _patch_summary(value):
+    summary = summarize_patch_history(value)
+    if summary is None:
+        return None
+    last = (summary["last_patch_at"] or "")[:10] or "none"
+    return f"{summary['total_entries']} entries; last patch {last}"
+
+
 def _summary(kind, key, value):
     if value is None:
         return None
+    if kind == PATCH_FINDING_TYPE:
+        return _patch_summary(value)
     # Show small, explicitly known inventory fields, not arbitrary raw command
     # output, credentials, licensing data, paths, or full audit payloads.
     safe_scalar = {"vendor", "model", "cpu", "memory", "release", "kernel", "operating_system"}
@@ -122,6 +140,22 @@ def record_inventory_changes(db, run, transport, event_source):
                     if added or removed:
                         message += "; added/updated: " + _short(", ".join(added), 700)
                         message += "; removed/previous: " + _short(", ".join(removed), 700)
+        if finding.finding_type == PATCH_FINDING_TYPE and finding.key == PATCH_FINDING_KEY:
+            known = {entry.get("id") for entry in patch_entries(before)} if identity in prior else set()
+            new_entries = [entry for entry in patch_entries(after) if entry.get("id") not in known]
+            reboot_before = (summarize_patch_history(before) or {}).get("reboot_required")
+            reboot_after = (summarize_patch_history(after) or {}).get("reboot_required")
+            if identity in prior and not new_entries and reboot_before == reboot_after:
+                # Only the retained window moved (older entries dropped).
+                changed.pop()
+                continue
+            if reboot_after is not None and reboot_before != reboot_after:
+                message += "; reboot required" if reboot_after else "; reboot no longer required"
+            if new_entries:
+                message += "; new: " + _short(", ".join(
+                    f"{str(entry.get('installed_at') or '')[:10]} {entry.get('title')}" for entry in new_entries[:10]), 900)
+                if len(new_entries) > 10:
+                    message += f" (+{len(new_entries) - 10} more)"
         db.add(DeviceChangeEvent(device_id=run.device_id, event_type="inventory_finding_changed",
             field_name=field[:128], old_value=old_value, new_value=new_value, source=event_source,
             message=message, created_at=datetime.utcnow()))

@@ -145,6 +145,8 @@ These are smoke tests, not comprehensive production end-to-end tests.
 
 Trivy scans the exact locally built platform image. The blocking policy is **fixable HIGH and CRITICAL findings**: the scanner uses exit code 1 for matching findings and ignores vulnerabilities with no known fix for this gate. Lower severity and unfixed findings still require separate security review; a passing scan does not mean an image has no vulnerabilities.
 
+Temporary exceptions are files in `.github/trivy/` with the CVE, the reason and an expiry date. They apply only to the image named in `docker-build.yml`; after the date the scan blocks again. Current exceptions: CVE-2026-38754 and CVE-2026-124747 (both BusyBox) for the arm64 MCP image until 2027-01-14, because the arm64 build does not get the fixed package yet. The exported SBOM is not filtered.
+
 After the scan succeeds, the runner exports:
 
 | Artifact file | Purpose |
