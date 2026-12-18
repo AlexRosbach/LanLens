@@ -1,54 +1,35 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { inventoryApi, type PatchDevice, type PatchFilters, type PatchInstallation, type PatchInventory, type PatchProduct } from '../api/inventory'
-import { useI18n } from '../i18n'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { inventoryApi, type PatchDevice, type PatchInstallation, type PatchInventory, type PatchProduct } from '../api/inventory'
+import Badge from '../components/ui/Badge'
+import Drawer from '../components/ui/Drawer'
+import { buttonLink, Cell, Empty, Facts, LoadError, Pager, Panel, SearchField, SelectField, Table, Two } from '../components/ui/kit'
+import { useI18n, type TranslationKey } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
+import { formatPatchTime } from '../utils/patches'
 
 const PAGE_SIZE = 25
-const EMPTY_FILTERS: PatchFilters = { search: '', device: '', patch: '', version: '', device_class: '', source: '', category: '', result: '', platform: '', days: '90' }
-const TEXT_FILTERS = ['device', 'patch', 'version', 'device_class', 'source'] as const
 const CATEGORIES = ['security_update', 'cumulative_update', 'servicing_stack_update', 'feature_update', 'driver_update', 'hotfix', 'update', 'upgrade'] as const
-const RESULTS = ['succeeded', 'succeeded_with_errors', 'failed', 'aborted', 'in_progress', 'not_started', 'unknown'] as const
-const PERIODS = ['30', '90', '365', ''] as const
-const control = 'rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base disabled:opacity-40'
+const RESULTS = ['failed', 'succeeded', 'succeeded_with_errors', 'aborted', 'in_progress', 'not_started', 'unknown'] as const
+const FAILED = ['failed', 'aborted']
+const FILTERS = { search: '', days: '30', result: '', platform: '', category: '' }
+
+const system = (platform: string) => platform === 'windows' ? 'Windows' : 'Linux'
 
 export default function Patches() {
-  const { t } = useI18n()
-  const enabled = useUiSettingsStore(s => s.advancedViewEnabled && s.showPatchesNav)
-  const fetchSettings = useUiSettingsStore(s => s.fetchUiSettings)
+  const { t, lang } = useI18n()
+  const navigate = useNavigate()
+  const enabled = useUiSettingsStore((state) => state.advancedViewEnabled && state.showPatchesNav)
+  const fetchSettings = useUiSettingsStore((state) => state.fetchUiSettings)
+  const [params] = useSearchParams()
+  const byDevice = params.get('view') === 'device'
   const [ready, setReady] = useState(false)
-  const [filters, setFilters] = useState<PatchFilters>(EMPTY_FILTERS)
-  const [applied, setApplied] = useState<PatchFilters>(EMPTY_FILTERS)
-  const [groupBy, setGroupBy] = useState<'patch' | 'device'>('patch')
-  const [page, setPage] = useState(0)
-  const [refresh, setRefresh] = useState(0)
+  const [filters, setFilters] = useState(FILTERS)
+  const [page, setPage] = useState(1)
   const [data, setData] = useState<PatchInventory | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(false)
-  const [selected, setSelected] = useState<PatchProduct | null>(null)
-  const [selectedDevice, setSelectedDevice] = useState<PatchDevice | null>(null)
-  const [detail, setDetail] = useState<PatchInventory | null>(null)
-  const [detailPage, setDetailPage] = useState(0)
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState(false)
-
-  const filterLabels = {
-    device: t('applications_filter_device'),
-    patch: t('patches_filter_patch'),
-    version: t('patches_version'),
-    device_class: t('applications_filter_class'),
-    source: t('applications_filter_source'),
-  }
-  const label = (key: string) => t(key as Parameters<typeof t>[0])
-  const day = (value: string) => {
-    if (!value) return '—'
-    const date = new Date(value)
-    return Number.isNaN(date.getTime()) ? value : value.length <= 10 ? new Date(`${value}T00:00:00`).toLocaleDateString() : date.toLocaleString()
-  }
-
-  function clearSelection() {
-    setSelected(null); setSelectedDevice(null); setDetail(null); setDetailPage(0)
-  }
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [selected, setSelected] = useState<{ patch?: PatchProduct; device?: PatchDevice } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -56,154 +37,155 @@ export default function Patches() {
     return () => { active = false }
   }, [fetchSettings])
   useEffect(() => {
-    if (filters === applied) return
-    const timer = window.setTimeout(() => {
-      setApplied(filters)
-      setPage(0)
-      clearSelection()
-    }, 300)
-    return () => window.clearTimeout(timer)
-  }, [filters, applied])
-  useEffect(() => {
     if (!ready || !enabled) return
     let active = true
-    setLoading(true); setError(false)
-    inventoryApi.patches({ ...applied, group_by: groupBy, offset: page * PAGE_SIZE, limit: PAGE_SIZE })
-      .then(r => { if (active) setData(r) })
-      .catch(() => { if (active) { setError(true); setData(null) } })
-      .finally(() => { if (active) setLoading(false) })
+    inventoryApi.patches({ ...filters, group_by: byDevice ? 'device' : 'patch', offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })
+      .then((result) => { if (active) { setData(result); setFailed(false) } }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [ready, enabled, applied, page, refresh, groupBy])
+  }, [ready, enabled, filters, page, byDevice, retry])
+
+  if (!ready) return <p className="text-sm text-text-muted">{t('patches_loading')}</p>
+  if (!enabled) return <p className="text-text-muted">{t('patches_disabled')} <Link className="text-accent underline" to="/settings">{t('nav_settings')}</Link></p>
+
+  const number = (value: number) => value.toLocaleString(lang)
+  const filter = (change: Partial<typeof FILTERS>) => { setFilters((current) => ({ ...current, ...change })); setPage(1) }
+  const category = (value: string) => t(`patch_category_${value}` as TranslationKey)
+  const summary = data?.summary
+  // A list of the other view must not flash up before its own data arrives.
+  const rows = !data ? null : byDevice ? data.devices : data.patches
+
+  const facts = summary && [
+    { label: t('pt_devices'), value: summary.devices, hint: t('pt_devices_hint') },
+    { label: t('pt_patched'), value: summary.patched, hint: t('pt_percent', { value: summary.devices ? Math.round(summary.patched / summary.devices * 100) : 0 }) },
+    { label: t('pt_failed'), value: summary.failed, hint: t('pt_failed_hint'), tone: 'text-danger' },
+    { label: t('pt_reboot'), value: summary.reboot_required, hint: t('pt_reboot_hint'), tone: 'text-warning' },
+  ]
+
+  return (
+    <div className="mx-auto max-w-[1280px] space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-text-base">{t('nav_patches')}</h1>
+        <p className="mt-1 text-sm text-text-muted">{t('pt_intro')}</p>
+      </div>
+      {summary?.devices === 0 ? <Empty title={t('pt_no_data')} hint={t('pt_no_data_hint')} /> : <>
+        {facts && (
+          <Panel className="flex flex-wrap gap-x-6 gap-y-5">
+            {facts.map((fact) => (
+              <div key={fact.label} className="flex-1 basis-44" data-testid="patch-fact">
+                <p className="text-[13px] text-text-muted">{fact.label}</p>
+                <p className={`mt-1 text-[28px] font-bold leading-tight tabular-nums ${fact.value && fact.tone ? fact.tone : 'text-text-base'}`}>{number(fact.value)}</p>
+                <p className="mt-1 text-[13px] text-text-muted">{fact.hint}</p>
+              </div>
+            ))}
+          </Panel>
+        )}
+        <nav aria-label={t('ds_view')} className="flex gap-1">
+          {([[false, t('pt_by_patch'), '/patches'], [true, t('pt_by_device'), '/patches?view=device']] as const).map(([device, text, to]) => (
+            <Link key={to} to={to} aria-current={byDevice === device ? 'page' : undefined} onClick={() => setPage(1)}
+              className={`rounded-lg px-3.5 py-2 text-sm ${byDevice === device ? 'bg-surface2 font-semibold text-text-base' : 'font-medium text-text-muted hover:text-text-base'}`}>{text}</Link>
+          ))}
+        </nav>
+        <div className="flex flex-wrap items-end gap-3">
+          <SearchField value={filters.search} placeholder={t('pt_search')} wrapper="flex-[2_1_240px]" onSearch={(search) => filter({ search })} />
+          <SelectField label={t('pt_period')} value={filters.days} wrapper="flex-[1_1_150px]" onChange={(event) => filter({ days: event.target.value })}
+            options={[['30', t('pt_days', { count: 30 })], ['90', t('pt_days', { count: 90 })], ['365', t('pt_year')], ['', t('pt_everything')]]} />
+          <SelectField label={t('patch_col_result')} value={filters.result} wrapper="flex-[1_1_140px]" onChange={(event) => filter({ result: event.target.value })}
+            options={[['', t('ds_all')], ...RESULTS.map((value) => [value, t(`patch_result_${value}` as TranslationKey)] as const)]} />
+          <SelectField label={t('patches_platform')} value={filters.platform} wrapper="flex-[1_1_120px]" onChange={(event) => filter({ platform: event.target.value })} options={[['', t('ds_all')], ['windows', 'Windows'], ['linux', 'Linux']]} />
+          <SelectField label={t('patch_col_type')} value={filters.category} wrapper="flex-[1_1_160px]" onChange={(event) => filter({ category: event.target.value })}
+            options={[['', t('ds_all')], ...CATEGORIES.map((value) => [value, category(value)] as const)]} />
+        </div>
+        {failed ? <LoadError onRetry={() => setRetry((value) => value + 1)} /> : !data || !rows ? <p className="text-sm text-text-muted">{t('patches_loading')}</p> : <>
+          {data.total === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('pt_none')}</p> : byDevice ? (
+            <Table testId="patch-devices" minWidth={860} columns={[{ label: t('col_device') }, { label: t('agent_col_location') }, { label: t('pt_last_patch') }, { label: t('pt_count'), align: 'right' }, { label: t('ds_state') }]}>
+              {data.devices.map((device) => (
+                <tr key={device.id}>
+                  <Cell><button type="button" className="text-left" onClick={() => setSelected({ device })}><Two title={<span className="hover:text-accent hover:underline">{device.name}</span>} sub={[device.device_class, device.ip_address !== device.name && device.ip_address].filter(Boolean).join(' · ')} /></button></Cell>
+                  <Cell>{device.segment_name ?? t('agent_unassigned')}</Cell>
+                  <Cell>{formatPatchTime(device.last_installed_at, lang)}</Cell>
+                  <Cell align="right">{number(device.patch_count)}</Cell>
+                  <Cell><div className="flex flex-wrap gap-1.5">
+                    {device.unresolved_count > 0 && <Badge variant="danger">{t('pt_missing_on', { count: number(device.unresolved_count) })}</Badge>}
+                    {device.reboot_required && <Badge variant="warning">{t('pt_reboot')}</Badge>}
+                    {!device.unresolved_count && !device.reboot_required && <Badge variant="success">{t('pt_current')}</Badge>}
+                  </div></Cell>
+                </tr>
+              ))}
+            </Table>
+          ) : (
+            <Table testId="patch-list" minWidth={920} columns={[{ label: t('pt_patch'), className: 'w-[36%]' }, { label: t('patches_platform') }, { label: t('patch_col_type') }, { label: t('pt_success_on'), align: 'right' }, { label: t('pt_latest') }, { label: t('patch_col_result') }]}>
+              {data.patches.map((patch) => {
+                const missing = patch.device_count - patch.succeeded_device_count
+                return (
+                  <tr key={patch.id}>
+                    <Cell><button type="button" className="text-left" onClick={() => setSelected({ patch })}><Two title={<span className="hover:text-accent hover:underline">{patch.name}</span>} sub={patch.kb || [...patch.versions].slice(-3).join(', ') + (patch.versions.length > 3 ? ' …' : '')} /></button></Cell>
+                    <Cell>{system(patch.platform)}</Cell>
+                    <Cell>{category(patch.category)}</Cell>
+                    <Cell align="right">{t('pt_of', { count: number(patch.succeeded_device_count), total: number(patch.device_count) })}</Cell>
+                    <Cell>{formatPatchTime(patch.last_installed_at, lang)}</Cell>
+                    <Cell>{missing === 0 ? <Badge variant="success">{t('pt_installed')}</Badge> : patch.failed_count > 0 ? <Badge variant="danger">{t('pt_missing_on', { count: number(missing) })}</Badge> : <Badge>{t('patch_result_in_progress')}</Badge>}</Cell>
+                  </tr>
+                )
+              })}
+            </Table>
+          )}
+          <Pager page={page} pages={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPage={setPage} summary={t(byDevice ? 'pt_shown_devices' : 'pt_shown_patches', { shown: rows.length, total: number(data.total) })} />
+          {data.omitted_packages > 0 && <p className="text-[13px] text-text-muted">{t('patches_omitted', { count: data.omitted_packages })}</p>}
+        </>}
+      </>}
+      {selected && <PatchDrawer key={selected.patch?.id ?? selected.device?.id} {...selected} days={filters.days} onClose={() => setSelected(null)} onOpenDevice={(id) => navigate(`/devices/${id}?tab=patches`)} />}
+    </div>
+  )
+}
+
+/** Every attempt of one patch, or every patch of one device, failures first. */
+function PatchDrawer({ patch, device, days, onClose, onOpenDevice }: { patch?: PatchProduct; device?: PatchDevice; days: string; onClose: () => void; onOpenDevice: (id: number) => void }) {
+  const { t, lang } = useI18n()
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState<PatchInventory | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   useEffect(() => {
-    if (!ready || !enabled || (!selected && !selectedDevice)) return
     let active = true
-    setDetail(null); setDetailLoading(true); setDetailError(false)
-    inventoryApi.patches({ ...applied, patch_id: selected?.id, selected_device_id: selectedDevice?.id, offset: detailPage * PAGE_SIZE, limit: PAGE_SIZE })
-      .then(r => { if (active) setDetail(r) })
-      .catch(() => { if (active) setDetailError(true) })
-      .finally(() => { if (active) setDetailLoading(false) })
+    inventoryApi.patches({ days, patch_id: patch?.id, selected_device_id: device?.id, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })
+      .then((result) => { if (active) { setData(result); setFailed(false) } }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [ready, enabled, selected, selectedDevice, detailPage, refresh, applied])
+  }, [patch?.id, device?.id, days, page, retry])
 
-  if (!ready) return <p className="text-text-muted">{t('patches_loading')}</p>
-  if (!enabled) return <p className="text-text-muted">{t('patches_disabled')} <Link className="text-primary" to="/settings">{t('nav_settings')}</Link></p>
+  const category = (value: string) => t(`patch_category_${value}` as TranslationKey)
+  const entry = (row: PatchInstallation, index: number) => {
+    const bad = FAILED.includes(row.result)
+    const version = row.previous_version ? `${row.previous_version} → ${row.version}` : row.version
+    return (
+      <li key={`${row.device_id}-${row.patch_id}-${row.installed_at}-${index}`} className="flex items-center justify-between gap-3 py-2.5">
+        <Two title={patch ? row.device_name : row.patch_name} to={patch ? `/devices/${row.device_id}?tab=patches` : undefined} sub={<>{version && <span className="block break-words">{version}</span>}{[!patch && row.kb, formatPatchTime(row.installed_at, lang)].filter(Boolean).join(' · ')}</>} />
+        <Badge variant={bad ? 'danger' : row.result.startsWith('succeeded') ? 'success' : 'muted'}>{row.operation === 'uninstall' ? category('remove') : t(`patch_result_${row.result}` as TranslationKey)}</Badge>
+      </li>
+    )
+  }
+  const rows = data?.installations ?? []
+  const groups = patch ? [[t('pt_failed_group'), rows.filter((row) => FAILED.includes(row.result))], [t('pt_ok_group'), rows.filter((row) => !FAILED.includes(row.result))]] as const : [[t('nav_patches'), rows]] as const
 
-  const failures = (count: number) => count > 0
-    ? <span className="rounded bg-danger/10 px-2 py-0.5 text-danger">{t('patch_failed_count', { count })}</span>
-    : <span className="text-text-muted">—</span>
-  const versions = (row: PatchInstallation) => row.previous_version ? `${row.previous_version} → ${row.version}` : row.version || row.kb || '—'
-  const outcome = (row: PatchInstallation) => <span className={row.result === 'failed' || row.result === 'aborted' ? 'text-danger' : 'text-text-muted'}>
-    {label(`patch_result_${row.result}`)}{row.operation === 'uninstall' ? ` · ${t('patch_category_remove')}` : ''}</span>
-  const detailPaging = detail && <div className="flex gap-3 items-center text-sm text-text-muted">
-    <button className={control} disabled={detailPage === 0} onClick={() => setDetailPage(p => p - 1)}>{t('applications_previous')}</button>
-    <span>{detailPage + 1} / {Math.max(1, Math.ceil(detail.total / PAGE_SIZE))}</span>
-    <button className={control} disabled={(detailPage + 1) * PAGE_SIZE >= detail.total} onClick={() => setDetailPage(p => p + 1)}>{t('applications_next')}</button>
-  </div>
-
-  return <div className="space-y-5">
-    <div><h1 className="text-xl font-bold text-text-base">{t('nav_patches')}</h1><p className="text-sm text-text-muted">{t('show_patches_nav_hint')}</p></div>
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      {[[t('patches_products'), data?.patch_count], [t('patches_devices'), data?.device_count], [t('applications_installations'), data?.installation_count]].map(([title, count]) =>
-        <div key={title} className="rounded-xl border border-border bg-surface p-4"><p className="text-xs text-text-muted">{title}</p><p className="text-2xl font-semibold text-text-base">{count ?? '—'}</p></div>)}
-    </div>
-    <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-semibold text-text-base">{t('applications_filters')}</h2>
-        <div className="ml-auto flex gap-2">
-          <button className={control} disabled={JSON.stringify(filters) === JSON.stringify(EMPTY_FILTERS)} onClick={() => setFilters({ ...EMPTY_FILTERS })}>{t('applications_reset_filters')}</button>
-          <button className={control} onClick={() => setRefresh(v => v + 1)}>{t('applications_refresh')}</button>
-        </div>
-      </div>
-      <input className={control + ' w-full'} aria-label={t('patches_search')} placeholder={t('patches_search')} maxLength={200} value={filters.search} onChange={e => setFilters(prev => ({ ...prev, search: e.target.value }))} />
-      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-5">
-        {TEXT_FILTERS.map(key => <label key={key} className="flex flex-col gap-1 text-xs text-text-muted">
-          {filterLabels[key]}
-          <input className={control + ' w-full'} value={filters[key]} maxLength={200} onChange={e => setFilters(prev => ({ ...prev, [key]: e.target.value }))} />
-        </label>)}
-        <label className="flex flex-col gap-1 text-xs text-text-muted">{t('patches_period')}
-          <select className={control} value={filters.days} onChange={e => setFilters(prev => ({ ...prev, days: e.target.value }))}>
-            {PERIODS.map(value => <option key={value} value={value}>{value ? t('patches_period_days', { count: value }) : t('patches_period_all')}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-text-muted">{t('patches_platform')}
-          <select className={control} value={filters.platform} onChange={e => setFilters(prev => ({ ...prev, platform: e.target.value }))}>
-            <option value="">{t('application_catalog_all')}</option><option value="windows">Windows</option><option value="linux">Linux</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-text-muted">{t('patch_col_type')}
-          <select className={control} value={filters.category} onChange={e => setFilters(prev => ({ ...prev, category: e.target.value }))}>
-            <option value="">{t('application_catalog_all')}</option>{CATEGORIES.map(value => <option key={value} value={value}>{label(`patch_category_${value}`)}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-text-muted">{t('patch_col_result')}
-          <select className={control} value={filters.result} onChange={e => setFilters(prev => ({ ...prev, result: e.target.value }))}>
-            <option value="">{t('application_catalog_all')}</option>{RESULTS.map(value => <option key={value} value={value}>{label(`patch_result_${value}`)}</option>)}
-          </select>
-        </label>
-      </div>
-    </section>
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm text-text-muted">{t('applications_group_by')}</span>
-      {(['patch', 'device'] as const).map(mode => <button key={mode} aria-pressed={groupBy === mode}
-        className={control + (groupBy === mode ? ' border-primary text-primary' : '')}
-        onClick={() => { setGroupBy(mode); setPage(0); setData(null); clearSelection() }}>
-        {t(mode === 'patch' ? 'nav_patches' : 'applications_group_devices')}
-      </button>)}
-    </div>
-    {error && <p role="alert" className="text-danger">{t('patches_load_failed')}</p>}
-    {loading && <p className="text-text-muted">{t('patches_loading')}</p>}
-    {!loading && !error && data?.total === 0 && <p className="text-text-muted">{t('patches_empty')}</p>}
-    {!!data?.omitted_packages && <p className="text-sm text-text-muted">{t('patches_omitted', { count: data.omitted_packages })}</p>}
-    {groupBy === 'device' && !!data?.devices.length && <div className="rounded-xl border border-border bg-surface overflow-x-auto">
-      <table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-        {[t('col_device'), 'IP', t('applications_filter_class'), t('patches_products'), t('patches_last'), t('patch_result_failed'), t('patch_reboot_required')].map(h => <th className="p-3" key={h}>{h}</th>)}
-      </tr></thead><tbody className="divide-y divide-border">{data.devices.map(d => <tr key={d.id}>
-        <td className="p-3"><button className="text-primary font-medium text-left hover:underline" aria-expanded={selectedDevice?.id === d.id}
-          onClick={() => { setSelectedDevice(selectedDevice?.id === d.id ? null : d); setSelected(null); setDetail(null); setDetailPage(0) }}>{selectedDevice?.id === d.id ? '▾ ' : '▸ '}{d.name}</button></td>
-        <td className="p-3 text-text-muted">{d.ip_address || '—'}</td><td className="p-3 text-text-muted">{d.device_class || '—'}</td>
-        <td className="p-3 text-text-base">{d.patch_count}</td><td className="p-3 text-text-muted">{day(d.last_installed_at)}</td>
-        <td className="p-3">{failures(d.failed_count)}</td>
-        <td className="p-3 text-text-muted">{d.reboot_required === null ? '—' : d.reboot_required ? t('patches_yes') : t('patches_no')}</td>
-      </tr>)}</tbody></table></div>}
-    {groupBy === 'patch' && !!data?.patches.length && <div className="rounded-xl border border-border bg-surface overflow-x-auto">
-      <table className="w-full text-sm text-left"><thead className="text-text-muted"><tr>
-        {[t('patches_filter_patch'), t('patch_col_type'), t('patches_platform'), t('patches_version'), t('applications_installations'), t('patches_last'), t('patch_result_failed')].map(h => <th className="p-3" key={h}>{h}</th>)}
-      </tr></thead><tbody className="divide-y divide-border">{data.patches.flatMap(p => [<tr key={p.id}>
-        <td className="p-3"><button className="text-primary font-medium text-left hover:underline" aria-expanded={selected?.id === p.id}
-          onClick={() => { setSelected(selected?.id === p.id ? null : p); setSelectedDevice(null); setDetail(null); setDetailPage(0) }}>{selected?.id === p.id ? '▾ ' : '▸ '}{p.name}</button></td>
-        <td className="p-3 text-text-muted">{label(`patch_category_${p.category}`)}</td>
-        <td className="p-3 text-text-muted">{p.platform === 'windows' ? 'Windows' : 'Linux'}</td>
-        <td className="p-3 text-text-muted">{p.kb || p.versions.slice(0, 3).join(', ') || '—'}{p.versions.length > 3 && ' …'}</td>
-        <td className="p-3 text-text-base">{p.installation_count} / {p.device_count} {t('col_device')}</td>
-        <td className="p-3 text-text-muted">{day(p.last_installed_at)}</td><td className="p-3">{failures(p.failed_count)}</td>
-      </tr>, selected?.id === p.id && <tr key={p.id + '-details'} className="bg-surface2/50"><td colSpan={7} className="p-4">
-        <div className="space-y-3" role="region" aria-label={`${p.name} – ${t('applications_installations')}`}>
-          {detailError && <p role="alert" className="text-danger">{t('patches_load_failed')}</p>}
-          {detailLoading && <p className="text-text-muted">{t('patches_loading')}</p>}
-          {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-            {[t('col_device'), 'IP', t('patches_version'), t('patches_installed_at'), t('patch_col_result')].map(h => <th key={h} className="p-2">{h}</th>)}
-          </tr></thead><tbody className="divide-y divide-border">{detail.installations.map((row, index) => <tr key={index}>
-            <td className="p-2"><Link className="text-primary hover:underline" to={'/devices/' + row.device_id}>{row.device_name}</Link></td>
-            <td className="p-2 text-text-muted">{row.ip_address || '—'}</td><td className="p-2 text-text-base">{versions(row)}</td>
-            <td className="p-2 text-text-muted">{day(row.installed_at)}</td><td className="p-2">{outcome(row)}</td>
-          </tr>)}</tbody></table></div>{detailPaging}</>}
-        </div>
-      </td></tr>].filter(Boolean))}</tbody></table></div>}
-    {data && <div className="flex items-center gap-3 text-sm text-text-muted">
-      <button className={control} disabled={loading || page === 0} onClick={() => { setPage(p => p - 1); clearSelection() }}>{t('applications_previous')}</button>
-      <span>{t('applications_page')} {page + 1} / {Math.max(1, Math.ceil(data.total / PAGE_SIZE))}</span>
-      <button className={control} disabled={loading || (page + 1) * PAGE_SIZE >= data.total} onClick={() => { setPage(p => p + 1); clearSelection() }}>{t('applications_next')}</button>
-    </div>}
-    {selectedDevice && <section className="rounded-xl border border-border bg-surface p-4 space-y-3">
-      <div className="flex items-center justify-between"><h2 className="font-semibold text-text-base"><Link className="text-primary hover:underline" to={'/devices/' + selectedDevice.id}>{selectedDevice.name}</Link> — {t('nav_patches')}</h2><button aria-label="Close" className={control} onClick={clearSelection}>×</button></div>
-      {detailLoading && <p className="text-text-muted">{t('patches_loading')}</p>}
-      {detailError && <p role="alert" className="text-danger">{t('patches_load_failed')}</p>}
-      {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-        {[t('patches_filter_patch'), t('patch_col_type'), t('patches_version'), t('patches_installed_at'), t('patch_col_result')].map(h => <th key={h} className="p-2">{h}</th>)}
-      </tr></thead><tbody className="divide-y divide-border">{detail.installations.map((row, index) => <tr key={index}>
-        <td className="p-2 text-text-base">{row.patch_name}</td><td className="p-2 text-text-muted">{label(`patch_category_${row.category}`)}</td>
-        <td className="p-2 text-text-muted">{versions(row)}</td><td className="p-2 text-text-muted">{day(row.installed_at)}</td><td className="p-2">{outcome(row)}</td>
-      </tr>)}</tbody></table></div>{detailPaging}</>}
-    </section>}
-  </div>
+  return (
+    <Drawer onClose={onClose} title={patch?.name ?? device?.name ?? ''} subtitle={patch ? patch.kb || system(patch.platform) : [device?.device_class, device?.ip_address].filter(Boolean).join(' · ')}
+      footer={device && <button type="button" className={buttonLink.primary} onClick={() => onOpenDevice(device.id)}>{t('pt_open_device')}</button>}>
+      {patch ? <Facts items={[
+        [t('patch_col_type'), category(patch.category)],
+        [t('pt_success_on'), t('pt_of', { count: patch.succeeded_device_count.toLocaleString(lang), total: patch.device_count.toLocaleString(lang) })],
+        [t('pt_latest'), formatPatchTime(patch.last_installed_at, lang)],
+        ...(patch.versions.length ? [[t('pt_versions'), patch.versions.join(', ')] as [string, string]] : []),
+      ]} /> : device && <Facts items={[
+        [t('pt_last_patch'), formatPatchTime(device.last_installed_at, lang)],
+        [t('pt_reboot'), device.reboot_required === null ? '–' : t(device.reboot_required ? 'patches_yes' : 'patches_no')],
+      ]} />}
+      {failed ? <LoadError onRetry={() => setRetry((value) => value + 1)} /> : !data ? <p className="text-sm text-text-muted">{t('patches_loading')}</p>
+        : groups.map(([title, items]) => items.length > 0 && (
+          <section key={title}>
+            <h3 className="text-[15px] font-semibold text-text-base">{title}</h3>
+            <ul className="divide-y divide-border">{items.map(entry)}</ul>
+          </section>
+        ))}
+      {data && <Pager page={page} pages={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPage={setPage} summary={t('pt_shown_installs', { shown: rows.length, total: data.total.toLocaleString(lang) })} />}
+    </Drawer>
+  )
 }

@@ -5,7 +5,7 @@ import { deepScanApi, type AgentUpdateState } from '../../api/deepScan'
 import { useI18n } from '../../i18n'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
-import { deepScanLink } from './parts'
+import { deepScanLink } from '../ui/kit'
 import { formatRelativeTime } from '../../utils/formatters'
 
 const errors: Record<string, [string, string]> = {

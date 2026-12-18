@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '../../i18n'
-import Button from '../ui/Button'
+import Button from './Button'
 
-/** Building blocks shared by all Deep Scan pages. */
+/** Building blocks shared by the Deep Scan, patch and device pages. */
 
 export const PATH = '/deep-scan-settings'
 export const deepScanLink = (params: Record<string, string>) => `${PATH}?${new URLSearchParams(params)}`
@@ -30,8 +30,8 @@ export function Icon({ name, className = 'h-4 w-4' }: { name: keyof typeof ICONS
   )
 }
 
-export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-xl border border-border bg-surface p-5 ${className}`}>{children}</section>
+export function Panel({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {
+  return <section id={id} className={`rounded-xl border border-border bg-surface p-5 ${className}`}>{children}</section>
 }
 
 export function Heading({ title, hint, action }: { title: string; hint?: ReactNode; action?: ReactNode }) {

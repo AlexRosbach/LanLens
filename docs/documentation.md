@@ -928,7 +928,7 @@ target-server change flow with a fresh registration token. Standard-user
 schedule/sync/log operations do not expose service credentials. See the lifecycle
 guide for upgrade, uninstall and local logs.
 
-**Device → Deep Scan → Agent updates** shows installed/available builds and lets
+**Device → Data sources → Agent updates** shows installed/available builds and lets
 an operator request the verified package shipped by the configured LanLens
 server. Managed updates preserve registration/settings, verify fixed file
 hashes and attempt rollback if installation fails. Older agents need one local

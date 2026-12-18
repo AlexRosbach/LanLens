@@ -34,7 +34,7 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Deep Scan reveals hardware, operating system, running services and installed software with versions.
 - See the patch history of Linux (apt/rpm) and Windows (Windows Update) devices, including the last patch, failed updates and pending reboots, browse patches across all devices, and transfer it to the i-doit logbook or to custom category fields.
 - Use the Applications inventory to filter software across devices and drill into versioned installations. Show whether applications exist in the i-doit catalog, separately from successful device synchronization, and use that catalog status in filters and Custom Dashboards.
-- Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Deep Scan → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
+- Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Data sources → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
 - Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.
 - Optionally reconcile vCenter or standalone ESXi inventory with existing devices, inspect guest hardware, and map custom attributes and vCenter tag categories without guest credentials.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
@@ -126,8 +126,8 @@ For the guarded VMware / vSphere workflow, see the [vSphere discovery guide](doc
 
 ### Manage installed inventory agents
 
-Create the initial installation command under **Deep Scan → Agents → Install** or
-**Linux Agent**, then run it on the endpoint as administrator/root. The server
+Create the initial installation command under **Deep Scan → Agents → Install**
+for Windows or Linux, then run it on the endpoint as administrator/root. The server
 must be reachable over HTTPS. Once installed:
 
 | Task | Windows | Linux |
@@ -137,7 +137,7 @@ must be reachable over HTTPS. Once installed:
 | Send inventory now | **Synchronize now** | `sudo lanlens-agent sync --wait` |
 | Read recent messages | **Logs**, with level filter and copy | `sudo lanlens-agent logs` |
 | Follow new messages | Keep the Logs tab open and refresh | `sudo lanlens-agent logs --follow` |
-| Update the installed agent | **Device → Deep Scan → Agent updates → Install update** in LanLens | The same LanLens action |
+| Update the installed agent | **Device → Data sources → Agent updates → Install update** in LanLens | The same LanLens action |
 
 Choose **local** scheduling to manage an interval of 5–1,440 minutes or selected
 weekdays and a local time on the endpoint. Choose **central** scheduling to use

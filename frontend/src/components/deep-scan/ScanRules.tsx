@@ -9,7 +9,7 @@ import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import Drawer from '../ui/Drawer'
-import { buttonLink, Cell, deepScanLink, Empty, errorDetail, IntervalField, SelectField, Table, TextField, Toggle, Two, useIntervalText } from './parts'
+import { buttonLink, Cell, deepScanLink, Empty, errorDetail, IntervalField, SelectField, Table, TextField, Toggle, Two, useIntervalText } from '../ui/kit'
 import { PROFILES, profileData, profileLabel } from './ScanProfiles'
 
 const DEVICE_CLASSES = [

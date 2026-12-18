@@ -19,7 +19,7 @@ The Linux agent always uses the system CA trust store; see [Linux agent operatio
 
 Run the ordinary installation command again to update an existing Windows agent. No update switch or new enrollment token is required for an active registration, even if the original token has already been used or expired. Revoking a used single-use installation token disables that agent; expiration alone does not. Revoking a reusable token only blocks new enrollments. Deep Scan → Windows Agent also lets you copy that command without creating another token. Run elevated using the original server URL and certificate option. The existing agent registration, report sequence and configuration are retained. The service writes `C:\ProgramData\LanLensAgent\agent.log` (UTC); daily archives are named `agent-YYYY-MM-DD.log`. Older archives are removed after 30 calendar days when logging. Logs include collector status, report endpoint, counts, sequence, HTTP status and accepted device/run IDs, but never enrollment tokens, bearer credentials or inventory payloads. New enrollments persist the selected MAC to prevent switching adapters on reboot. Existing configurations without a saved MAC continue using the previous selection behavior; a 409 identity mismatch requires checking the enrolled device MAC. In Device → Deep Scan, agent status reports the last accepted sequence and run, and findings are grouped by source even without SSH/WinRM configuration. First and changed reports appear in Change Timeline; identical reports update the last-report status without adding timeline noise.
 
-To disable a lost or compromised endpoint, sign in and use **Device → Deep Scan →
+To disable a lost or compromised endpoint, sign in and use **Device → Data sources →
 Disable agent**. Reports, settings and update progress from that registration are
 then rejected; inventory/history and other fleet agents are retained. This works
 independently of the installation token, including reusable tokens. Re-enrollment
@@ -74,7 +74,7 @@ settings directory. The old registration is kept until the new endpoint,
 registration and device identity are verified and the new private configuration
 is saved. The service then sends inventory to the new server and attempts to
 revoke the old registration. If old-server cleanup fails, the result tells you
-to revoke the old registration manually. Use **Device → Deep Scan → Disable
+to revoke the old registration manually. Use **Device → Data sources → Disable
 agent** on the old server; revoking a reusable token alone is insufficient.
 Previously stored server inventory remains.
 Failure during validation or saving leaves the existing configuration usable.
@@ -88,7 +88,7 @@ Every fresh installation performs one initial inventory report immediately after
 
 ## Updates requested from LanLens
 
-Open **Device → Deep Scan → Agent updates** in LanLens to compare installed and
+Open **Device → Data sources → Agent updates** in LanLens to compare installed and
 available builds, then request the verified package from the configured server.
 The service downloads only the fixed package files, checks their size/SHA-256,
 stages them privately and launches the verified installer separately. The

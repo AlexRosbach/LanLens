@@ -96,7 +96,7 @@ test('device shows DNS aliases separately and uses only the preferred name', asy
     { id: 2, device_id: 1, name: 'portal.example.test', record_type: 'CNAME', source: 'dns_axfr', canonical_name: 'server01.example.test', address: null, status: 'active', first_seen: now, last_seen: now },
   ] }))
 
-  await page.goto('/devices/1')
+  await page.goto('/devices/1?tab=network')
   await expect(page.getByRole('heading', { name: 'application-server' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'DNS names and aliases' })).toBeVisible()
   await expect(page.getByText('portal.example.test')).toBeVisible()

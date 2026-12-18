@@ -5,7 +5,7 @@ import { agentFleetApi, type AgentOverview, type AgentOverviewItem, type AgentRe
 import { useI18n, type TranslationKey } from '../../i18n'
 import { formatDayTime } from '../../utils/formatters'
 import Button from '../ui/Button'
-import { buttonLink, Cell, CheckField, deepScanLink, Heading, Icon, linkClass, Panel, Table, TextField, Two } from './parts'
+import { buttonLink, Cell, CheckField, deepScanLink, Heading, Icon, linkClass, Panel, Table, TextField, Two } from '../ui/kit'
 
 const HELP_SHOWN = 10
 const ERRORS = ['download_failed', 'verification_failed', 'install_failed', 'restart_failed', 'rollback_failed', 'interrupted', 'unsupported', 'configuration_failed']

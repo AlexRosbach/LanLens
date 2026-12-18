@@ -5,7 +5,7 @@ import AgentsTab, { AGENT_VIEWS, type AgentView } from '../components/deep-scan/
 import OverviewTab from '../components/deep-scan/OverviewTab'
 import ScansTab, { SCAN_VIEWS, type ScanView } from '../components/deep-scan/ScansTab'
 import VmwareTab, { VMWARE_VIEWS, type VmwareView } from '../components/deep-scan/VmwareTab'
-import { deepScanLink } from '../components/deep-scan/parts'
+import { deepScanLink } from '../components/ui/kit'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 

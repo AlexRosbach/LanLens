@@ -10,7 +10,7 @@ import Drawer from '../ui/Drawer'
 import {
   buttonLink, Cell, deepScanLink, Empty, EVERY_DAY, Facts, formatDays, Icon, Pager, ScheduleFields, scheduleValid, SearchField, SelectField, Table, Two,
   useIntervalText, useMediaQuery, type ScheduleValue,
-} from './parts'
+} from '../ui/kit'
 
 export const AGENTS_PER_PAGE = 50
 export const AGENT_STATES = ['all', 'failed', 'running', 'waiting', 'outdated', 'updating', 'update_failed', 'update_manual', 'not_capable', 'local', 'revoked'] as const

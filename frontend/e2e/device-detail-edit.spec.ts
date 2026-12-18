@@ -121,7 +121,7 @@ test('device detail saves cleared label and asset tag as null values', async ({ 
   })
 
   await page.goto('/devices/1')
-  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
   for (const [placeholder, value] of [
     ['e.g. NAS Server, Living Room Pi', ''],
     ['e.g. SRV-001', ''],
@@ -166,7 +166,7 @@ test('device detail omits an unchanged kernel value from unrelated edits', async
   })
 
   await page.goto('/devices/1')
-  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
   await page.getByPlaceholder('e.g. Virtualisation host').fill('Updated purpose')
   await page.getByRole('button', { name: 'Save', exact: true }).evaluate((button: HTMLButtonElement) => button.click())
 
@@ -387,11 +387,11 @@ test('device detail renders Docker JSON lines as a readable container table', as
   })
 
   await page.goto('/devices/1')
-  await page.getByRole('button', { name: 'Hardware' }).click()
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Hardware', exact: true }).click()
   await expect(page.getByText('Physical memory', { exact: true })).toBeVisible()
   await expect(page.getByText('Physischer Arbeitsspeicher', { exact: true })).not.toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('deep-scan-hardware-english.png'), fullPage: false })
-  await page.getByRole('button', { name: 'Containers' }).click()
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Software', exact: true }).click()
   await expect(page.getByText('1 Podman container: single-container', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /Expand/ }).click()
 
@@ -434,7 +434,7 @@ test('device detail keeps an agent OS finding visible while its Deep Scan card i
   await page.route('**/api/devices/1', route => route.fulfill({ json: device }))
 
   await page.goto('/devices/1')
-  await page.getByRole('button', { name: 'Operating System' }).click()
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Hardware', exact: true }).click()
 
   await expect(page.getByText('Windows Server Standard', { exact: true })).toBeVisible()
   await expect(page.getByText('No findings yet. Run a deep scan to collect data.')).not.toBeVisible()

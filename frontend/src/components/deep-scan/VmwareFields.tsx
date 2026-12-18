@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { vsphereApi, type VsphereAttribute, type VsphereConfig, type VsphereItem } from '../../api/vsphere'
 import { useI18n, type TranslationKey } from '../../i18n'
 import Button from '../ui/Button'
-import { Cell, CheckField, errorDetail, Heading, Icon, Panel, SelectField, Table, TextField, Two } from './parts'
+import { Cell, CheckField, errorDetail, Heading, Icon, Panel, SelectField, Table, TextField, Two } from '../ui/kit'
 
 const TARGETS = ['label', 'purpose', 'description', 'location', 'responsible', 'asset_tag', 'notes', 'os_info'] as const
 const FIELDS: [string, TranslationKey][] = [

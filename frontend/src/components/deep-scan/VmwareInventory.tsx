@@ -4,7 +4,7 @@ import { vsphereApi, type VsphereConfig, type VsphereInventory, type VsphereItem
 import { useI18n, type TranslationKey } from '../../i18n'
 import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
-import { buttonLink, Cell, deepScanLink, Empty, Icon, linkClass, LoadError, Pager, SearchField, SelectField, Table } from './parts'
+import { buttonLink, Cell, deepScanLink, Empty, Icon, linkClass, LoadError, Pager, SearchField, SelectField, Table } from '../ui/kit'
 
 const PAGE_SIZE = 25
 const KINDS: VsphereKind[] = ['vm', 'host', 'cluster', 'datacenter', 'network']

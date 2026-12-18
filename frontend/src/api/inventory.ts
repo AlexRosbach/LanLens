@@ -158,6 +158,7 @@ export interface PatchProduct {
   device_count: number
   installation_count: number
   failed_count: number
+  succeeded_device_count: number
   last_installed_at: string
 }
 export interface PatchDevice {
@@ -168,6 +169,9 @@ export interface PatchDevice {
   patch_count: number
   installation_count: number
   failed_count: number
+  segment_name: string | null
+  /** Patches that failed and were never installed afterwards. */
+  unresolved_count: number
   last_installed_at: string
   reboot_required: boolean | null
 }
@@ -196,6 +200,8 @@ export interface PatchInventory {
   device_count: number
   installation_count: number
   omitted_packages: number
+  /** The whole fleet in the chosen period, independent of the other filters. */
+  summary?: { devices: number; patched: number; failed: number; reboot_required: number }
 }
 export interface ApplicationCatalogRefresh {
   job_id: string

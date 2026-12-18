@@ -26,8 +26,7 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 
 ### New: Patch history for Linux and Windows
 
-- See which updates were installed on a device, and when, under **Device → Deep
-  Scan → Patches**: Debian/Ubuntu apt history (including rotated logs), rpm
+- See which updates were installed on a device, and when, under **Device → Patches**: Debian/Ubuntu apt history (including rotated logs), rpm
   installation times on RHEL-family and SUSE systems, and the Windows Update
   history with `Get-HotFix` as a fallback. The view shows the last patch, patches
   in the last 30 and 90 days, failed installations and whether a reboot is
@@ -76,6 +75,18 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   marked as not queue-capable. New agents also work with older LanLens servers.
 - The database migration adds the table `agent_report_slots`, the column
   `segments.agent_report_limit` and five columns in `windows_agents`.
+
+### Changed: Device page and patch page
+
+- The device page is divided into overview, hardware, software, patches,
+  network, history and data sources instead of one long page. The overview
+  names what needs attention, such as a pending restart or an agent update.
+- Editing opens next to the page. Archiving and deleting are under **More
+  actions**. Installed software can be searched, the history filtered.
+- The patch page shows how many devices were patched in the period, have
+  failed patches that are still missing, or need a restart. Devices with
+  problems come first.
+- A port scan no longer appears to run forever in time zones east of UTC.
 
 ### Changed: Deep Scan section
 
@@ -180,7 +191,7 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Roll out Windows and Linux agents with reusable installation tokens, choose a
   one-year or no expiry, see usage counts and revoke tokens without disrupting
   agents that are already enrolled.
-- Disable an individual Windows or Linux agent from **Device → Deep Scan →
+- Disable an individual Windows or Linux agent from **Device → Data sources →
   Disable agent**. Stored inventory and other agents are kept; reusable tokens
   created before the revocation cannot restore the same device, so recovery
   uses a fresh installation token.

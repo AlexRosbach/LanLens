@@ -21,7 +21,7 @@ function parseJsonString(raw: string): unknown {
   }
 }
 
-function normalizeStructuredValue(raw: unknown): unknown {
+export function normalizeStructuredValue(raw: unknown): unknown {
   if (typeof raw === 'string') return parseJsonString(raw)
   return raw
 }
@@ -134,7 +134,7 @@ function buildContainerTable(value: unknown): { headers: string[]; rows: string[
   }
 }
 
-function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[][] } | null {
+export function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[][] } | null {
   const normalized = normalizeStructuredValue(value)
   const items = asArray(normalized).filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
   if (items.length > 0) {
@@ -156,133 +156,6 @@ function buildSoftwareTable(value: unknown): { headers: string[]; rows: string[]
     return apk ? [apk[1], apk[2], '—', '—'] : [line, '—', '—', '—']
   })
   return rows.length > 0 ? { headers: ['Name', 'Version', 'Publisher', 'Architecture'], rows } : null
-}
-
-// ── Patch history ─────────────────────────────────────────────────────────────
-
-interface PatchEntry {
-  id: string
-  installed_at?: string
-  title?: string
-  kb?: string
-  category?: string
-  result?: string
-  operation?: string
-  packages?: string[]
-  package_count?: number
-  command?: string
-  source?: string
-}
-
-interface PatchHistory {
-  format?: string
-  entries: PatchEntry[]
-  reboot_required?: boolean | null
-  total_entries?: number
-  truncated?: boolean
-}
-
-const PATCH_CATEGORIES = new Set([
-  'upgrade', 'update', 'security_update', 'cumulative_update',
-  'servicing_stack_update', 'hotfix', 'driver_update', 'feature_update',
-])
-
-function asPatchHistory(raw: unknown): PatchHistory | null {
-  const value = normalizeStructuredValue(raw)
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const entries = (value as { entries?: unknown }).entries
-  if (!Array.isArray(entries)) return null
-  return {
-    ...(value as Omit<PatchHistory, 'entries'>),
-    entries: entries.filter((entry): entry is PatchEntry => !!entry && typeof entry === 'object' && typeof (entry as PatchEntry).id === 'string'),
-  }
-}
-
-function isPatch(entry: PatchEntry): boolean {
-  return PATCH_CATEGORIES.has(entry.category || '')
-    && (entry.operation || 'install') === 'install'
-    && ['succeeded', 'succeeded_with_errors', undefined].includes(entry.result)
-}
-
-function patchDate(value?: string): string {
-  if (!value) return '—'
-  const text = value.replace('T', ' ').replace(/Z$/, '')
-  return text.length >= 16 ? text.slice(0, 16) : text
-}
-
-function patchCountWithin(entries: PatchEntry[], days: number): number {
-  const border = Date.now() - days * 24 * 60 * 60 * 1000
-  return entries.filter((entry) => {
-    const time = Date.parse((entry.installed_at || '').replace(/Z$/, ''))
-    return Number.isFinite(time) && time >= border
-  }).length
-}
-
-function patchCompact(raw: unknown, t: ReturnType<typeof useI18n>['t']): string | null {
-  const history = asPatchHistory(raw)
-  if (!history) return null
-  const patches = history.entries.filter(isPatch)
-  const parts = [
-    patches.length > 0
-      ? t('patch_last', { date: patchDate(patches[0].installed_at).slice(0, 10) })
-      : t('patch_none_recorded'),
-    t('patch_count_30d', { count: patchCountWithin(patches, 30) }),
-  ]
-  if (history.reboot_required) parts.push(t('patch_reboot_required'))
-  return parts.join(' · ')
-}
-
-function PatchHistoryView({ history, label, source }: { history: PatchHistory; label: string; source: string | null }) {
-  const { t } = useI18n()
-  const [showAll, setShowAll] = useState(false)
-  const patches = history.entries.filter(isPatch)
-  const failed = history.entries.filter((entry) => entry.result === 'failed' || entry.result === 'aborted').length
-  const visible = showAll ? history.entries : history.entries.slice(0, 25)
-  const rows = visible.map((entry) => {
-    const packages = entry.packages || []
-    const remaining = (entry.package_count || packages.length) - Math.min(3, packages.length)
-    const detail = entry.kb && !packages.length
-      ? entry.kb
-      : packages.slice(0, 3).join(', ') + (remaining > 0 ? ` (+${remaining})` : '')
-    return [
-      patchDate(entry.installed_at),
-      entry.title || entry.id,
-      t(`patch_category_${entry.category || 'update'}` as Parameters<typeof t>[0]),
-      t(`patch_result_${entry.result || 'unknown'}` as Parameters<typeof t>[0]),
-      detail || '—',
-    ]
-  })
-  return (
-    <div className="py-3 border-b border-border last:border-0 space-y-2">
-      <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-base">
-        <span>{patches.length > 0 ? t('patch_last', { date: patchDate(patches[0].installed_at) }) : t('patch_none_recorded')}</span>
-        <span>{t('patch_count_30d', { count: patchCountWithin(patches, 30) })}</span>
-        <span>{t('patch_count_90d', { count: patchCountWithin(patches, 90) })}</span>
-        {failed > 0 && <span className="text-danger">{t('patch_failed_count', { count: failed })}</span>}
-        {history.reboot_required === true && <span className="text-warning font-medium">{t('patch_reboot_required')}</span>}
-      </div>
-      {rows.length > 0 ? (
-        <DataTable
-          headers={[t('patch_col_date'), t('patch_col_change'), t('patch_col_type'), t('patch_col_result'), t('patch_col_details')]}
-          rows={rows}
-        />
-      ) : (
-        <p className="text-xs text-text-subtle">{t('patch_none_recorded')}</p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {source && <span className="text-xs text-text-subtle">{t('source_label', { source })}</span>}
-        {history.entries.length > 25 && (
-          <button onClick={() => setShowAll(!showAll)} className="text-xs text-primary hover:underline">
-            {showAll ? `▲ ${t('collapse')}` : `▼ ${t('finding_show_all_lines', { count: history.entries.length })}`}
-          </button>
-        )}
-      </div>
-      {history.truncated && (
-        <p className="text-xs text-text-subtle">{t('patch_truncated', { count: history.entries.length, total: history.total_entries ?? history.entries.length })}</p>
-      )}
-    </div>
-  )
 }
 
 /** Try to parse a key=value or KEY=VALUE block (for example /etc/os-release) into pairs. */
@@ -314,15 +187,13 @@ function parseTable(text: string): { headers: string[]; rows: string[][] } | nul
 // ── Compact extractors ─────────────────────────────────────────────────────────
 
 /** Extract a one-liner summary from a finding for compact mode. Returns null = hide in compact. */
-function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>['t']): string | null {
+export function extractCompact(finding: DeepScanFinding, t: ReturnType<typeof useI18n>['t']): string | null {
   const normalizedValue = normalizeStructuredValue(finding.value)
   const raw = parseValue(normalizedValue)
   const key = finding.key
 
   // Already a short single-line → always show
   if (!raw.includes('\n') && raw.length < 100 && raw !== '—') return raw
-
-  if (key === 'patch_history') return patchCompact(finding.value, t)
 
   switch (key) {
     case 'cpu': {
@@ -576,8 +447,8 @@ function KvTable({ pairs }: { pairs: { key: string; value: string }[] }) {
     <div className="grid grid-cols-[minmax(140px,auto)_1fr] gap-x-4 gap-y-1.5">
       {pairs.map((p, i) => (
         <div key={i} className="contents">
-          <span className="text-xs text-text-subtle capitalize">{p.key}</span>
-          <span className="text-xs text-text-base break-all">{p.value || '—'}</span>
+          <span className="text-sm text-text-muted capitalize">{p.key}</span>
+          <span className="text-sm text-text-base break-all">{p.value || '—'}</span>
         </div>
       ))}
     </div>
@@ -587,7 +458,7 @@ function KvTable({ pairs }: { pairs: { key: string; value: string }[] }) {
 function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full text-xs">
+      <table className="w-full text-sm">
         <thead>
           <tr className="bg-surface2 border-b border-border">
             {headers.map((h, i) => (
@@ -599,7 +470,7 @@ function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
           {rows.map((row, ri) => (
             <tr key={ri} className="border-b border-border last:border-0 hover:bg-surface2">
               {headers.map((_, ci) => (
-                <td key={ci} className="px-3 py-1.5 text-text-base font-mono">{row[ci] ?? '—'}</td>
+                <td key={ci} className="px-3 py-2 text-text-base">{row[ci] ?? '—'}</td>
               ))}
             </tr>
           ))}
@@ -665,19 +536,14 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
     }
-  }
-
-  if (finding.key === 'patch_history') {
-    const history = asPatchHistory(normalizedValue)
-    if (history) return <PatchHistoryView history={history} label={label} source={normalizeSource(finding.source)} />
   }
 
   if (finding.key === 'installed_software') {
@@ -685,10 +551,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
@@ -708,7 +574,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     ]
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={pairs} />
       </div>
     )
@@ -726,7 +592,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     ]
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={pairs} />
       </div>
     )
@@ -738,7 +604,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
         </div>
       )
@@ -751,7 +617,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
       const rows = items.map((item) => [String(item.Name || '—'), Number(item.LicenseStatus) === 1 ? t('finding_licensed') : String(item.LicenseStatus ?? '—')])
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={['Name', 'Status']} rows={rows} />
         </div>
       )
@@ -761,8 +627,8 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (!rawText.includes('\n') && rawText.length < 120) {
     return (
       <div className="grid grid-cols-[minmax(160px,auto)_1fr] gap-x-4 items-start py-2 border-b border-border last:border-0">
-        <span className="text-xs font-medium text-text-muted">{label}</span>
-        <span className="text-xs text-text-base break-all">{rawText}</span>
+        <span className="text-sm font-medium text-text-muted">{label}</span>
+        <span className="text-sm text-text-base break-all">{rawText}</span>
       </div>
     )
   }
@@ -771,7 +637,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (kvPairs) {
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <KvTable pairs={kvPairs} />
       </div>
     )
@@ -781,7 +647,7 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
   if (rawTable && rawTable.rows.length > 0) {
     return (
       <div className="py-3 border-b border-border last:border-0 space-y-2">
-        <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+        <p className="text-sm font-semibold text-text-base">{label}</p>
         <DataTable headers={rawTable.headers} rows={rawTable.rows} />
       </div>
     )
@@ -793,10 +659,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
     if (table) {
       return (
         <div className="py-3 border-b border-border last:border-0 space-y-2">
-          <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+          <p className="text-sm font-semibold text-text-base">{label}</p>
           <DataTable headers={table.headers} rows={table.rows} />
           {normalizeSource(finding.source) && (
-            <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+            <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
           )}
         </div>
       )
@@ -805,10 +671,10 @@ function FindingCard({ finding }: { finding: DeepScanFinding }) {
 
   return (
     <div className="py-3 border-b border-border last:border-0 space-y-2">
-      <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">{label}</p>
+      <p className="text-sm font-semibold text-text-base">{label}</p>
       <CollapsiblePre text={rawText} />
       {normalizeSource(finding.source) && (
-        <span className="text-xs text-text-subtle">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
+        <span className="text-sm text-text-muted">{t('source_label', { source: normalizeSource(finding.source) ?? '' })}</span>
       )}
     </div>
   )
@@ -821,8 +687,8 @@ function CompactRow({ finding }: { finding: DeepScanFinding }) {
   if (compact === null) return null
   return (
     <div className="grid grid-cols-[minmax(120px,auto)_1fr] gap-x-4 items-start py-1.5 border-b border-border last:border-0">
-      <span className="text-xs font-medium text-text-muted capitalize">{label}</span>
-      <span className="text-xs text-text-base break-all">{compact}</span>
+      <span className="text-sm font-medium text-text-muted capitalize">{label}</span>
+      <span className="text-sm text-text-base break-all">{compact}</span>
     </div>
   )
 }
@@ -833,7 +699,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
 
   if (findings.length === 0) {
     return (
-      <p className="text-sm text-text-subtle py-6 text-center">
+      <p className="text-sm text-text-muted py-6 text-center">
         {emptyMessage || t('deep_scan_no_findings')}
       </p>
     )
@@ -853,7 +719,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
       ) : (
         <div>
           {visibleInCompact.length === 0 ? (
-            <p className="text-sm text-text-subtle py-4 text-center">
+            <p className="text-sm text-text-muted py-4 text-center">
               {emptyMessage || t('deep_scan_no_findings')}
             </p>
           ) : (
@@ -869,7 +735,7 @@ export default function FindingsGrid({ findings, emptyMessage, alwaysExpanded = 
       {!alwaysExpanded && <div className="flex justify-end mt-3">
         <button
           onClick={() => setExpanded(!expanded)}
-          className="text-xs text-text-subtle hover:text-primary transition-colors"
+          className="text-sm text-text-muted hover:text-primary transition-colors"
         >
           {expanded
             ? `▲ ${t('collapse')}`

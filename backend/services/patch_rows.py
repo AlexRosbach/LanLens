@@ -72,6 +72,17 @@ def omitted_packages(entry: dict[str, Any]) -> int:
         return 0
 
 
+def _outcome(rows: Iterable[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    """Patch IDs that were installed, and those that only ever failed."""
+    succeeded, failed = set(), set()
+    for row in rows:
+        if row["result"] in FAILED_RESULTS:
+            failed.add(row["id"])
+        elif row["result"] not in ("in_progress", "not_started") and row["operation"] != "uninstall":
+            succeeded.add(row["id"])
+    return succeeded, failed - succeeded
+
+
 def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="", patch="", version="",
                   device_class="", source="", category="", result="", platform="", days=0,
                   group_by="patch", selected_patch_id=None, selected_device_id=None,
@@ -89,20 +100,31 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
     devices: dict[int, dict[str, Any]] = {}
     installations: list[dict[str, Any]] = []
     installation_count = omitted = 0
+    # The state of the whole fleet in this period, whatever else is filtered.
+    summary = {"devices": 0, "patched": 0, "failed": 0, "reboot_required": 0}
     for item in observations:
         device_fields = (item["device_name"], item.get("hostname"), item.get("ip_address"), item["device_id"])
+        value = repair_value(item["value"])
+        reboot_required = (summarize_patch_history(value) or {}).get("reboot_required")
+        entries = []
+        for entry in patch_entries(value):
+            installed_at = str(entry.get("installed_at") or "").rstrip("Z")
+            if not since or installed_at >= since[:len(installed_at)]:
+                entries.append((entry, patch_rows(entry)))
+        succeeded, unresolved = _outcome(row for _, rows in entries for row in rows)
+        summary["devices"] += 1
+        summary["patched"] += bool(succeeded)
+        summary["failed"] += bool(unresolved)
+        summary["reboot_required"] += reboot_required is True
         if not (contains(terms["device"], *device_fields) and contains(terms["device_class"], item.get("device_class"))
                 and contains(terms["source"], item.get("source"))):
             continue
-        value = repair_value(item["value"])
         device_hit = not terms["search"] or contains(terms["search"], *device_fields, item.get("device_class"), item.get("source"))
-        for entry in patch_entries(value):
-            if since and str(entry.get("installed_at") or "").rstrip("Z") < since[:len(str(entry.get("installed_at") or "").rstrip("Z"))]:
-                continue
+        for entry, entry_rows in entries:
             if (category and entry.get("category") != category) or (result and (entry.get("result") or "unknown") != result):
                 continue
             matched = False
-            for row in patch_rows(entry):
+            for row in entry_rows:
                 if platform and row["platform"] != platform:
                     continue
                 if not (contains(terms["patch"], row["name"], row["kb"])
@@ -116,7 +138,7 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
                 failed = row["result"] in FAILED_RESULTS
                 group = patches.setdefault(row["id"], {
                     "id": row["id"], "name": row["name"], "kb": row["kb"], "platform": row["platform"],
-                    "category": row["category"], "versions": set(), "devices": set(), "installation_count": 0,
+                    "category": row["category"], "versions": set(), "devices": set(), "succeeded": set(), "installation_count": 0,
                     "failed_count": 0, "last_installed_at": ""})
                 if row["kb"] and row["name"].upper().startswith("KB") < group["name"].upper().startswith("KB"):
                     # Prefer the Windows Update title over the bare "KB… – Update" of Get-HotFix.
@@ -124,6 +146,8 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
                 if row["version"]:
                     group["versions"].add(row["version"])
                 group["devices"].add(item["device_id"])
+                if row["id"] in succeeded:
+                    group["succeeded"].add(item["device_id"])
                 group["installation_count"] += 1
                 group["failed_count"] += failed
                 group["last_installed_at"] = max(group["last_installed_at"], row["installed_at"])
@@ -131,9 +155,9 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
                 if host is None:
                     host = devices[item["device_id"]] = {
                         "id": item["device_id"], "name": item["device_name"], "ip_address": item.get("ip_address"),
-                        "device_class": item.get("device_class"), "patches": set(), "installation_count": 0,
-                        "failed_count": 0, "last_installed_at": "",
-                        "reboot_required": (summarize_patch_history(value) or {}).get("reboot_required")}
+                        "device_class": item.get("device_class"), "segment_name": item.get("segment_name"),
+                        "patches": set(), "installation_count": 0, "failed_count": 0, "unresolved_count": len(unresolved),
+                        "last_installed_at": "", "reboot_required": reboot_required}
                 host["patches"].add(row["id"])
                 host["installation_count"] += 1
                 host["failed_count"] += failed
@@ -148,20 +172,25 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
             if matched:
                 omitted += omitted_packages(entry)
     common = {"patch_count": len(patches), "device_count": len(devices), "installation_count": installation_count,
-              "omitted_packages": omitted, "patches": [], "devices": [], "installations": []}
+              "omitted_packages": omitted, "summary": summary, "patches": [], "devices": [], "installations": []}
     page = slice(offset, offset + limit)
     if selected_patch_id or selected_device_id is not None:
         installations.sort(key=lambda row: (row["device_name"].casefold(), row["patch_name"].casefold(), row["version"]))
         installations.sort(key=lambda row: row["installed_at"], reverse=True)
+        if selected_patch_id:
+            # Failed attempts first: that is what the detail view is opened for.
+            installations.sort(key=lambda row: row["result"] not in FAILED_RESULTS)
         return {**common, "installations": installations[page], "total": len(installations)}
     if group_by == "device":
-        rows = sorted(devices.values(), key=lambda row: (row["name"].casefold(), row["id"]))
+        rows = sorted(devices.values(), key=lambda row: (
+            not row["unresolved_count"], row["reboot_required"] is not True, row["name"].casefold(), row["id"]))
         return {**common, "total": len(rows), "devices": [
             {**{key: value for key, value in row.items() if key != "patches"}, "patch_count": len(row["patches"])}
             for row in rows[page]]}
     ordered = sorted(patches.values(), key=lambda row: (row["name"].casefold(), row["id"]))
     ordered.sort(key=lambda row: row["last_installed_at"], reverse=True)
     return {**common, "total": len(ordered), "patches": [
-        {**{key: value for key, value in row.items() if key != "devices"},
-         "versions": sorted(row["versions"]), "device_count": len(row["devices"])}
+        {**{key: value for key, value in row.items() if key not in ("devices", "succeeded")},
+         "versions": sorted(row["versions"]), "device_count": len(row["devices"]),
+         "succeeded_device_count": len(row["succeeded"])}
         for row in ordered[page]]}

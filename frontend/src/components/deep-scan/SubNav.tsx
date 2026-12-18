@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useI18n } from '../../i18n'
-import { deepScanLink, SelectField } from './parts'
+import { deepScanLink, SelectField } from '../ui/kit'
 
 interface Props { tab: string; views: readonly (readonly [string, string])[]; active: string; action?: ReactNode }
 

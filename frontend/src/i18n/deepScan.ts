@@ -1,4 +1,6 @@
-// Texts of the Deep Scan section. One row per text: English, German, Italian, Chinese.
+import { byLanguage, type TextRows } from './rows'
+
+// Texts of the Deep Scan section.
 const rows = {
   ds_tab_overview: ['Overview', 'Übersicht', 'Panoramica', '概览'],
   ds_tab_agents: ['Agents', 'Agents', 'Agent', '代理'],
@@ -8,11 +10,9 @@ const rows = {
   ds_view: ['View', 'Ansicht', 'Vista', '视图'],
   ds_all: ['All', 'Alle', 'Tutti', '全部'],
   ds_none: ['None', 'Keines', 'Nessuno', '无'],
-  ds_today_at: ['{day}, {time}', '{day}, {time}', '{day}, {time}', '{day} {time}'],
   ds_load_failed: ['Could not load the data', 'Die Daten konnten nicht geladen werden', 'Impossibile caricare i dati', '无法加载数据'],
   ds_retry: ['Try again', 'Erneut versuchen', 'Riprova', '重试'],
   ds_discard: ['Discard', 'Verwerfen', 'Annulla modifiche', '放弃更改'],
-  ds_unsaved: ['Unsaved changes', 'Nicht gespeicherte Änderungen', 'Modifiche non salvate', '有未保存的更改'],
   ds_close: ['Close', 'Schließen', 'Chiudi', '关闭'],
   ds_previous: ['Back', 'Zurück', 'Indietro', '上一页'],
   ds_next: ['Next', 'Weiter', 'Avanti', '下一页'],
@@ -272,7 +272,6 @@ const rows = {
   ds_ru_what: ['What should be read?', 'Was soll gelesen werden?', 'Cosa deve essere letto?', '读取哪些内容?'],
   ds_ru_delete: ['Delete rule', 'Regel löschen', 'Elimina regola', '删除规则'],
   ds_ru_delete_confirm: ['Delete the rule “{name}”? Collected data is kept.', 'Regel „{name}“ löschen? Bereits gelesene Daten bleiben erhalten.', 'Eliminare la regola “{name}”? I dati raccolti restano.', '删除规则“{name}”?已收集的数据会保留。'],
-  ds_ru_interval_short: ['At least 5 minutes', 'Mindestens 5 Minuten', 'Almeno 5 minuti', '至少 5 分钟'],
 
   // Credentials
   ds_cr_tab: ['Credentials', 'Zugangsdaten', 'Credenziali', '凭据'],
@@ -309,7 +308,6 @@ const rows = {
   ds_cr_delete: ['Delete', 'Löschen', 'Elimina', '删除'],
   ds_cr_delete_confirm: ['Delete the credentials “{name}”?', 'Zugangsdaten „{name}“ löschen?', 'Eliminare le credenziali “{name}”?', '删除凭据“{name}”?'],
   ds_cr_delete_rules_confirm: ['Delete the credentials “{name}”? The scan rules that use them ({rules}) are deleted too.', 'Zugangsdaten „{name}“ löschen? Die Scan-Regeln, die sie verwenden ({rules}), werden mitgelöscht.', 'Eliminare le credenziali “{name}”? Verranno eliminate anche le regole che le usano ({rules}).', '删除凭据“{name}”?使用它们的扫描规则({rules})也会被删除。'],
-  ds_cr_required: ['Fill in name, user and password or key.', 'Fülle Name, Benutzer und Passwort oder Schlüssel aus.', 'Compila nome, utente e password o chiave.', '请填写名称、用户以及密码或密钥。'],
 
   // Scan profiles
   ds_pr_tab: ['Scan profiles', 'Scan-Profile', 'Profili di scansione', '扫描配置'],
@@ -415,11 +413,6 @@ const rows = {
   ds_vm_zone: ['Time zone', 'Zeitzone', 'Fuso orario', '时区'],
   ds_vm_save_first: ['Save your changes first.', 'Speichere zuerst deine Änderungen.', 'Salva prima le modifiche.', '请先保存更改。'],
   ds_vm_reset_note: ['A new address, user or read method clears the field selection.', 'Eine neue Adresse, ein neuer Benutzer oder Leseweg setzt die Feldauswahl zurück.', 'Un nuovo indirizzo, utente o metodo azzera la scelta dei campi.', '更改地址、用户或读取方式会清除字段选择。'],
-} satisfies Record<string, readonly [string, string, string, string]>
+} satisfies TextRows
 
-type DeepScanTexts = Record<keyof typeof rows, string>
-
-const column = (index: 0 | 1 | 2 | 3) =>
-  Object.fromEntries(Object.entries(rows).map(([key, texts]) => [key, texts[index]])) as DeepScanTexts
-
-export const deepScanTexts = { en: column(0), de: column(1), it: column(2), zh: column(3) }
+export const deepScanTexts = byLanguage(rows)

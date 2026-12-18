@@ -303,7 +303,7 @@ async function mockDeviceDetail(page: Page, device: Record<string, unknown>, por
 test('device overview shows SNMP switch ports in context', async ({ page }) => {
   await mockDeviceDetail(page, switchDevice, switchPorts)
 
-  await page.goto('/devices/1')
+  await page.goto('/devices/1?tab=network')
   await expect(page.getByRole('heading', { name: 'Core Switch' })).toBeVisible()
   await expect(page.locator('#device-switch-ports')).toBeVisible()
   await expect(page.locator('#device-switch-ports').getByText('Office AP')).toBeVisible()
@@ -318,7 +318,7 @@ test('device overview shows SNMP switch ports in context', async ({ page }) => {
 test('device overview shows interface-only SNMP ports for IP scan switches', async ({ page }) => {
   await mockDeviceDetail(page, ciscoIpScanDevice, ciscoInterfaceOnlyPorts)
 
-  await page.goto('/devices/1')
+  await page.goto('/devices/1?tab=network')
   await expect(page.getByRole('heading', { name: 'Cisco SG500X' })).toBeVisible()
   await expect(page.locator('#device-switch-ports')).toBeVisible()
   await expect(page.locator('#device-switch-ports').getByText('MAC/VLAN endpoints appear when bridge tables are available.')).toBeVisible()

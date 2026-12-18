@@ -5,7 +5,7 @@ import { segmentsApi } from '../../api/segments'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import { formatDuration } from './InstalledAgents'
-import { Cell, Heading, Panel, Table, TextField, Toggle } from './parts'
+import { Cell, Heading, Panel, Table, TextField, Toggle } from '../ui/kit'
 
 type NumberField = Exclude<keyof AgentReportingSettings, 'enabled' | 'max_parallel_updates'>
 const RANGES: Record<NumberField, [number, number]> = {

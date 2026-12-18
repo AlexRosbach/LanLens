@@ -4,7 +4,8 @@ import json
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import DeepScanFinding, DeepScanRun, Device
+from ..models import DeepScanFinding, DeepScanRun, Device, Segment
+from .agent_queue import Locations
 from .patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE
 from .patch_rows import group_patches
 
@@ -29,6 +30,7 @@ def current_patch_rows(db: Session, device_ids=None):
             .filter(latest.c.position == 1, Device.is_archived.is_(False), Device.ignored.is_(False)))
     if device_ids is not None:
         rows = rows.filter(Device.id.in_(device_ids))
+    locations = Locations(db.query(Segment).all())
     for value_json, source, device_id, label, hostname, ip_address, device_class in rows.yield_per(50):
         try:
             value = json.loads(value_json)
@@ -36,7 +38,8 @@ def current_patch_rows(db: Session, device_ids=None):
             continue
         yield {"value": value, "source": source, "device_id": device_id,
                "device_name": label or hostname or ip_address or f"Device #{device_id}",
-               "hostname": hostname, "ip_address": ip_address, "device_class": device_class}
+               "hostname": hostname, "ip_address": ip_address, "device_class": device_class,
+               "segment_name": locations.names[locations.find([ip_address])]}
 
 
 def list_patch_inventory(db: Session, selected_device_id=None, **filters):

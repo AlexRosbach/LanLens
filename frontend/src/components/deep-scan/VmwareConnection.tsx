@@ -3,7 +3,7 @@ import { vsphereApi, type VsphereConfig } from '../../api/vsphere'
 import { useI18n } from '../../i18n'
 import { formatDayTime } from '../../utils/formatters'
 import Button from '../ui/Button'
-import { CheckField, errorDetail, Facts, Icon, Panel, ScheduleFields, SelectField, TextField, Toggle } from './parts'
+import { CheckField, errorDetail, Facts, Icon, Panel, ScheduleFields, SelectField, TextField, Toggle } from '../ui/kit'
 
 interface Props {
   config: VsphereConfig

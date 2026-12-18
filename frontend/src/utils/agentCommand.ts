@@ -1,4 +1,4 @@
-import type { ScheduleValue } from '../components/deep-scan/parts'
+import type { ScheduleValue } from '../components/ui/kit'
 
 export interface AgentCommandOptions {
   platform: 'windows' | 'linux'

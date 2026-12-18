@@ -6,7 +6,7 @@ import type { DeepScanOverview } from '../../api/deepScanOverview'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import Drawer from '../ui/Drawer'
-import { Cell, Empty, errorDetail, Icon, SelectField, Table, TextField, Two } from './parts'
+import { Cell, Empty, errorDetail, Icon, SelectField, Table, TextField, Two } from '../ui/kit'
 import { ResultBadge } from './ScanRules'
 
 interface Props {

@@ -10,7 +10,7 @@ token is needed for an active registration.
 1. Deploy the desired LanLens server version. The agent package comes from that
    running server, not from an unverified download URL or an independent latest
    release feed.
-2. Open the device in LanLens and expand **Deep Scan → Agent updates**.
+2. Open the device in LanLens and choose **Data sources → Agent updates**.
 3. Check **Installed** and **Available**, then choose **Install update**.
 4. Wait for the endpoint to contact LanLens. Connected managed agents poll about
    every 60 seconds, independently of their inventory interval/weekly schedule.
@@ -20,7 +20,7 @@ token is needed for an active registration.
 Each request targets one device and one exact package digest. LanLens never
 starts updates on its own. Repeated clicks while an update is active return
 the same request. The update button is unavailable for revoked registrations.
-Use **Device → Deep Scan → Disable agent** to revoke one Windows or Linux agent
+Use **Device → Data sources → Disable agent** to revoke one Windows or Linux agent
 without deleting its inventory or disabling other agents that share a reusable
 installation token. The action requires a signed-in user and rejects subsequent
 agent authentication; it does not remotely uninstall the local service or cancel
@@ -53,10 +53,10 @@ Only administrators can use bulk actions.
 agents. LanLens hands it out gradually: the next agent receives its update once
 another one has finished.
 
-1. Enter a small **Number of agents** first, for example 5, and choose **Update
-   outdated agents**.
-2. Select **Update in progress** or **Update failed** in the list above to see
-   the version, step and reason for each device.
+1. Enter a small **Test group first**, for example 5, and choose **Start
+   distribution**.
+2. The progress bar shows how many agents are up to date, in progress or
+   waiting. **Need help** lists agents that are stuck, with the reason.
 3. If the test group works, leave the number empty and start the rest.
 
 To choose the agents yourself, select them in the list and use **Update**. This

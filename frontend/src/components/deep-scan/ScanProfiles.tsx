@@ -1,7 +1,7 @@
 import type { AutoScanRule } from '../../api/autoScanRules'
 import type { CredentialType } from '../../api/credentials'
 import { useI18n, type TranslationKey } from '../../i18n'
-import { Cell, Icon, Table } from './parts'
+import { Cell, Icon, Table } from '../ui/kit'
 
 export const PROFILES: { key: string; systems: CredentialType[] }[] = [
   { key: 'hardware_only', systems: ['linux_ssh', 'windows_winrm'] },

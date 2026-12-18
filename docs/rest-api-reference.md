@@ -116,6 +116,7 @@ Parameters and response schemas of these calls are part of `GET /api/integration
 | `/api/devices/{device_id}/deep-scan/config`, `/api/auto-scan-rules`, `/api/auto-scan-rules/{rule_id}` | – | Scan configuration. Credentials appear only as an ID. |
 | `/api/scan-nodes`, `/api/plugins`, `/api/snmp/custom-queries` | – | Scan nodes without token, plugins, SNMP queries. |
 | `/api/idoit/export/preview` | `registered_only`, `include_offline`, `limit`, `offset` | Values LanLens would transfer to i-doit. |
+| `/api/inventory/patches` | unchanged | Also `summary` for the whole fleet, and per patch or device how many installations are still missing (`succeeded_device_count`, `unresolved_count`). |
 | `/api/vsphere/inventory` | additionally `search`, `match_status`, `cluster_id` | Also counts per object type (`kinds`) and match state (`statuses`). |
 | `/api/idoit/logs`, `/api/cmdb/logs` | `limit` (1–200), `offset` | Synchronization results. |
 

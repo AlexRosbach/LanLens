@@ -7,7 +7,7 @@ import { agentCommand, isServerUrl, maskToken } from '../../utils/agentCommand'
 import { formatDayTime, formatRelativeTime, parseDateStr } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
-import { Cell, CheckField, Choice, errorDetail, EVERY_DAY, Heading, Icon, Panel, ScheduleFields, scheduleValid, SelectField, Table, TextField, Two, type ScheduleValue } from './parts'
+import { Cell, CheckField, Choice, errorDetail, EVERY_DAY, Heading, Icon, Panel, ScheduleFields, scheduleValid, SelectField, Table, TextField, Two, type ScheduleValue } from '../ui/kit'
 
 const VALIDITIES = ['60', '1440', '10080', '43200', '129600', '525600', 'never'] as const
 const ENROLLED_SHOWN = 8

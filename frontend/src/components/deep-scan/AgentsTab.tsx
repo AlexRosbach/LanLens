@@ -6,7 +6,7 @@ import AgentInstall from './AgentInstall'
 import AgentReporting from './AgentReporting'
 import AgentUpdates from './AgentUpdates'
 import InstalledAgents, { AGENTS_PER_PAGE, AGENT_STATES } from './InstalledAgents'
-import { buttonLink, deepScanLink, Icon, LoadError } from './parts'
+import { buttonLink, deepScanLink, Icon, LoadError } from '../ui/kit'
 import SubNav from './SubNav'
 
 export const AGENT_VIEWS = ['installed', 'install', 'updates', 'reporting'] as const

@@ -70,6 +70,23 @@ class PatchRowsTests(unittest.TestCase):
         history = group_patches(self.items[1:2], selected_device_id=2, now=NOW)["installations"]
         self.assertEqual([row["result"] for row in history], ["succeeded", "failed", "succeeded"])
 
+    def test_fleet_figures_ignore_filters_and_resolved_failures(self):
+        broken = observation(9, "broken", [{"Id": "KB5099999", "Title": "Update (KB5099999)", "Operation": 1, "Result": 4,
+                                            "InstalledOn": "2026-12-12T03:00:00Z", "Source": "windows_update"}])
+        result = group_patches([*self.items, broken], now=NOW, days=30, group_by="device", search="broken")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["devices"][0]["unresolved_count"], 1)
+        # The failed KB5031364 was installed by a later attempt and needs no attention.
+        self.assertEqual((result["summary"]["devices"], result["summary"]["failed"]), (len(self.items) + 1, 1))
+        self.assertEqual(result["summary"]["reboot_required"], 1)
+        by_device = group_patches([*self.items, broken], now=NOW, group_by="device")["devices"]
+        self.assertEqual(by_device[0]["name"], "broken")
+        patches = {row["kb"]: row for row in group_patches([*self.items, broken], now=NOW)["patches"] if row["kb"]}
+        self.assertEqual(patches["KB5031364"]["succeeded_device_count"], patches["KB5031364"]["device_count"])
+        self.assertEqual(patches["KB5099999"]["succeeded_device_count"], 0)
+        attempts = group_patches(self.items, now=NOW, selected_patch_id=patch_id("windows", "KB5031364"))["installations"]
+        self.assertEqual([row["result"] for row in attempts][:2], ["failed", "succeeded"])
+
     def test_filters_match_the_same_installation(self):
         self.assertEqual({row["name"] for row in self.list(days=30)["patches"]} & {"openssl"}, {"openssl"})
         self.assertEqual(self.list(days=30, patch="openssl")["installation_count"], 1)

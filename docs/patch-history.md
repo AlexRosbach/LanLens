@@ -1,7 +1,7 @@
 # Patch history (Linux and Windows)
 
 LanLens records which updates were installed on Linux and Windows devices and
-when, shows them under **Device → Deep Scan → Patches** and across all devices
+when, shows them under **Device → Patches** and across all devices
 under **Patches**, and can transfer them to i-doit.
 
 ## Sources
@@ -37,7 +37,7 @@ Deep Scan profile that already collects software.
 
 ## In LanLens
 
-**Device → Deep Scan → Patches** shows the last patch, the number of patches in
+**Device → Patches** shows the last patch, the number of patches in
 the last 30 and 90 days, failed installations, and whether a reboot is required.
 The table below lists each entry with its date, change, type, result and
 packages/KB. The compact view only shows the summary line.

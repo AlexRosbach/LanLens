@@ -5,7 +5,7 @@ import type { DeepScanOverview } from '../../api/deepScanOverview'
 import { useI18n } from '../../i18n'
 import { formatDayTime, parseDateStr } from '../../utils/formatters'
 import Badge from '../ui/Badge'
-import { buttonLink, Cell, deepScanLink, Empty, Heading, Icon, LoadError, Panel, Table, Two } from './parts'
+import { buttonLink, Cell, deepScanLink, Empty, Heading, Icon, LoadError, Panel, Table, Two } from '../ui/kit'
 
 interface Notice { key: string; level: 'error' | 'warning'; title: string; hint?: string; action: string; to: string }
 
