@@ -17,6 +17,7 @@ import { DeviceMergeCard, DocumentationExportCard, IgnoreRulesCard, SelectiveBac
 import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
+import CertificateCleanup from '../components/settings/CertificateCleanup'
 import AccessManagement from '../components/settings/AccessManagement'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
@@ -4021,6 +4022,7 @@ export default function Settings() {
                   {applicationTestResult && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-3 text-xs text-text-muted">{JSON.stringify(applicationTestResult, null, 2)}</pre>}
                 </section>
                 <IdoitExportReviewPanel />
+                {idoitConfig.idoit_enabled && <CertificateCleanup onArchived={() => { loadIdoitLogs().catch(() => {}) }} />}
 
                 <div className="mt-4 rounded-xl border border-border bg-surface2/30 p-4">
                   <div className="mb-3 flex items-center justify-between gap-3">

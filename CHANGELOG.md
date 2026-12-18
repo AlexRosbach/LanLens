@@ -129,8 +129,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - An existing certificate is recognized again when i-doit returns the expiration
   date in another notation (for example `01.07.2026`), as an object or not at
   all. Previously every sync could create the same certificate again.
-- Copies created by earlier versions stay in i-doit. LanLens maintains the oldest
-  one and creates no further copies.
+- Copies created by earlier versions can be found and archived under **Settings →
+  CMDB → i-doit → Duplicate certificates in i-doit**. The search lists them
+  first; the oldest entry stays, and manual entries are never touched.
 
 ### Fixed: Application matching
 

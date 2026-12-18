@@ -1,6 +1,6 @@
 # Category reconciliation and manual sync jobs
 
-Each target category is read once per sync run; the in-memory snapshot is advanced after acknowledged writes. Missing, ambiguous or duplicate incoming identities are not written. Reads that fail prevent writes to that category. Only changed fields are sent for an existing entry. No deletion of foreign or stale inventory is performed; the only exception is the archiving of LanLens' own memory modules on virtual machines described below. The category save response must supply an entry ID on create (see https://kb.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.category.html). No speculative retries after failed or uncertain saves.
+Each target category is read once per sync run; the in-memory snapshot is advanced after acknowledged writes. Missing, ambiguous or duplicate incoming identities are not written. Reads that fail prevent writes to that category. Only changed fields are sent for an existing entry. No deletion of foreign or stale inventory is performed; the only exceptions are the archiving of LanLens' own memory modules on virtual machines and the certificate cleanup an administrator starts, both described below. The category save response must supply an entry ID on create (see https://kb.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.category.html). No speculative retries after failed or uncertain saves.
 
 Applications use object ID plus assigned version; parallel installed versions remain distinct. Old versions are not automatically removed. OS uses object ID. Memory module identity is stored in the title using the slot or valid serial; legacy observations without identity are skipped. Linux total memory is a separate aggregate; individual Linux modules require working dmidecode and sufficient privileges. Disk identity uses serial and the existing locator matching logic. Certificates use serial or common name plus expiry, independent of the date notation i-doit returns (see below); connections use protocol and port range. Unknown categories require a title or a known singleton identity. Unresolved containers never produce raw application rows.
 
@@ -45,4 +45,17 @@ Docker/Podman JSON lines, the earlier tab-separated agent output and Kubernetes-
 
 A certificate is the same entry when the common name and the expiration date match. The date is compared as a calendar day, so `2026-07-01`, `01.07.2026` and a date returned as an object are equal. A different readable date is a renewal and gets its own entry. If i-doit returns no readable date, LanLens reuses an entry of the same name only when its description contains `Discovered by LanLens`.
 
-Earlier versions compared the raw date text and could create the same certificate on every sync. If several such copies exist and all were written by LanLens, the one with the lowest entry ID is maintained. The other copies are not changed or deleted.
+Earlier versions compared the raw date text and could create the same certificate on every sync. If several such copies exist and all were written by LanLens, the one with the lowest entry ID is maintained. A sync does not change or delete the other copies.
+
+### Clean up existing copies
+
+**Settings → CMDB → i-doit → Duplicate certificates in i-doit** (administrators only) searches all linked objects and lists the copies. The search only reads. After confirmation LanLens archives the selected copies; i-doit keeps archived entries and can restore them.
+
+- The entry with the lowest ID stays. It is the one later syncs maintain.
+- An entry is a copy only if name, expiration date, subject, issuer and SANs are equal and its description contains nothing but lines written by LanLens. Manually created entries and entries with added notes are never archived.
+- Entries without a readable expiration date are only counted, because they could be renewals.
+- Each object is read again right before archiving. Entries that no longer qualify are skipped and reported.
+- Each changed object gets an entry in the sync log with the archived entry IDs.
+- The task waits for a running sync. After three consecutive connection failures it stops and reports how many objects were not processed.
+
+API: `POST /api/idoit/certificate-copies/search` and `POST /api/idoit/certificate-copies/archive` with `{"objects": [{"object_id": 1, "entry_ids": [2, 3]}]}`. Both return HTTP 202 with a `job_id` for `GET /api/idoit/sync-jobs/{job_id}`. Integration tokens cannot use them.

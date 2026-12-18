@@ -86,3 +86,70 @@ def matching_certificates(rows: list[dict[str, Any]], data: dict[str, Any]) -> l
 
 def _written_by_lanlens(row: dict[str, Any]) -> bool:
     return LANLENS_MARKER in _plain(row.get("description"))
+
+
+# ── Superfluous copies ───────────────────────────────────────────────────────
+
+_GENERATED_LABELS = ("subject:", "issuer:", "sans:", "endpoint:", "status:", "self-signed:", "error:")
+_IDENTITY_LABELS = ("subject:", "issuer:", "sans:")
+
+
+def _description_lines(value: Any) -> list[str]:
+    text = "\n".join(_texts(value)[:1])
+    text = re.sub(r"(?i)<br\s*/?>|</(?:p|div|li)>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]*>", "", text))
+    return [line for line in (re.sub(r"\s+", " ", part).strip().lower() for part in text.splitlines()) if line]
+
+
+def _only_generated(row: dict[str, Any]) -> bool:
+    """LanLens wrote every line; nobody added a note."""
+    lines = _description_lines(row.get("description"))
+    return LANLENS_MARKER in lines and all(line == LANLENS_MARKER or line.startswith(_GENERATED_LABELS) for line in lines)
+
+
+def superfluous_copies(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Group the identical certificates LanLens wrote to one object.
+
+    The oldest entry of a group stays; it is also the one later syncs
+    maintain. A copy qualifies only if name, expiration date, subject, issuer
+    and SANs are equal and its description holds nothing but LanLens' own
+    lines. Entries without an expiration date are never compared: they could
+    be copies or renewals. Their number is returned as ``unclear``.
+    """
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    undated: dict[str, int] = {}
+    for row in rows:
+        name = _plain(row.get("common_name"))
+        if not name or not _written_by_lanlens(row):
+            continue
+        days = date_candidates(row.get("expire_date"))
+        raw = _plain(row.get("expire_date"))
+        # Placeholders such as 0000-00-00 or 01.01.1970 are no date.
+        if not days and not re.search(r"(?<!\d)20\d\d(?!\d)", raw):
+            undated[name] = undated.get(name, 0) + 1
+            continue
+        # 01/07 and 07/01 can be two days; there only the same text is equal.
+        groups.setdefault((name, next(iter(days)) if len(days) == 1 else raw), []).append(row)
+    result = []
+    for members in groups.values():
+        members.sort(key=_entry_number)
+        keep = members[0]
+        evidence = _identity(keep)
+        copies = [row for row in members[1:] if _only_generated(row) and _identity(row) == evidence]
+        if copies:
+            result.append({
+                "common_name": (_texts(keep.get("common_name")) or [""])[0],
+                "expire_date": _shown_date(keep.get("expire_date")),
+                "keep_entry_id": _entry_number(keep),
+                "copy_entry_ids": [_entry_number(row) for row in copies],
+            })
+    return {"groups": result, "unclear": sum(count for count in undated.values() if count > 1)}
+
+
+def _identity(row: dict[str, Any]) -> frozenset[str]:
+    return frozenset(line for line in _description_lines(row.get("description")) if line.startswith(_IDENTITY_LABELS))
+
+
+def _shown_date(value: Any) -> str:
+    days = date_candidates(value)
+    return days.pop().isoformat() if len(days) == 1 else (_texts(value) or [""])[0]
