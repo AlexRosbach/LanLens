@@ -39,6 +39,9 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Turn on **Patches** under Settings → Features to see patches across all devices,
   below Applications and with the same grouping, filters and drill-down: which
   patch or KB, on which devices, when and with what result.
+- The i-doit field mapping is grouped and has its own **Patches** section with
+  nine fields, including last patch, pending reboot, failed patches, KB numbers
+  and the patch list.
 - Optionally write each new patch to the logbook of the linked i-doit object
   (**Settings → CMDB → i-doit**). Entries are transferred once; when the option is first
   enabled, only the 25 most recent entries per object are transferred.
@@ -73,6 +76,15 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   marked as not queue-capable. New agents also work with older LanLens servers.
 - The database migration adds the table `agent_report_slots`, the column
   `segments.agent_report_limit` and five columns in `windows_agents`.
+
+### Added: Complete data via the REST API
+
+- `GET /api/inventory/export` returns complete device records in pages,
+  including software, patches, agent and all Deep Scan findings.
+- Integration tokens can also read agents, scan nodes, auto-scan rules, plugins
+  and the i-doit/CMDB logs. Credentials and administration stay excluded.
+- Lists that were cut off at a limit accept `offset` and state the total in the
+  `X-Total-Count` header.
 
 ### Fixed: Wrong or invented values in i-doit
 

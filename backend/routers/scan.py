@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -9,6 +11,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Device, Notification, ScanRun, User
 from ..schemas import MessageResponse, ScanInventoryStats, ScanRunResponse, ScanStatusResponse
+from ..services.pagination import paged
 from ..services.scanner import is_scan_running, run_scan
 
 router = APIRouter(prefix="/api/scan", tags=["scan"])
@@ -107,8 +110,11 @@ def get_scan_status(
 
 @router.get("/history", response_model=list[ScanRunResponse])
 def get_scan_history(
+    limit: Annotated[int, Query(ge=1, le=500)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    runs = db.query(ScanRun).order_by(ScanRun.started_at.desc()).limit(20).all()
+    runs = paged(db.query(ScanRun).order_by(ScanRun.started_at.desc(), ScanRun.id.desc()), response, offset, limit)
     return [_scan_run_response(run) for run in runs]

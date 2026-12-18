@@ -33,7 +33,10 @@ READ_ROUTES = (
     "/api/devices/{device_id}/services", "/api/devices/{device_id}/services/{service_id}",
     "/api/segments", "/api/inventory/applications", "/api/inventory/patches", "/api/inventory/topology",
     "/api/inventory/changes", "/api/inventory/changes/export",
-    "/api/inventory/report", "/api/ignore-rules", "/api/cmdb/devices",
+    "/api/inventory/report", "/api/inventory/export", "/api/ignore-rules", "/api/cmdb/devices",
+    "/api/agents/overview", "/api/auto-scan-rules", "/api/auto-scan-rules/{rule_id}",
+    "/api/devices/{device_id}/deep-scan/config", "/api/scan-nodes", "/api/plugins",
+    "/api/idoit/export/preview", "/api/idoit/logs", "/api/cmdb/logs", "/api/snmp/custom-queries",
     "/api/dashboards", "/api/dashboards/fields", "/api/dashboards/queries",
     "/api/dashboards/{dashboard_id}", "/api/dashboards/{dashboard_id}/preview",
     "/api/vsphere/inventory", "/api/vsphere/discover/status",
@@ -142,11 +145,11 @@ def route_features(path: str) -> list[str]:
         return ["advanced_view_enabled"] + (["show_vsphere"] if path in {"/api/vsphere/discover", "/api/vsphere/discover/start"} else [])
     if path.startswith("/api/dhcp-monitor/"):
         return ["advanced_view_enabled", "show_dhcp_monitor_nav"]
-    if path == "/api/cmdb/devices":
+    if path in {"/api/cmdb/devices", "/api/cmdb/logs"} or path.startswith("/api/idoit/"):
         return ["advanced_view_enabled", "show_cmdb_integrations"]
     if path.startswith("/api/dns-names/"):
         return ["dns_names_enabled"] + (["axfr_dns_enabled"] if path.endswith("/sync") else [])
-    if path.startswith("/api/snmp/"):
+    if path.startswith("/api/snmp/") or path == "/api/scan-nodes":
         return ["advanced_view_enabled"]
     if path.startswith("/api/dashboards"):
         return ["advanced_view_enabled", "show_custom_dashboards"]
@@ -154,6 +157,8 @@ def route_features(path: str) -> list[str]:
         return ["advanced_view_enabled", "show_applications_nav"]
     if path == "/api/inventory/patches":
         return ["advanced_view_enabled", "show_patches_nav"]
+    if path == "/api/plugins":
+        return ["advanced_view_enabled", "show_plugin_api"]
     if path.startswith("/api/passive-discovery/") or path.endswith("/passive-discovery"):
         return ["advanced_view_enabled", "show_plugin_api", "show_passive_discovery"]
     if "/services" in path:

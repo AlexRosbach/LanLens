@@ -101,7 +101,7 @@ with SessionLocal() as db:
         db.merge(Setting(key=key, value="true"))
     db.commit()
 for path in ("/api/devices?search=scan&sort=hostname", "/api/inventory/applications?group_by=device", "/api/inventory/applications?group_by=application&search=package",
-             "/api/inventory/patches?group_by=device", "/api/inventory/patches?search=kb&days=90"):
+             "/api/inventory/patches?group_by=device", "/api/inventory/patches?search=kb&days=90", "/api/inventory/export?limit=50"):
     response = client.get(path)
     assert response.status_code == 200, f"{path}: {response.status_code}"
 print(f"PASS: {checked} pages, {database['type']} {database['version']}")

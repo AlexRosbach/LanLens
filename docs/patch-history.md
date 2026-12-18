@@ -111,8 +111,14 @@ mapping to fields of a custom category:
 
 | LanLens field | Content | Suitable i-doit field |
 |---|---|---|
-| `patch_summary` – *Patch status (summary)* | Last patch, number of patches in 30/90 days, failed entries, reboot status, the 10 latest entries | Text area |
 | `last_patch_at` – *Last patch date* | `YYYY-MM-DD` | Date |
+| `patch_last_title` – *Last patch (title)* | Title of the latest installed patch | Text |
+| `patch_reboot_required` – *Reboot required* | `yes` or `no`; empty if the system does not report it | Text |
+| `patch_failed_count` – *Failed patches* | Failed or aborted installations in the stored history | Text |
+| `patch_count_30d`, `patch_count_90d` – *Patches in 30/90 days* | Number | Text |
+| `patch_kb_numbers` – *Installed KB numbers* | `KB5031364, KB5030219, …` (Windows) | Text area |
+| `patch_list` – *Patch list* | The latest 50 patches with date and packages | Text area |
+| `patch_summary` – *Patch status (summary)* | Last patch, number of patches in 30/90 days, failed entries, reboot status, the 10 latest entries | Text area |
 
 Example: create the custom category *Patch status* in i-doit
 (**Administration → Data structure → Custom categories**), assign it to the

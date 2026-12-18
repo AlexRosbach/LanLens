@@ -95,45 +95,64 @@ type NotificationRuleKey =
   | 'webhook_notify_idoit_incomplete'
   | 'smtp_notify_idoit_incomplete'
 
-const IDOIT_MAPPING_FIELDS = [
-  { key: 'hostname', labelKey: 'idoit_field_hostname', placeholder: 'C__CATG__IP.hostname' },
-  { key: 'ip_address', labelKey: 'idoit_field_ip_address', placeholder: 'C__CATG__IP.ipv4_address' },
-  { key: 'mac_address', labelKey: 'idoit_field_mac_address', placeholder: 'C__CATG__NETWORK_PORT.mac' },
-  { key: 'vendor', labelKey: 'idoit_field_vendor', placeholder: 'C__CATG__MODEL.manufacturer' },
-  { key: 'asset_tag', labelKey: 'idoit_field_asset_tag', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
-  { key: 'cmdb_id', labelKey: 'idoit_field_cmdb_id', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
-  { key: 'purpose', labelKey: 'idoit_field_purpose', placeholder: '' },
-  { key: 'notes', labelKey: 'idoit_field_notes', placeholder: '' },
-  { key: 'os_info', labelKey: 'idoit_field_os_info', placeholder: '', automaticLabelKey: 'idoit_os_object_assignment' },
-  { key: 'cpu', labelKey: 'idoit_field_cpu', placeholder: 'C__CATG__CPU.title' },
-  { key: 'model', labelKey: 'idoit_field_model', placeholder: 'C__CATG__MODEL.title' },
-  { key: 'serial', labelKey: 'idoit_field_serial', placeholder: 'C__CATG__MODEL.serial' },
-  { key: 'memory', labelKey: 'idoit_field_memory', placeholder: 'C__CATG__MEMORY.title' },
-  { key: 'disks', labelKey: 'idoit_field_disks', placeholder: 'C__CATG__DRIVE.title' },
-  { key: 'open_ports', labelKey: 'idoit_field_open_ports', placeholder: '' },
-  { key: 'services', labelKey: 'idoit_field_services', placeholder: '' },
-  { key: 'mdns_discovery', labelKey: 'idoit_field_mdns_discovery', placeholder: '' },
-  { key: 'upnp_discovery', labelKey: 'idoit_field_upnp_discovery', placeholder: '' },
-  { key: 'passive_discovery', labelKey: 'idoit_field_passive_discovery', placeholder: '' },
-  { key: 'tls_certificates', labelKey: 'idoit_field_tls_certificates', placeholder: '' },
-  { key: 'containers', labelKey: 'idoit_field_containers', placeholder: '' },
-  { key: 'hypervisor', labelKey: 'idoit_field_hypervisor', placeholder: '' },
-  { key: 'licenses', labelKey: 'idoit_field_licenses', placeholder: '' },
-  { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
-  { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
-  { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
-  { key: 'patch_summary', labelKey: 'idoit_field_patch_summary', placeholder: '' },
-  { key: 'last_patch_at', labelKey: 'idoit_field_last_patch_at', placeholder: '' },
-  { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
-  { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
-  { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
-  { key: 'vsphere_host', labelKey: 'vsphere_host', placeholder: '' },
-  { key: 'vsphere_cluster', labelKey: 'vsphere_cluster', placeholder: '' },
-  { key: 'vsphere_datacenter', labelKey: 'vsphere_datacenter', placeholder: '' },
-  { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
-  { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
-  { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
-  { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
+const IDOIT_MAPPING_GROUPS = [
+  { key: 'general', labelKey: 'idoit_mapping_group_general', fields: [
+    { key: 'hostname', labelKey: 'idoit_field_hostname', placeholder: 'C__CATG__IP.hostname' },
+    { key: 'asset_tag', labelKey: 'idoit_field_asset_tag', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
+    { key: 'cmdb_id', labelKey: 'idoit_field_cmdb_id', placeholder: 'C__CATG__ACCOUNTING.inventory_no' },
+    { key: 'purpose', labelKey: 'idoit_field_purpose', placeholder: '' },
+    { key: 'notes', labelKey: 'idoit_field_notes', placeholder: '' },
+  ] },
+  { key: 'hardware', labelKey: 'idoit_mapping_group_hardware', fields: [
+    { key: 'vendor', labelKey: 'idoit_field_vendor', placeholder: 'C__CATG__MODEL.manufacturer' },
+    { key: 'model', labelKey: 'idoit_field_model', placeholder: 'C__CATG__MODEL.title' },
+    { key: 'serial', labelKey: 'idoit_field_serial', placeholder: 'C__CATG__MODEL.serial' },
+    { key: 'cpu', labelKey: 'idoit_field_cpu', placeholder: 'C__CATG__CPU.title' },
+    { key: 'memory', labelKey: 'idoit_field_memory', placeholder: 'C__CATG__MEMORY.title' },
+    { key: 'disks', labelKey: 'idoit_field_disks', placeholder: 'C__CATG__DRIVE.title' },
+    { key: 'hardware_summary', labelKey: 'idoit_field_hardware_summary', placeholder: '' },
+  ] },
+  { key: 'software', labelKey: 'idoit_mapping_group_software', fields: [
+    { key: 'os_info', labelKey: 'idoit_field_os_info', placeholder: '', automaticLabelKey: 'idoit_os_object_assignment' },
+    { key: 'containers', labelKey: 'idoit_field_containers', placeholder: '' },
+    { key: 'hypervisor', labelKey: 'idoit_field_hypervisor', placeholder: '' },
+    { key: 'licenses', labelKey: 'idoit_field_licenses', placeholder: '' },
+  ] },
+  { key: 'patches', labelKey: 'idoit_mapping_group_patches', fields: [
+    { key: 'last_patch_at', labelKey: 'idoit_field_last_patch_at', placeholder: '' },
+    { key: 'patch_last_title', labelKey: 'idoit_field_patch_last_title', placeholder: '' },
+    { key: 'patch_reboot_required', labelKey: 'idoit_field_patch_reboot_required', placeholder: '' },
+    { key: 'patch_failed_count', labelKey: 'idoit_field_patch_failed_count', placeholder: '' },
+    { key: 'patch_count_30d', labelKey: 'idoit_field_patch_count_30d', placeholder: '' },
+    { key: 'patch_count_90d', labelKey: 'idoit_field_patch_count_90d', placeholder: '' },
+    { key: 'patch_kb_numbers', labelKey: 'idoit_field_patch_kb_numbers', placeholder: '' },
+    { key: 'patch_list', labelKey: 'idoit_field_patch_list', placeholder: '' },
+    { key: 'patch_summary', labelKey: 'idoit_field_patch_summary', placeholder: '' },
+  ] },
+  { key: 'network', labelKey: 'idoit_mapping_group_network', fields: [
+    { key: 'ip_address', labelKey: 'idoit_field_ip_address', placeholder: 'C__CATG__IP.ipv4_address' },
+    { key: 'mac_address', labelKey: 'idoit_field_mac_address', placeholder: 'C__CATG__NETWORK_PORT.mac' },
+    { key: 'open_ports', labelKey: 'idoit_field_open_ports', placeholder: '' },
+    { key: 'services', labelKey: 'idoit_field_services', placeholder: '' },
+    { key: 'tls_certificates', labelKey: 'idoit_field_tls_certificates', placeholder: '' },
+    { key: 'mdns_discovery', labelKey: 'idoit_field_mdns_discovery', placeholder: '' },
+    { key: 'upnp_discovery', labelKey: 'idoit_field_upnp_discovery', placeholder: '' },
+    { key: 'passive_discovery', labelKey: 'idoit_field_passive_discovery', placeholder: '' },
+    { key: 'relationships', labelKey: 'idoit_field_relationships', placeholder: '' },
+    { key: 'lanlens_inventory', labelKey: 'idoit_field_lanlens_inventory', placeholder: '' },
+  ] },
+  { key: 'vmware', labelKey: 'idoit_mapping_group_vmware', fields: [
+    { key: 'vsphere_instance_uuid', labelKey: 'vsphere_instance_uuid', placeholder: '' },
+    { key: 'vsphere_bios_uuid', labelKey: 'vsphere_bios_uuid', placeholder: '' },
+    { key: 'vsphere_vcenter_uuid', labelKey: 'vsphere_vcenter_uuid', placeholder: '' },
+    { key: 'vsphere_host', labelKey: 'vsphere_host', placeholder: '' },
+    { key: 'vsphere_cluster', labelKey: 'vsphere_cluster', placeholder: '' },
+    { key: 'vsphere_datacenter', labelKey: 'vsphere_datacenter', placeholder: '' },
+    { key: 'vsphere_power_state', labelKey: 'vsphere_state', placeholder: '' },
+    { key: 'vsphere_disk_uuids', labelKey: 'vsphere_disk_uuids', placeholder: '' },
+    { key: 'vsphere_disk_inventory', labelKey: 'vsphere_disks', placeholder: '' },
+    { key: 'vsphere_tags', labelKey: 'vsphere_tags', placeholder: '' },
+  ] },
 ] as const
 
 const IDOIT_EXPORT_EDIT_FIELDS = [
@@ -3875,24 +3894,33 @@ export default function Settings() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border">
-                            {IDOIT_MAPPING_FIELDS.map((field) => (
-                              <tr key={field.key}>
-                                <td className="px-3 py-2 text-text-muted whitespace-nowrap">{t(field.labelKey)}</td>
-                                <td className="px-3 py-2 min-w-80">
-                                  {'automaticLabelKey' in field ? (
-                                    <div className="rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-text-subtle">
-                                      {t(field.automaticLabelKey)}
-                                    </div>
-                                  ) : (
-                                    <Input
-                                      value={idoitMappingState.mapping?.fields?.[field.key] || ''}
-                                      onChange={(e) => updateIdoitFieldMapping(field.key, e.target.value)}
-                                      placeholder={field.placeholder}
-                                    />
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            {IDOIT_MAPPING_GROUPS.flatMap((group) => [
+                              <tr key={group.key} className="bg-surface2/60">
+                                <th scope="colgroup" colSpan={2} className="px-3 py-2 text-left font-semibold text-text-base">
+                                  {t(group.labelKey)}
+                                  {group.key === 'patches' && <p className="mt-1 max-w-3xl text-xs font-normal text-text-subtle">{t('idoit_mapping_patches_hint')}</p>}
+                                </th>
+                              </tr>,
+                              ...group.fields.map((field) => (
+                                <tr key={field.key}>
+                                  <td className="px-3 py-2 text-text-muted whitespace-nowrap">{t(field.labelKey)}</td>
+                                  <td className="px-3 py-2 min-w-80">
+                                    {'automaticLabelKey' in field ? (
+                                      <div className="rounded-lg border border-border bg-surface2 px-3 py-2 text-sm text-text-subtle">
+                                        {t(field.automaticLabelKey)}
+                                      </div>
+                                    ) : (
+                                      <Input
+                                        aria-label={t(field.labelKey)}
+                                        value={idoitMappingState.mapping?.fields?.[field.key] || ''}
+                                        onChange={(e) => updateIdoitFieldMapping(field.key, e.target.value)}
+                                        placeholder={field.placeholder}
+                                      />
+                                    )}
+                                  </td>
+                                </tr>
+                              )),
+                            ])}
                           </tbody>
                         </table>
                       </div>

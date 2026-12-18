@@ -39,10 +39,10 @@ from .vsphere import IDOIT_VSPHERE_FIELDS, idoit_vsphere_values, writeback_idoit
 from .hardware_inventory import hardware_summary
 from .software_inventory import parse_software
 from .patch_history import (
+    IDOIT_PATCH_FIELDS,
     PATCH_FINDING_KEY,
     PATCH_FINDING_TYPE,
-    last_patch_date,
-    patch_summary_text,
+    idoit_patch_values,
     pending_logbook_entries,
 )
 from ..version import BUILD_COMMIT
@@ -132,8 +132,7 @@ DEFAULT_MAPPING = {
         # Patch history (Linux apt/rpm, Windows Update). Unmapped by default;
         # map to e.g. a custom category text/date field. The per-patch history
         # goes to the i-doit logbook via idoit_patch_logbook_enabled instead.
-        "patch_summary": "",
-        "last_patch_at": ""
+        **dict.fromkeys(IDOIT_PATCH_FIELDS, ""),
     },
 }
 
@@ -429,9 +428,7 @@ def _allowed_device_mapping_fields() -> set[str]:
         "licenses",
         "relationships",
         "lanlens_inventory",
-        "patch_summary",
-        "last_patch_at",
-    } | IDOIT_VSPHERE_FIELDS
+    } | set(IDOIT_PATCH_FIELDS) | IDOIT_VSPHERE_FIELDS
 
 
 def validate_mapping(
@@ -2048,8 +2045,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "relationships": _relationships_summary(db, device),
         "lanlens_inventory": _lanlens_inventory_summary(device, findings, db),
         "hardware_summary": hardware_summary(hw, vmware) if vmware else _hardware_summary(hw),
-        "patch_summary": patch_summary_text(patch_history) if patch_history is not None else None,
-        "last_patch_at": last_patch_date(patch_history) if patch_history is not None else None,
+        **idoit_patch_values(patch_history),
     }
     if IDOIT_VSPHERE_FIELDS.intersection(_mapping_fields(config)):
         source.update(idoit_vsphere_values(db, device))

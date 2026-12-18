@@ -375,6 +375,12 @@ def patch_entries(value: Any) -> list[dict[str, Any]]:
     return list(normalized["entries"]) if normalized else []
 
 
+IDOIT_PATCH_FIELDS = (
+    "patch_summary", "last_patch_at", "patch_last_title", "patch_count_30d", "patch_count_90d",
+    "patch_failed_count", "patch_reboot_required", "patch_kb_numbers", "patch_list",
+)
+
+
 # ── Summaries (UI, timeline, i-doit) ─────────────────────────────────────────
 
 def _entry_moment(entry: dict[str, Any]) -> Optional[datetime]:
@@ -460,6 +466,43 @@ def last_patch_date(value: Any) -> Optional[str]:
     if not summary or not summary["last_patch_at"]:
         return None
     return str(summary["last_patch_at"])[:10]
+
+
+def idoit_patch_values(value: Any, now: Optional[datetime] = None) -> dict[str, Optional[str]]:
+    """Mapping sources for i-doit. Without a patch history every value is None."""
+    summary = summarize_patch_history(value, now) if value is not None else None
+    if summary is None:
+        return dict.fromkeys(IDOIT_PATCH_FIELDS)
+    patches = [entry for entry in patch_entries(value) if is_patch(entry)]
+    kbs = list(dict.fromkeys(str(entry["kb"]) for entry in patches if entry.get("kb")))
+    lines = []
+    for entry in patches[:50]:
+        detail = _package_preview(entry, limit=100)
+        lines.append(f"{_display_time(entry.get('installed_at'))} · {entry.get('title')}" + (f" · {detail}" if detail else ""))
+    reboot = summary["reboot_required"]
+    return {
+        "patch_summary": patch_summary_text(value, now=now),
+        "last_patch_at": last_patch_date(value),
+        "patch_last_title": summary["last_patch_title"],
+        "patch_count_30d": str(summary["patches_30d"]),
+        "patch_count_90d": str(summary["patches_90d"]),
+        "patch_failed_count": str(summary["failed"]),
+        "patch_reboot_required": None if reboot is None else "yes" if reboot else "no",
+        "patch_kb_numbers": ", ".join(kbs) or None,
+        "patch_list": _whole_lines(lines, 8000) or None,
+    }
+
+
+def _whole_lines(lines: list[str], limit: int) -> str:
+    """Join complete lines only; a truncated entry would state something false."""
+    result: list[str] = []
+    size = 0
+    for line in lines:
+        size += len(line) + 1
+        if size > limit:
+            break
+        result.append(line)
+    return "\n".join(result)
 
 
 # ── i-doit logbook planning ──────────────────────────────────────────────────

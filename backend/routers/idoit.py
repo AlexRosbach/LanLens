@@ -1,7 +1,7 @@
 import asyncio
 import json
 from uuid import uuid4
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..auth.dependencies import get_current_user
 from ..database import get_db, SessionLocal
 from ..models import Device, IdoitSyncLog, User
+from ..services.pagination import paged
 from ..services.idoit import (
     IdoitConfig,
     idoit_sync_lock,
@@ -299,7 +300,8 @@ def test_mapping(db: Session = Depends(get_db), _: User = Depends(get_current_us
 def preview_export(
     registered_only: bool = Query(True),
     include_offline: bool = Query(True),
-    limit: int = Query(250, ge=1, le=1000),
+    limit: Annotated[int, Query(ge=1, le=1000)] = 250,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -312,7 +314,7 @@ def preview_export(
         query = query.filter(Device.is_registered == True)  # noqa: E712
     if not include_offline:
         query = query.filter(Device.is_online == True)  # noqa: E712
-    devices = query.order_by(Device.label.asc(), Device.hostname.asc(), Device.id.asc()).limit(limit).all()
+    devices = query.order_by(Device.label.asc(), Device.hostname.asc(), Device.id.asc()).offset(offset).limit(limit).all()
     rows = build_export_rows(db, devices, get_config(db))
     return {
         "rows": rows,
@@ -564,15 +566,13 @@ def _read_log_details(raw: Optional[str]) -> dict[str, Any]:
 
 
 @router.get("/logs")
-def list_logs(limit: int = 50, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_logs(limit: int = 50, offset: Annotated[int, Query(ge=0)] = 0, response: Response = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     _require_idoit_enabled(db)
-    rows = (
+    rows = paged(
         db.query(IdoitSyncLog, Device)
         .outerjoin(Device, IdoitSyncLog.device_id == Device.id)
-        .order_by(IdoitSyncLog.created_at.desc())
-        .limit(min(max(limit, 1), 200))
-        .all()
-    )
+        .order_by(IdoitSyncLog.created_at.desc(), IdoitSyncLog.id.desc()),
+        response, offset, min(max(limit, 1), 200))
     return [
         {
             "id": row.id,

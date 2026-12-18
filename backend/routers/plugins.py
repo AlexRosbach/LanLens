@@ -1,6 +1,8 @@
 import threading
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -15,6 +17,7 @@ from ..schemas import (
     PluginManifestResponse,
     PluginToggleRequest,
 )
+from ..services.pagination import paged
 from ..services.passive_discovery import (
     capture_passive_discovery,
     capture_passive_discovery_report,
@@ -75,7 +78,10 @@ def set_plugin_enabled(
 @passive_router.get("/observations", response_model=list[PassiveDiscoveryObservationResponse])
 def list_passive_observations(
     protocol: str | None = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    raw: bool = False,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -83,8 +89,12 @@ def list_passive_observations(
     query = db.query(PassiveDiscoveryObservation)
     if protocol:
         query = query.filter(PassiveDiscoveryObservation.protocol == protocol)
-    rows = query.order_by(PassiveDiscoveryObservation.observed_at.desc()).limit(min(limit * 5, 1000)).all()
-    observations = deduplicate_observations(rows, limit)
+    query = query.order_by(PassiveDiscoveryObservation.observed_at.desc(), PassiveDiscoveryObservation.id.desc())
+    if raw:
+        # Every stored observation, for complete exports.
+        observations = paged(query, response, offset, limit)
+    else:
+        observations = deduplicate_observations(query.limit(min(limit * 5, 1000)).all(), limit)
     linked_devices = linked_devices_for_observations(db, observations)
     return [observation_to_response(row, linked_device=linked_devices.get(row.id)) for row in observations]
 

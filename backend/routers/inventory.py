@@ -3,7 +3,7 @@ import csv
 import io
 import json
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -23,6 +23,7 @@ from ..schemas import (
     TopologyNode,
     TopologyResponse,
 )
+from ..services.pagination import TOTAL_HEADER, paged
 from ..services.patch_inventory import list_patch_inventory
 from ..services.software_inventory import list_software_inventory
 from ..services.text_repair import repair_text
@@ -440,17 +441,14 @@ def list_network_changes(
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
     search: Optional[str] = Query(None, max_length=120),
-    limit: int = Query(100, ge=1, le=500),
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     query = _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
-    rows = (
-        query
-        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
-        .limit(limit)
-        .all()
-    )
+    rows = paged(query.order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()), response, offset, limit)
     return [_change_event_response(event, device) for event, device in rows]
 
 
@@ -463,16 +461,17 @@ def export_network_changes(
     source: Optional[str] = Query(None, max_length=64),
     since_hours: Optional[int] = Query(None, ge=1, le=24 * 90),
     search: Optional[str] = Query(None, max_length=120),
-    limit: int = Query(1000, ge=1, le=5000),
+    limit: Annotated[int, Query(ge=1, le=5000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    rows = (
+    counted = Response()
+    rows = paged(
         _network_changes_query(db, event_type, change_category, device_id, source, since_hours, search)
-        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
-        .limit(limit)
-        .all()
-    )
+        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()),
+        counted, offset, limit)
+    total = counted.headers[TOTAL_HEADER]
     export_rows = [_network_change_export_row(event, device) for event, device in rows]
 
     if format == "json":
@@ -491,7 +490,7 @@ def export_network_changes(
             },
             "changes": export_rows,
         }
-        return Response(json.dumps(payload, indent=2, default=str), media_type="application/json", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.json"})
+        return Response(json.dumps(payload, indent=2, default=str), media_type="application/json", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.json", TOTAL_HEADER: total})
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -527,7 +526,7 @@ def export_network_changes(
             row["source"],
             row["message"],
         ]])
-    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.csv"})
+    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=lanlens-network-change-audit.csv", TOTAL_HEADER: total})
 
 
 @router.get("/report")

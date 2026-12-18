@@ -16,7 +16,11 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 
 | Method | Path | Managed-token permission | Success response |
 |---|---|---|---|
+| GET | `/api/agents/overview` | `inventory:read` | `AgentOverview` |
+| GET | `/api/auto-scan-rules` | `inventory:read` | `List[AutoScanRuleResponse]` |
+| GET | `/api/auto-scan-rules/{rule_id}` | `inventory:read` | `AutoScanRuleResponse` |
 | GET | `/api/cmdb/devices` | `inventory:read` | `CmdbDeviceExport` |
+| GET | `/api/cmdb/logs` | `inventory:read` | `list[CmdbLog]` |
 | GET | `/api/dashboards` | `inventory:read` | `list[CustomDashboardResponse]` |
 | GET | `/api/dashboards/fields` | `inventory:read` | `DashboardFieldCatalog` |
 | GET | `/api/dashboards/queries` | `inventory:read` | `list[SavedDeviceQueryResponse]` |
@@ -29,6 +33,7 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/devices/new` | `inventory:read` | `DeviceListResponse` |
 | GET | `/api/devices/{device_id}` | `inventory:read` | `DeviceResponse` |
 | GET | `/api/devices/{device_id}/deep-scan/agent-status` | `inventory:read` | `AgentStatus \| null` |
+| GET | `/api/devices/{device_id}/deep-scan/config` | `inventory:read` | `DeepScanConfigResponse` |
 | GET | `/api/devices/{device_id}/deep-scan/findings` | `inventory:read` | `List[DeepScanFindingResponse]` |
 | GET | `/api/devices/{device_id}/deep-scan/relationships` | `inventory:read` | `List[DeviceHostRelationshipResponse]` |
 | POST | `/api/devices/{device_id}/deep-scan/run` | `scans:trigger` | `MessageResponse` |
@@ -55,11 +60,14 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/dns-names/devices/{device_id}` | `inventory:read` | `list[DeviceDnsNameResponse]` |
 | POST | `/api/dns-names/sync` | `scans:trigger` | `DnsSyncResult` |
 | GET | `/api/health` | `Public` | `Health` |
+| GET | `/api/idoit/export/preview` | `inventory:read` | `IdoitExportPreview` |
+| GET | `/api/idoit/logs` | `inventory:read` | `list[IdoitLog]` |
 | GET | `/api/ignore-rules` | `inventory:read` | `list[DeviceIgnoreRuleResponse]` |
 | GET | `/api/integrations/capabilities` | `Authenticated token` | `IntegrationCapabilities` |
 | GET | `/api/inventory/applications` | `inventory:read` | `ApplicationsResult` |
 | GET | `/api/inventory/changes` | `inventory:read` | `list[NetworkChangeEventResponse]` |
 | GET | `/api/inventory/changes/export` | `inventory:read` | `NetworkChangeExport` |
+| GET | `/api/inventory/export` | `inventory:read` | `InventoryExport` |
 | GET | `/api/inventory/patches` | `inventory:read` | `PatchesResult` |
 | GET | `/api/inventory/report` | `inventory:read` | `InventoryReport \| Markdown \| CSV` |
 | GET | `/api/inventory/topology` | `inventory:read` | `TopologyResponse` |
@@ -69,12 +77,15 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/passive-discovery/ha-groups` | `inventory:read` | `list[PassiveDiscoveryHaGroupResponse]` |
 | GET | `/api/passive-discovery/observations` | `inventory:read` | `list[PassiveDiscoveryObservationResponse]` |
 | GET | `/api/passive-discovery/status` | `inventory:read` | `PassiveDiscoveryStatusResponse` |
+| GET | `/api/plugins` | `inventory:read` | `list[PluginManifestResponse]` |
+| GET | `/api/scan-nodes` | `inventory:read` | `list[ScanNode]` |
 | GET | `/api/scan/history` | `inventory:read` | `list[ScanRunResponse]` |
 | POST | `/api/scan/start` | `scans:trigger` | `MessageResponse` |
 | GET | `/api/scan/status` | `inventory:read` | `ScanStatusResponse` |
 | GET | `/api/segments` | `inventory:read` | `List[SegmentResponse]` |
 | GET | `/api/services` | `inventory:read` | `list[GlobalService]` |
 | GET | `/api/services/groups` | `inventory:read` | `List[ServiceGroupResponse]` |
+| GET | `/api/snmp/custom-queries` | `inventory:read` | `list[SnmpCustomQuery]` |
 | GET | `/api/snmp/custom-results` | `inventory:read` | `list[SnmpCustomResult]` |
 | GET | `/api/snmp/devices/{device_id}/identity` | `inventory:read` | `SnmpIdentity` |
 | GET | `/api/snmp/devices/{device_id}/ports` | `inventory:read` | `SnmpPortVisualization` |
@@ -91,6 +102,21 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 ## Parameters and requests
 
 Every `{...}` placeholder is a required path parameter. Query parameters below are optional unless marked required. Omit an optional value to use its default; `None` means no filter. `ge`/`le` are inclusive bounds and `max_length` bounds strings. No endpoint in this catalog accepts credentials in query parameters.
+
+### Added in 1.7.1
+
+Parameters and response schemas of these calls are part of `GET /api/integrations/capabilities`.
+
+| Call | Parameters | Content |
+|---|---|---|
+| `/api/inventory/export` | `include`, `device_id`, `changed_since`, `limit` (1–50), `offset` | `items` with all sections per device, `total`, `next_offset`, `disabled_sections`. See [Complete data export](rest-api.md#complete-data-export). |
+| `/api/agents/overview` | `view`, `search`, `platform`, `segment_id`, `limit` (1–500), `offset` | Installed agents with schedule, last report, version and update state, plus queue and limits. |
+| `/api/devices/{device_id}/deep-scan/config`, `/api/auto-scan-rules`, `/api/auto-scan-rules/{rule_id}` | – | Scan configuration. Credentials appear only as an ID. |
+| `/api/scan-nodes`, `/api/plugins`, `/api/snmp/custom-queries` | – | Scan nodes without token, plugins, SNMP queries. |
+| `/api/idoit/export/preview` | `registered_only`, `include_offline`, `limit`, `offset` | Values LanLens would transfer to i-doit. |
+| `/api/idoit/logs`, `/api/cmdb/logs` | `limit` (1–200), `offset` | Synchronization results. |
+
+Lists returned as an array accept `limit` and `offset` and state the number of matching rows in the `X-Total-Count` header.
 
 ### GET `/api/cmdb/devices`
 

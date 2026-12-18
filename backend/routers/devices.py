@@ -4,10 +4,10 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import List, Optional, Set
+from typing import Annotated, List, Optional, Set
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -41,6 +41,7 @@ from ..schemas import (
     PortScanResponse,
     SinglePortScanRequest,
 )
+from ..services.pagination import paged
 from ..services.idoit import build_object_url, get_config as get_idoit_config, get_or_create_state
 from ..services.mac_vendor import lookup_vendor, normalize_mac
 from ..services.port_scanner import normalize_port_spec, scan_ports_async, scan_single_port_async
@@ -1026,6 +1027,8 @@ def get_device_ip_history(
 def get_device_ping_history(
     device_id: int,
     limit: int = 120,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -1037,13 +1040,11 @@ def get_device_ping_history(
         raise HTTPException(status_code=404, detail="Device not found")
 
     limit = max(1, min(limit, 500))
-    return (
+    return paged(
         db.query(DevicePingSample)
         .filter(DevicePingSample.device_id == device_id)
-        .order_by(DevicePingSample.checked_at.desc())
-        .limit(limit)
-        .all()
-    )
+        .order_by(DevicePingSample.checked_at.desc(), DevicePingSample.id.desc()),
+        response, offset, limit)
 
 
 @router.get("/{device_id}/passive-discovery", response_model=List[PassiveDiscoveryObservationResponse])
@@ -1089,19 +1090,19 @@ def get_device_passive_discovery(
 def get_device_timeline(
     device_id: int,
     limit: int = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     device = db.query(Device).filter(Device.id == device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
-    return (
+    return paged(
         db.query(DeviceChangeEvent)
         .filter(DeviceChangeEvent.device_id == device_id)
-        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc())
-        .limit(min(max(limit, 1), 500))
-        .all()
-    )
+        .order_by(DeviceChangeEvent.created_at.desc(), DeviceChangeEvent.id.desc()),
+        response, offset, min(max(limit, 1), 500))
 
 
 @router.put("/{device_id}/maintenance", response_model=DeviceResponse)
@@ -1689,16 +1690,17 @@ async def _do_single_port_scan(device_id: int, ip: str, port: int) -> None:
 @router.get("/{device_id}/ports", response_model=List[PortScanResponse])
 def get_device_ports(
     device_id: int,
+    limit: Annotated[int, Query(ge=1, le=100)] = 5,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    scans = (
+    scans = paged(
         db.query(PortScan)
         .filter(PortScan.device_id == device_id)
-        .order_by(PortScan.scanned_at.desc())
-        .limit(5)
-        .all()
-    )
+        .order_by(PortScan.scanned_at.desc(), PortScan.id.desc()),
+        response, offset, limit)
     return [
         PortScanResponse(
             id=s.id,

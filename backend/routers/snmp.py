@@ -1,8 +1,8 @@
 from datetime import datetime
 import re
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from ..auth.dependencies import get_current_user
 from ..database import get_db
 from ..models import Device, SnmpCustomQuery, SnmpCustomResult, SnmpInterface, SnmpMacTableEntry, SnmpProfile, SnmpSwitch, User
 from ..schemas import MessageResponse
+from ..services.pagination import paged
 from ..services.settings_helpers import is_advanced_view_enabled
 from ..services.snmp import detect_vendor, identity_for_device, poll_custom_queries, poll_switch
 
@@ -415,6 +416,8 @@ def list_custom_results(
     switch_id: Optional[int] = None,
     device_id: Optional[int] = None,
     limit: int = 200,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -430,7 +433,7 @@ def list_custom_results(
         query = query.filter(SnmpCustomResult.switch_id == switch_id)
     if device_id is not None:
         query = query.filter(SnmpCustomResult.device_id == device_id)
-    rows = query.order_by(SnmpCustomResult.polled_at.desc()).limit(limit).all()
+    rows = paged(query.order_by(SnmpCustomResult.polled_at.desc(), SnmpCustomResult.id.desc()), response, offset, limit)
     return [_custom_result_response(row, custom_query, switch, device) for row, custom_query, switch, device in rows]
 
 
@@ -605,9 +608,15 @@ def get_device_switch_ports(device_id: int, db: Session = Depends(get_db), _: Us
 
 
 @router.get("/topology/endpoints")
-def list_snmp_endpoints(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_snmp_endpoints(
+    limit: Annotated[int, Query(ge=1, le=5000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
     _require_snmp_enabled(db)
-    rows = (
+    rows = paged(
         db.query(SnmpMacTableEntry, SnmpSwitch, SnmpInterface, Device)
         .join(SnmpSwitch, SnmpMacTableEntry.switch_id == SnmpSwitch.id)
         .outerjoin(
@@ -616,10 +625,8 @@ def list_snmp_endpoints(db: Session = Depends(get_db), _: User = Depends(get_cur
             & (SnmpMacTableEntry.if_index == SnmpInterface.if_index),
         )
         .outerjoin(Device, SnmpMacTableEntry.mac_address == Device.mac_address)
-        .order_by(SnmpMacTableEntry.last_seen_at.desc())
-        .limit(1000)
-        .all()
-    )
+        .order_by(SnmpMacTableEntry.last_seen_at.desc(), SnmpMacTableEntry.id.desc()),
+        response, offset, limit)
     return [
         {
             "mac_address": entry.mac_address,

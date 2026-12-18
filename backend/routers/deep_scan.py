@@ -2,9 +2,9 @@
 
 import json
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from ..schemas import (
     MessageResponse,
     SCAN_PROFILES,
 )
+from ..services.pagination import paged
 from ..services.deep_scanner import run_deep_scan
 from ..services.inventory_timeline import finding_source
 from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agent
@@ -250,18 +251,18 @@ async def trigger_deep_scan(
 @router.get("/runs", response_model=List[DeepScanRunResponse])
 def list_runs(
     device_id: int,
-    limit: int = Query(default=10, ge=1, le=100),
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    response: Response = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> List[DeepScanRunResponse]:
     _get_device_or_404(device_id, db)
-    runs = (
+    runs = paged(
         db.query(DeepScanRun)
         .filter(DeepScanRun.device_id == device_id)
-        .order_by(DeepScanRun.started_at.desc())
-        .limit(limit)
-        .all()
-    )
+        .order_by(DeepScanRun.started_at.desc(), DeepScanRun.id.desc()),
+        response, offset, limit)
     return [_run_to_response(r) for r in runs]
 
 
