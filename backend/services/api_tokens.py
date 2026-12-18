@@ -34,7 +34,7 @@ READ_ROUTES = (
     "/api/segments", "/api/inventory/applications", "/api/inventory/patches", "/api/inventory/topology",
     "/api/inventory/changes", "/api/inventory/changes/export",
     "/api/inventory/report", "/api/inventory/export", "/api/ignore-rules", "/api/cmdb/devices",
-    "/api/agents/overview", "/api/auto-scan-rules", "/api/auto-scan-rules/{rule_id}",
+    "/api/agents/overview", "/api/auto-scan-rules", "/api/auto-scan-rules/{rule_id}", "/api/deep-scan/overview",
     "/api/devices/{device_id}/deep-scan/config", "/api/scan-nodes", "/api/plugins",
     "/api/idoit/export/preview", "/api/idoit/logs", "/api/cmdb/logs", "/api/snmp/custom-queries",
     "/api/dashboards", "/api/dashboards/fields", "/api/dashboards/queries",

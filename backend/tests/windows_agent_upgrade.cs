@@ -21,7 +21,7 @@ public static class LanLensUpgradeFixture
     private static Dictionary<string, object> Manifest(string assets)
     {
         var files = Names.Select(name => { var bytes = File.ReadAllBytes(Path.Combine(assets, name)); return new Dictionary<string, object> { { "name", name }, { "path", "/api/agents/windows/" + name }, { "size", bytes.Length }, { "sha256", Hash(bytes) } }; }).ToList();
-        return new Dictionary<string, object> { { "protocol", 1 }, { "platform", "windows" }, { "version", "1.7.1" }, { "build", "upgrade-fixture" }, { "files", files }, { "release_id", Hash(Encoding.UTF8.GetBytes(Json().Serialize(files))) } };
+        return new Dictionary<string, object> { { "protocol", 1 }, { "platform", "windows" }, { "version", "1.8.0" }, { "build", "upgrade-fixture" }, { "files", files }, { "release_id", Hash(Encoding.UTF8.GetBytes(Json().Serialize(files))) } };
     }
     private static AgentControlHooks Hooks(string assets, Dictionary<string, object> manifest, List<string> statuses, Action<string> launched)
     {
@@ -32,10 +32,10 @@ public static class LanLensUpgradeFixture
             Request = delegate(string method, string path, Dictionary<string, object> configuration, Dictionary<string, object> payload) {
                 if (path == "/api/agents/windows/manifest") return manifest;
                 if (path == "/api/agents/update-status") { lock (statuses) statuses.Add(Convert.ToString(payload["status"])); return new Dictionary<string, object> { { "status", "recorded" } }; }
-                // The complete answer of a 1.7.1 server, including the new "reporting" part.
+                // The complete answer of a 1.8.0 server, including the new "reporting" part.
                 if (path == "/api/agents/settings") return new Dictionary<string, object> { { "report_interval_minutes", 60 }, { "schedule_mode", "weekly" }, { "schedule_days", new object[] { 0, 1, 2, 3, 4, 5, 6 } }, { "schedule_time", "05:00" },
                     { "reporting", new Dictionary<string, object> { { "start_delay_seconds", 30 }, { "max_retry_seconds", 1800 } } },
-                    { "update", new Dictionary<string, object> { { "request_id", Request }, { "release_id", manifest["release_id"] }, { "manifest_path", "/api/agents/windows/manifest" }, { "version", "1.7.1" }, { "build", "upgrade-fixture" } } } };
+                    { "update", new Dictionary<string, object> { { "request_id", Request }, { "release_id", manifest["release_id"] }, { "manifest_path", "/api/agents/windows/manifest" }, { "version", "1.8.0" }, { "build", "upgrade-fixture" } } } };
                 throw new InvalidOperationException("Unexpected request " + path);
             }
         };
@@ -57,7 +57,7 @@ public static class LanLensUpgradeFixture
         foreach (string name in Names) Check(File.ReadAllBytes(Path.Combine(staged, name)).SequenceEqual(File.ReadAllBytes(Path.Combine(assets, name))), "Staged file differs: " + name);
         lock (statuses) Check(statuses.SequenceEqual(new[] { "downloading", "installing" }), "Reported update steps are wrong: " + String.Join(",", statuses));
         // What the installer records once the new service is running.
-        File.WriteAllText(Path.Combine(directory, "release.json"), Json().Serialize(new Dictionary<string, object> { { "version", "1.7.1" }, { "build", "upgrade-fixture" }, { "release_id", manifest["release_id"] } }));
+        File.WriteAllText(Path.Combine(directory, "release.json"), Json().Serialize(new Dictionary<string, object> { { "version", "1.8.0" }, { "build", "upgrade-fixture" }, { "release_id", manifest["release_id"] } }));
     }
     public static void Confirm(string directory, string assets)
     {
@@ -67,7 +67,7 @@ public static class LanLensUpgradeFixture
             runtime.Start(true); runtime.PollSettings();
             WaitFor(delegate { lock (statuses) return statuses.Contains("succeeded"); }, "The new agent did not confirm the update");
             var status = runtime.Status();
-            Check(Convert.ToString(status["agentVersion"]) == "1.7.1" && Convert.ToString(status["updateStatus"]) == "succeeded", "The installed version is not shown");
+            Check(Convert.ToString(status["agentVersion"]) == "1.8.0" && Convert.ToString(status["updateStatus"]) == "succeeded", "The installed version is not shown");
         }
         var config = Read(directory, "agent.json");
         Check((string)config["agent_id"] == "kept-agent" && (string)config["agent_secret"] == "kept-secret" && Convert.ToInt64(config["sequence"]) == 41, "Registration or sequence was lost");

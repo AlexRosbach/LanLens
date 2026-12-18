@@ -50,6 +50,8 @@ export interface AgentListQuery {
   /** Empty: all locations. "0": agents without a segment. */
   segment_id: string
   offset: number
+  /** Only agents enrolled with this installation token. */
+  token_id?: number
 }
 
 export interface AgentSchedule {
@@ -68,6 +70,7 @@ export interface AgentOverviewItem {
   schedule: { mode: 'interval' | 'weekly'; interval_minutes: number | null; days: number[]; time: string | null; pending: boolean }
   name: string | null
   platform: string | null
+  enrolled_at?: string | null
   segment_name: string | null
   state: AgentReportState
   position: number | null
@@ -93,6 +96,8 @@ export interface AgentOverview {
   counts: { running: number; waiting: number; failed: number; not_capable: number }
   updates: Record<'outdated' | 'manual' | 'queued' | 'downloading' | 'installing' | 'succeeded' | 'failed' | 'rolled_back', number>
   locations: AgentLocation[]
+  versions?: { platform: string; version: string | null; build: string | null; agents: number }[]
+  available?: Record<'windows' | 'linux', { version: string; build: string }>
   items: AgentOverviewItem[]
   item_total: number
   revoked: number

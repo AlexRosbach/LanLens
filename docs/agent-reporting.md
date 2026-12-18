@@ -86,9 +86,9 @@ segment, and set the random start delay to 120 seconds or more.
 
 | Agent | Server | Behaviour |
 |---|---|---|
-| 1.7.1 or later | 1.7.1 or later | Staggered |
-| older | 1.7.1 or later | Reports directly at its time; listed as **Not queue-capable** |
-| 1.7.1 or later | older | Reports directly at its time |
+| 1.8.0 or later | 1.8.0 or later | Staggered |
+| older | 1.8.0 or later | Reports directly at its time; listed as **Not queue-capable** |
+| 1.8.0 or later | older | Reports directly at its time |
 
 Update the agents under **Deep Scan → Agents**, see
 [Agent updates](agent-updates.md).

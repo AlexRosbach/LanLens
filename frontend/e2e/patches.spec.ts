@@ -8,7 +8,7 @@ const empty = { patches: [], devices: [], installations: [], total: 0, patch_cou
 async function setup(page: Page, enabled: boolean) {
   const requests: URL[] = []
   await page.route(/\/api\/auth\/me$/, route => route.fulfill({ json: { username: 'admin', force_password_change: false } }))
-  await page.route(/\/api\/settings$/, route => route.fulfill({ json: { advanced_view_enabled: true, show_applications_nav: true, show_patches_nav: enabled, debug_log_level: 'warning', app_version: '1.7.1', build_code: 'test' } }))
+  await page.route(/\/api\/settings$/, route => route.fulfill({ json: { advanced_view_enabled: true, show_applications_nav: true, show_patches_nav: enabled, debug_log_level: 'warning', app_version: '1.8.0', build_code: 'test' } }))
   await page.route(/\/api\/notifications\/unread-count$/, route => route.fulfill({ json: { count: 0 } }))
   await page.route(/\/api\/client-errors$/, route => route.fulfill({ json: { ok: true } }))
   await page.route(/\/api\/inventory\/patches(\?|$)/, route => {

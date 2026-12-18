@@ -16,6 +16,7 @@ const config = {
         'warning-dim': 'var(--color-warning-dim)',
         danger: 'rgb(var(--color-danger) / <alpha-value>)',
         'danger-dim': 'var(--color-danger-dim)',
+        accent: 'var(--color-accent)',
         'text-base': 'var(--color-text-base)',
         'text-muted': 'var(--color-text-muted)',
         'text-subtle': 'var(--color-text-subtle)',

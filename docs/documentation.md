@@ -893,7 +893,7 @@ In the Device Detail page, expand the **Deep Scan** card:
 ### Outbound Windows agent
 
 For Windows systems that cannot or should not accept inbound WinRM connections,
-open **Deep Scan → Windows Agent**. Create an installation token, choose an
+open **Deep Scan → Agents → Install**. Create an installation token, choose an
 expiry (or **Never expires**), enter the public HTTPS URL of LanLens and choose
 an interval or weekday/time reporting plan. LanLens shows a one-time, administrator PowerShell
 command containing that token.
@@ -942,7 +942,7 @@ the `create_missing` policy or create the application object in i-doit first.
 
 ### Outbound Linux agent
 
-**Deep Scan → Linux Agent** generates the root/sudo installation command. The
+**Deep Scan → Agents → Install** with the system Linux generates the root/sudo installation command. The
 systemd service uses outbound HTTPS with normal certificate verification and
 rejects redirects during enrollment and reporting. It persists the enrolled MAC
 instead of choosing a new identity when interface order changes. Existing

@@ -98,22 +98,25 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | POST | `/api/vsphere/discover/start` | `scans:trigger` | `VsphereDiscoveryStatus` |
 | GET | `/api/vsphere/discover/status` | `inventory:read` | `VsphereDiscoveryStatus` |
 | GET | `/api/vsphere/inventory` | `inventory:read` | `VsphereInventory` |
+| GET | `/api/deep-scan/overview` | `inventory:read` | `DeepScanOverview` |
 
 ## Parameters and requests
 
 Every `{...}` placeholder is a required path parameter. Query parameters below are optional unless marked required. Omit an optional value to use its default; `None` means no filter. `ge`/`le` are inclusive bounds and `max_length` bounds strings. No endpoint in this catalog accepts credentials in query parameters.
 
-### Added in 1.7.1
+### Added in 1.8.0
 
 Parameters and response schemas of these calls are part of `GET /api/integrations/capabilities`.
 
 | Call | Parameters | Content |
 |---|---|---|
 | `/api/inventory/export` | `include`, `device_id`, `changed_since`, `limit` (1–50), `offset` | `items` with all sections per device, `total`, `next_offset`, `disabled_sections`. See [Complete data export](rest-api.md#complete-data-export). |
-| `/api/agents/overview` | `view`, `search`, `platform`, `segment_id`, `limit` (1–500), `offset` | Installed agents with schedule, last report, version and update state, plus queue and limits. |
+| `/api/deep-scan/overview` | – | Figures for agents, scan rules, credentials (IDs only) and VMware, as shown on the Deep Scan start page. |
+| `/api/agents/overview` | `view`, `search`, `platform`, `segment_id`, `token_id`, `limit` (1–500), `offset` | Installed agents with schedule, last report, version and update state, plus queue and limits. |
 | `/api/devices/{device_id}/deep-scan/config`, `/api/auto-scan-rules`, `/api/auto-scan-rules/{rule_id}` | – | Scan configuration. Credentials appear only as an ID. |
 | `/api/scan-nodes`, `/api/plugins`, `/api/snmp/custom-queries` | – | Scan nodes without token, plugins, SNMP queries. |
 | `/api/idoit/export/preview` | `registered_only`, `include_offline`, `limit`, `offset` | Values LanLens would transfer to i-doit. |
+| `/api/vsphere/inventory` | additionally `search`, `match_status`, `cluster_id` | Also counts per object type (`kinds`) and match state (`statuses`). |
 | `/api/idoit/logs`, `/api/cmdb/logs` | `limit` (1–200), `offset` | Synchronization results. |
 
 Lists returned as an array accept `limit` and `offset` and state the number of matching rows in the `X-Total-Count` header.

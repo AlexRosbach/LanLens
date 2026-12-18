@@ -14,6 +14,7 @@ import { useI18n } from '../../i18n'
 import { formatRelativeTime } from '../../utils/formatters'
 import { hardwareFallbackFindings, preferredVmwareHardware } from '../../utils/hardwareInventory'
 import Button from '../ui/Button'
+import { deepScanLink } from './parts'
 import Badge from '../ui/Badge'
 import DeepScanConfigForm from './DeepScanConfigForm'
 import FindingsGrid from './FindingsGrid'
@@ -333,7 +334,7 @@ export default function DeepScanPanel({ deviceId, onScanCompleted, vmware = [] }
           <div className="font-semibold text-text-base">{SOURCE_LABELS[agentStatus.platform === 'linux' ? 'linux_agent' : 'windows_agent']} · {agentStatus.revoked ? (german ? 'Widerrufen' : 'Revoked') : (agentStatus.last_seen_at ? (german ? 'Report empfangen' : 'Report received') : (german ? 'Registriert, noch kein Report' : 'Enrolled, no report yet'))}</div>
           {!agentStatus.revoked && agentStatus.agent_id && <Button size="sm" variant="outline" loading={revokingAgent} onClick={revokeAgent}><span className="text-danger">{german ? 'Agent sperren' : 'Disable agent'}</span></Button>}
         </div>
-        {agentStatus.revoked && <p role="alert" className="text-danger">{german ? 'Die Registrierung wurde widerrufen. Der Server lehnt weitere Reports ab. Erstelle unter ' : 'The registration was revoked. The server rejects further reports. Create a new installation command in '}<Link className="underline" to="/deep-scan-settings">{german ? 'Deep-Scan-Einstellungen' : 'Deep Scan settings'}</Link>{german ? ' einen neuen Installationsbefehl. ' : '. '}{agentRecoveryRunHint}{german ? ' Das bisherige Inventar bleibt erhalten.' : ' Existing inventory is retained.'}</p>}
+        {agentStatus.revoked && <p role="alert" className="text-danger">{german ? 'Die Registrierung wurde widerrufen. Der Server lehnt weitere Reports ab. Erstelle unter ' : 'The registration was revoked. The server rejects further reports. Create a new installation command in '}<Link className="underline" to={deepScanLink({ tab: 'agents', view: 'install', platform: agentStatus.platform === 'linux' ? 'linux' : 'windows' })}>{german ? 'Deep-Scan-Einstellungen' : 'Deep Scan settings'}</Link>{german ? ' einen neuen Installationsbefehl. ' : '. '}{agentRecoveryRunHint}{german ? ' Das bisherige Inventar bleibt erhalten.' : ' Existing inventory is retained.'}</p>}
         <div className="text-text-muted">Device ID: {agentStatus.device_id} · POST /api/agents/report</div>
         <div className="text-text-muted">{german ? 'Letzter empfangener Report' : 'Last accepted report'}: {agentStatus.last_seen_at ? formatRelativeTime(agentStatus.last_seen_at, lang) : '—'} · Sequence: {agentStatus.last_sequence}{agentStatus.last_run_id ? ' · Scan #' + agentStatus.last_run_id : ''}</div>
         {agentStatus.summary && <div className="text-text-muted">{german ? 'Anwendungen' : 'Applications'}: {agentStatus.summary.software_count ?? '—'} · Findings: {agentStatus.summary.finding_count ?? '—'}</div>}

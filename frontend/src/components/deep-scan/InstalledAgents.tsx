@@ -1,26 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { agentFleetApi, type AgentListQuery, type AgentOverview, type AgentOverviewItem, type AgentSchedule } from '../../api/agents'
 import { useI18n } from '../../i18n'
-import { formatRelativeTime } from '../../utils/formatters'
+import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
-import Card from '../ui/Card'
-import Modal from '../ui/Modal'
+import Drawer from '../ui/Drawer'
+import {
+  buttonLink, Cell, deepScanLink, Empty, EVERY_DAY, Facts, formatDays, Icon, Pager, ScheduleFields, scheduleValid, SearchField, SelectField, Table, Two,
+  useIntervalText, useMediaQuery, type ScheduleValue,
+} from './parts'
 
 export const AGENTS_PER_PAGE = 50
-const VIEWS = ['all', 'waiting', 'running', 'failed', 'outdated', 'updating', 'update_failed', 'not_capable', 'local', 'revoked'] as const
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+export const AGENT_STATES = ['all', 'failed', 'running', 'waiting', 'outdated', 'updating', 'update_failed', 'update_manual', 'not_capable', 'local', 'revoked'] as const
 
 export function formatDuration(seconds: number): string {
   const minutes = Math.max(1, Math.round(seconds / 60))
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
-
-// 1 January 2024 was a Monday; weekday 0 is Monday in the agent schedule.
-const weekday = (index: number, lang: string, style: 'short' | 'long' = 'short') =>
-  new Date(2024, 0, 1 + index).toLocaleDateString(lang, { weekday: style })
 
 interface Props {
   overview: AgentOverview
@@ -32,7 +30,9 @@ interface Props {
 /** Every registered agent: filter, select, change one or many. */
 export default function InstalledAgents({ overview, query, onQuery, onChanged }: Props) {
   const { t, lang } = useI18n()
-  const [search, setSearch] = useState(query.search)
+  const intervalText = useIntervalText()
+  const wide = useMediaQuery('(min-width: 768px)')
+  const [filters, setFilters] = useState(query.view !== 'all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [editing, setEditing] = useState<{ ids: string[]; agent?: AgentOverviewItem } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -45,21 +45,16 @@ export default function InstalledAgents({ overview, query, onQuery, onChanged }:
     onQuery({ ...latestQuery.current, ...change, offset: 0 })
   }
   useEffect(() => {
-    if (search === query.search) return
-    const timer = window.setTimeout(() => filter({ search }), 300)
-    return () => window.clearTimeout(timer)
-  }, [search, query.search])
-
-  useEffect(() => {
     // The last page can disappear after a change or while agents report.
     if (query.offset > 0 && overview.items.length === 0) onQuery({ ...query, offset: 0 })
   }, [overview, query])
 
-  const viewLabels: Record<typeof VIEWS[number], string> = {
-    all: t('agent_view_all'), waiting: t('agent_state_waiting'), running: t('agent_state_running'), failed: t('agent_state_failed'),
-    outdated: t('agent_view_outdated'), updating: t('agent_view_updating'), update_failed: t('agent_view_update_failed'),
+  const stateNames: Record<typeof AGENT_STATES[number], string> = {
+    all: t('ds_all'), waiting: t('agent_state_waiting'), running: t('agent_state_running'), failed: t('agent_state_failed'),
+    outdated: t('agent_view_outdated'), updating: t('agent_view_updating'), update_failed: t('agent_view_update_failed'), update_manual: t('ds_ag_manual_view'),
     not_capable: t('agent_view_not_capable'), local: t('agent_view_local'), revoked: t('agent_view_revoked'),
   }
+  const name = (item: AgentOverviewItem) => item.name ?? String(item.device_id)
   const pageIds = overview.items.filter((item) => !item.revoked).map((item) => item.agent_id)
   const pageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
 
@@ -112,142 +107,141 @@ export default function InstalledAgents({ overview, query, onQuery, onChanged }:
       return t('agent_update_selected_result', { queued: result.queued, current: result.current + result.active, manual: result.manual })
     })
   }
-  const revoke = (ids: string[], name?: string) => {
-    if (!window.confirm(name ? t('agent_revoke_one_confirm', { name }) : t('agent_revoke_confirm', { count: ids.length }))) return
+  const revoke = (ids: string[], one?: string) => {
+    if (!window.confirm(one ? t('agent_revoke_one_confirm', { name: one }) : t('agent_revoke_confirm', { count: ids.length }))) return
     void run(async () => t('agent_revoke_result', { count: (await agentFleetApi.revokeSelected(ids)).revoked }))
   }
 
-  const scheduleText = (item: AgentOverviewItem) => item.schedule.mode === 'weekly'
-    ? `${item.schedule.days.length === 7 ? t('agent_every_day') : item.schedule.days.map((day) => weekday(day, lang)).join(', ')} · ${item.schedule.time ?? '—'}`
-    : t('agent_every_minutes', { minutes: item.schedule.interval_minutes ?? '—' })
+  const schedule = (item: AgentOverviewItem) => {
+    const text = item.schedule.mode === 'weekly'
+      ? `${item.schedule.days.length === 7 ? t('agent_every_day') : formatDays(item.schedule.days, lang)} ${item.schedule.time ?? ''}`
+      : item.schedule.interval_minutes ? intervalText(item.schedule.interval_minutes) : '–'
+    return (
+      <>
+        {item.schedule_owner === 'local' ? t('ds_ag_local_prefix', { schedule: text }) : text}
+        {item.schedule.pending && <p className="mt-0.5 text-[13px] text-text-muted">{t('ds_ag_schedule_pending')}</p>}
+      </>
+    )
+  }
+  const system = (item: AgentOverviewItem) => item.platform === 'windows' ? 'Windows' : item.platform === 'linux' ? 'Linux' : null
+  const lastReport = (item: AgentOverviewItem) => item.last_report_at ? formatDayTime(item.last_report_at, lang) : t('ds_never')
 
-  const stateLabel = (item: AgentOverviewItem) => {
-    if (item.revoked) return <Badge variant="danger">{t('agent_view_revoked')}</Badge>
-    if (item.state === 'waiting') return <Badge variant="warning">{t('agent_state_waiting')}{item.position ? ` · #${item.position}` : ''}</Badge>
-    if (item.state === 'running') return <Badge variant="primary">{t('agent_state_running')}</Badge>
-    if (item.state === 'failed') return <Badge variant="danger">{t('agent_state_failed')}</Badge>
-    return <Badge variant="muted">{t('agent_state_idle')}</Badge>
-  }
-  const updateLabels: Record<string, string> = {
-    queued: t('agent_update_queued'), downloading: t('agent_update_downloading'), installing: t('agent_update_installing'),
-    failed: t('agent_view_update_failed'), rolled_back: t('agent_update_rolled_back'),
-  }
-  const updateLabel = (item: AgentOverviewItem) => {
-    if (item.revoked) return '—'
-    if (item.update_status && item.update_status in updateLabels) {
-      const failed = item.update_status === 'failed' || item.update_status === 'rolled_back'
-      return (
-        <div>
-          <Badge variant={failed ? 'danger' : 'primary'}>{updateLabels[item.update_status]}</Badge>
-          <p className="mt-1 text-text-subtle">
-            {item.update_target}{item.update_error ? ` · ${item.update_error.replace(/_/g, ' ')}` : ''}
-            {item.update_updated_at ? ` · ${formatRelativeTime(item.update_updated_at, lang)}` : ''}
-          </p>
-        </div>
-      )
-    }
-    if (!item.outdated) return <Badge variant="success">{t('agent_update_current')}</Badge>
-    return <Badge variant="warning">{item.update_capable ? t('agent_view_outdated') : t('agent_update_manual')}</Badge>
+  /** One state per agent, the most urgent first, with its detail below. */
+  function state(item: AgentOverviewItem): ReactNode {
+    let badge = <Badge variant="success">{t('ds_ag_current')}</Badge>
+    let detail: string | null = item.slot_capable || item.revoked ? null : t('agent_view_not_capable')
+    const target = item.update_target ?? ''
+    if (item.revoked) badge = <Badge>{t('agent_view_revoked')}</Badge>
+    else if (item.state === 'failed') badge = <Badge variant="danger">{t('agent_state_failed')}</Badge>
+    else if (item.update_status === 'failed' || item.update_status === 'rolled_back') {
+      badge = <Badge variant="danger">{t(item.update_status === 'failed' ? 'agent_view_update_failed' : 'agent_update_rolled_back')}</Badge>
+      detail = [target, (item.update_error ?? '').replace(/_/g, ' '), item.update_updated_at ? formatDayTime(item.update_updated_at, lang) : ''].filter(Boolean).join(' · ')
+    } else if (item.update_status === 'downloading' || item.update_status === 'installing' || item.update_status === 'queued') {
+      badge = <Badge variant="primary">{t(item.update_status === 'queued' ? 'ds_ag_update_queued' : 'ds_ag_updating')}</Badge>
+      detail = [target, item.update_status === 'queued' ? '' : t(item.update_status === 'downloading' ? 'agent_update_downloading' : 'agent_update_installing')].filter(Boolean).join(' · ')
+    } else if (item.state === 'running') badge = <Badge variant="primary">{t('agent_state_running')}</Badge>
+    else if (item.state === 'waiting') {
+      badge = <Badge>{t('agent_state_waiting')}</Badge>
+      if (item.position) detail = t('ds_ag_waiting_place', { position: item.position, duration: formatDuration(item.expected_seconds ?? 60) })
+    } else if (item.outdated) badge = <Badge variant="warning">{item.update_capable ? t('agent_view_outdated') : t('ds_ag_manual_view')}</Badge>
+    return <>{badge}{detail && <p className="mt-1 text-[13px] text-text-muted">{detail}</p>}</>
   }
 
   const page = Math.floor(query.offset / AGENTS_PER_PAGE) + 1
   const pages = Math.max(1, Math.ceil(overview.item_total / AGENTS_PER_PAGE))
   const ids = [...selected]
+  const checkbox = (label: string, checked: boolean, onChange: (on: boolean) => void, disabled = false) =>
+    <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+  const select = (item: AgentOverviewItem) => !item.revoked && checkbox(t('agent_select_one', { name: name(item) }), selected.has(item.agent_id), (on) => toggle([item.agent_id], on))
+  const edit = (item: AgentOverviewItem) => !item.revoked && <button type="button" className="text-sm font-medium text-accent hover:underline" aria-label={`${t('edit')}: ${name(item)}`} onClick={() => setEditing({ ids: [item.agent_id], agent: item })}>{t('edit')}</button>
 
+  if (overview.agents + overview.revoked === 0) {
+    return (
+      <Empty title={t('ds_ov_no_agents')} hint={t('ds_ov_no_agents_hint')}>
+        <Link className={buttonLink.primary} to={deepScanLink({ tab: 'agents', view: 'install' })}><Icon name="plus" />{t('ds_ag_install_action')}</Link>
+      </Empty>
+    )
+  }
   return (
-    <Card>
-      <h2 className="text-lg font-semibold text-text-base mb-1">{t('agent_installed_title')}</h2>
-      <p className="text-sm text-text-subtle mb-3">{t('agent_installed_hint')}</p>
-      <p className="mb-3 text-sm text-text-muted" data-testid="agent-counts">
-        {t('agent_counts', { agents: overview.agents, running: overview.counts.running, waiting: overview.counts.waiting, failed: overview.counts.failed })}
-        {overview.expected_end_seconds != null && ` · ${t('agent_expected_end', { duration: formatDuration(overview.expected_end_seconds) })}`}
-      </p>
-      {overview.counts.not_capable > 0 && <p className="mb-3 text-xs text-warning">{t('agent_not_capable_hint', { count: overview.counts.not_capable })}</p>}
-
-      <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="flex flex-col gap-1 text-sm font-medium text-text-muted">{t('agent_search')}
-          <input className="input-field" maxLength={200} value={search} onChange={(event) => setSearch(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium text-text-muted">{t('agent_view')}
-          <select className="input-field" value={query.view} onChange={(event) => filter({ view: event.target.value })}>
-            {VIEWS.map((name) => <option key={name} value={name}>{viewLabels[name]}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium text-text-muted">{t('patches_platform')}
-          <select className="input-field" value={query.platform} onChange={(event) => filter({ platform: event.target.value })}>
-            <option value="">{t('application_catalog_all')}</option><option value="windows">Windows</option><option value="linux">Linux</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium text-text-muted">{t('agent_col_location')}
-          <select className="input-field" value={query.segment_id} onChange={(event) => filter({ segment_id: event.target.value })}>
-            <option value="">{t('application_catalog_all')}</option>
-            {overview.locations.map((location) => <option key={location.segment_id ?? 0} value={String(location.segment_id ?? 0)}>{location.name ?? t('agent_unassigned')}</option>)}
-          </select>
-        </label>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <SearchField value={query.search} placeholder={t('ds_ag_search')} wrapper="flex-[2_1_220px]" onSearch={(search) => filter({ search })} />
+        {!wide && <Button variant="outline" aria-expanded={filters} onClick={() => setFilters((open) => !open)}>{t('ds_ag_filter')}</Button>}
+        {(wide || filters) && <>
+          <SelectField label={t('ds_state')} wrapper="flex-[1_1_170px]" value={query.view} onChange={(event) => filter({ view: event.target.value })} options={AGENT_STATES.map((key) => [key, stateNames[key]] as const)} />
+          <SelectField label={t('patches_platform')} wrapper="flex-[1_1_130px]" value={query.platform} onChange={(event) => filter({ platform: event.target.value })} options={[['', t('ds_all')], ['windows', 'Windows'], ['linux', 'Linux']]} />
+          <SelectField label={t('agent_col_location')} wrapper="flex-[1_1_170px]" value={query.segment_id} onChange={(event) => filter({ segment_id: event.target.value })}
+            options={[['', t('ds_all')], ...overview.locations.map((location) => [String(location.segment_id ?? 0), location.name ?? t('agent_unassigned')] as const)]} />
+        </>}
       </div>
 
       {selected.size > 0 && (
-        <div role="region" aria-label={t('agent_bulk_actions')} className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary-dim/20 p-3 text-sm">
-          <span className="font-medium text-text-base">{t('agent_selected', { count: selected.size })}</span>
-          {selected.size < overview.item_total && <button type="button" className="text-primary hover:underline" disabled={busy} onClick={() => void selectAll()}>{t('agent_select_all', { count: overview.item_total })}</button>}
+        <div role="region" aria-label={t('agent_bulk_actions')} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-primary/40 bg-surface2 px-4 py-2.5 text-sm">
+          <span className="font-semibold text-text-base">{t('agent_selected', { count: selected.size })}</span>
+          {selected.size < overview.item_total && <button type="button" className="font-medium text-accent hover:underline" disabled={busy} onClick={() => void selectAll()}>{t('agent_select_all', { count: overview.item_total })}</button>}
           <div className="ml-auto flex flex-wrap gap-2">
             <Button size="sm" disabled={busy} onClick={() => setEditing({ ids })}>{t('agent_schedule_change')}</Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => update(ids)}>{t('agent_update_action')}</Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => revoke(ids)}><span className="text-danger">{t('agent_revoke_action')}</span></Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => update(ids)}><Icon name="refresh" />{t('agent_update_action')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => revoke(ids)}><span className="text-danger">{t('agent_revoke_action')}</span></Button>
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>{t('agent_clear_selection')}</Button>
           </div>
         </div>
       )}
 
-      {overview.items.length === 0 ? <p className="text-sm text-text-subtle">{overview.agents + overview.revoked === 0 ? t('agent_none') : t('agent_no_match')}</p> : (
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs" data-testid="agent-table">
-            <thead className="text-text-subtle"><tr>
-              <th className="px-2 py-1"><input type="checkbox" aria-label={t('agent_select_page')} checked={pageSelected} disabled={pageIds.length === 0} onChange={(event) => toggle(pageIds, event.target.checked)} /></th>
-              {[t('col_device'), t('patches_platform'), t('agent_col_location'), t('agent_col_schedule'), t('agent_col_report'), t('agent_col_last'), t('agent_col_version'), t('agent_col_update')].map((title) =>
-                <th key={title} className="px-2 py-1 font-medium">{title}</th>)}
-              <th className="px-2 py-1"><span className="sr-only">{t('edit')}</span></th>
-            </tr></thead>
-            <tbody className="divide-y divide-border">
-              {overview.items.map((item) => (
-                <tr key={item.agent_id} className="align-top">
-                  <td className="px-2 py-2">{!item.revoked && <input type="checkbox" aria-label={t('agent_select_one', { name: item.name ?? item.device_id })} checked={selected.has(item.agent_id)} onChange={(event) => toggle([item.agent_id], event.target.checked)} />}</td>
-                  <td className="px-2 py-2"><Link className="font-medium text-primary hover:underline" to={`/devices/${item.device_id}`}>{item.name}</Link>{item.ip_address && item.ip_address !== item.name && <p className="text-text-subtle">{item.ip_address}</p>}</td>
-                  <td className="px-2 py-2">{item.platform === 'windows' ? 'Windows' : item.platform === 'linux' ? 'Linux' : '—'}</td>
-                  <td className="px-2 py-2">{item.segment_name ?? t('agent_unassigned')}</td>
-                  <td className="px-2 py-2">{scheduleText(item)}
-                    {item.schedule_owner === 'local' && <p className="mt-1 text-text-subtle">{t('agent_view_local')}</p>}
-                    {item.schedule.pending && <p className="mt-1 text-text-subtle">{t('agent_schedule_pending')}</p>}</td>
-                  <td className="px-2 py-2">{stateLabel(item)}{item.expected_seconds != null && <p className="mt-1 text-text-subtle">{t('agent_expected_start', { duration: formatDuration(item.expected_seconds) })}</p>}{!item.slot_capable && !item.revoked && <p className="mt-1 text-text-subtle">{t('agent_view_not_capable')}</p>}</td>
-                  <td className="px-2 py-2">{item.last_report_at ? formatRelativeTime(item.last_report_at, lang) : '—'}{item.last_report_seconds ? ` · ${item.last_report_seconds} s` : ''}</td>
-                  <td className="px-2 py-2">{item.version ?? '—'}{item.build ? <p className="text-text-subtle">{item.build}</p> : null}</td>
-                  <td className="px-2 py-2">{updateLabel(item)}</td>
-                  <td className="px-2 py-2 text-right">{!item.revoked && <Button size="sm" variant="ghost" aria-label={`${t('edit')}: ${item.name ?? item.device_id}`} onClick={() => setEditing({ ids: [item.agent_id], agent: item })}>{t('edit')}</Button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {overview.items.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('agent_no_match')}</p> : wide ? (
+        <Table testId="agent-table" minWidth={900} columns={[
+          checkbox(t('agent_select_page'), pageSelected, (on) => toggle(pageIds, on), pageIds.length === 0),
+          { label: t('col_device') }, { label: t('agent_col_location') }, { label: t('agent_col_schedule') }, { label: t('agent_col_last') },
+          { label: t('agent_col_version') }, { label: t('ds_state') }, { label: t('edit'), hidden: true },
+        ]}>
+          {overview.items.map((item) => (
+            <tr key={item.agent_id} className={selected.has(item.agent_id) ? 'bg-surface2' : ''}>
+              <Cell className="w-10">{select(item)}</Cell>
+              <Cell><Two title={name(item)} to={`/devices/${item.device_id}`} sub={[system(item), item.ip_address !== item.name && item.ip_address].filter(Boolean).join(' · ')} /></Cell>
+              <Cell>{item.segment_name ?? t('agent_unassigned')}</Cell>
+              <Cell>{schedule(item)}</Cell>
+              <Cell>{lastReport(item)}</Cell>
+              <Cell><span title={item.build ? `Build ${item.build}` : undefined}>{item.version ?? '–'}</span></Cell>
+              <Cell>{state(item)}</Cell>
+              <Cell align="right">{edit(item)}</Cell>
+            </tr>
+          ))}
+        </Table>
+      ) : (
+        <ul className="divide-y divide-border border-y border-border" data-testid="agent-cards">
+          {overview.items.map((item) => (
+            <li key={item.agent_id} className="flex gap-3 py-3.5 text-sm">
+              <div className="pt-0.5">{select(item)}</div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <Link to={`/devices/${item.device_id}`} className="text-[15px] font-semibold text-text-base">{name(item)}</Link>
+                  <div className="text-right">{state(item)}</div>
+                </div>
+                <p className="text-text-muted">{[system(item), item.segment_name ?? t('agent_unassigned'), item.version].filter(Boolean).join(' · ')}</p>
+                <p className="text-text-muted">{t('agent_col_last')}: {lastReport(item)}</p>
+                {edit(item)}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-      {overview.item_total > AGENTS_PER_PAGE && (
-        <div className="mt-3 flex items-center gap-3 text-sm text-text-muted">
-          <Button size="sm" variant="outline" disabled={query.offset === 0} onClick={() => onQuery({ ...query, offset: Math.max(0, query.offset - AGENTS_PER_PAGE) })}>{t('applications_previous')}</Button>
-          <span>{t('applications_page')} {page} / {pages}</span>
-          <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => onQuery({ ...query, offset: query.offset + AGENTS_PER_PAGE })}>{t('applications_next')}</Button>
-        </div>
-      )}
+      <Pager page={page} pages={pages} onPage={(next) => onQuery({ ...query, offset: (next - 1) * AGENTS_PER_PAGE })}
+        summary={`${t('ds_ag_total', { shown: overview.item_total.toLocaleString(lang), total: (query.view === 'revoked' ? overview.revoked : overview.agents).toLocaleString(lang) })}${overview.counts.running + overview.counts.waiting > 0 ? ` · ${t('ds_ag_queue', { running: overview.counts.running, waiting: overview.counts.waiting })}` : ''}`} />
 
-      {editing && <ScheduleDialog key={editing.ids.join()} ids={editing.ids} agent={editing.agent} busy={busy} onClose={() => setEditing(null)}
-        onSave={(schedule) => void saveSchedule(editing.ids, schedule)}
+      {editing && <AgentDrawer key={editing.ids.join()} ids={editing.ids} agent={editing.agent} system={editing.agent ? system(editing.agent) : null} busy={busy} onClose={() => setEditing(null)}
+        onSave={(value) => void saveSchedule(editing.ids, value)}
         onUpdate={editing.agent?.outdated && editing.agent.update_capable ? () => update(editing.ids) : undefined}
-        onRevoke={editing.agent ? () => revoke(editing.ids, editing.agent?.name ?? undefined) : undefined} />}
-    </Card>
+        available={editing.agent?.platform === 'linux' ? overview.available?.linux?.version : overview.available?.windows?.version}
+        onRevoke={editing.agent ? () => revoke(editing.ids, name(editing.agent as AgentOverviewItem)) : undefined} />}
+    </div>
   )
 }
 
-interface DialogProps {
+interface DrawerProps {
   ids: string[]
   agent?: AgentOverviewItem
+  system: string | null
+  available?: string
   busy: boolean
   onClose: () => void
   onSave: (schedule: AgentSchedule) => void
@@ -255,51 +249,54 @@ interface DialogProps {
   onRevoke?: () => void
 }
 
-function ScheduleDialog({ ids, agent, busy, onClose, onSave, onUpdate, onRevoke }: DialogProps) {
+function AgentDrawer({ ids, agent, system, available, busy, onClose, onSave, onUpdate, onRevoke }: DrawerProps) {
   const { t, lang } = useI18n()
-  const [mode, setMode] = useState<'interval' | 'weekly'>(agent?.schedule.mode ?? 'weekly')
-  const [interval, setIntervalMinutes] = useState(String(agent?.schedule.interval_minutes ?? 60))
-  const [days, setDays] = useState<number[]>(agent?.schedule.days.length ? agent.schedule.days : [0, 1, 2, 3, 4, 5, 6])
-  const [time, setTime] = useState(agent?.schedule.time ?? '05:00')
+  const [value, setValue] = useState<ScheduleValue>({
+    mode: agent?.schedule.mode ?? 'weekly', minutes: agent?.schedule.interval_minutes ?? 60,
+    days: agent?.schedule.days.length ? agent.schedule.days : EVERY_DAY, time: agent?.schedule.time ?? '05:00',
+  })
   const local = agent?.schedule_owner === 'local'
-  const minutes = Number(interval)
-  const valid = mode === 'weekly' ? days.length > 0 && TIME.test(time) : Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440
+  const minutes = Number.isInteger(value.minutes) && value.minutes >= 5 && value.minutes <= 1440 ? value.minutes : 60
+  const heading = 'mb-2 text-[15px] font-semibold text-text-base'
 
   return (
-    <Modal open onClose={onClose} title={agent ? t('agent_edit_title', { name: agent.name ?? agent.device_id }) : t('agent_schedule_title', { count: ids.length })}>
-      <div className="space-y-4 text-sm">
-        {local ? <p className="text-text-muted">{t(agent?.platform === 'linux' ? 'agent_local_hint_linux' : 'agent_local_hint_windows')}</p> : <>
-          <p className="text-text-subtle">{t(agent ? 'agent_schedule_hint' : 'agent_schedule_bulk_hint')}</p>
-          <label className="flex flex-col gap-1 font-medium text-text-muted">{t('agent_col_schedule')}
-            <select className="input-field" value={mode} onChange={(event) => setMode(event.target.value as 'interval' | 'weekly')}>
-              <option value="weekly">{t('agent_schedule_weekly')}</option><option value="interval">{t('agent_schedule_interval')}</option>
-            </select>
-          </label>
-          {mode === 'interval' ? (
-            <label className="flex flex-col gap-1 font-medium text-text-muted">{t('agent_schedule_minutes')}
-              <input className="input-field" type="number" min={5} max={1440} value={interval} onChange={(event) => setIntervalMinutes(event.target.value)} />
-            </label>
-          ) : <>
-            <div className="flex flex-wrap gap-1" role="group" aria-label={t('agent_schedule_days')}>
-              {[0, 1, 2, 3, 4, 5, 6].map((day) => <button type="button" key={day} aria-label={weekday(day, lang, 'long')} aria-pressed={days.includes(day)}
-                onClick={() => setDays((current) => current.includes(day) ? current.filter((value) => value !== day) : [...current, day].sort())}
-                className={`rounded border px-3 py-1.5 ${days.includes(day) ? 'border-primary bg-primary-dim text-text-base' : 'border-border text-text-muted'}`}>{weekday(day, lang)}</button>)}
-            </div>
-            <label className="flex flex-col gap-1 font-medium text-text-muted">{t('agent_schedule_time')}
-              <input className="input-field" type="time" value={time} onChange={(event) => setTime(event.target.value)} />
-            </label>
-          </>}
+    <Drawer onClose={onClose} title={agent ? agent.name ?? String(agent.device_id) : t('agent_schedule_title', { count: ids.length })}
+      subtitle={agent ? [system, agent.ip_address !== agent.name && agent.ip_address, agent.segment_name].filter(Boolean).join(' · ') : undefined}
+      footer={<>
+        <Button variant="outline" onClick={onClose}>{t('cancel')}</Button>
+        {!local && <Button loading={busy} disabled={!scheduleValid(value, 1440)} onClick={() => onSave({
+          schedule_mode: value.mode, report_interval_minutes: minutes,
+          schedule_days: value.mode === 'weekly' ? value.days : [], schedule_time: value.mode === 'weekly' ? value.time : null,
+        })}>{t('agent_schedule_save')}</Button>}
+      </>}>
+      {agent && <Facts items={[
+        [t('agent_col_last'), !agent.last_report_at ? t('ds_never') : agent.last_report_seconds ? t('ds_ag_took', { time: formatDayTime(agent.last_report_at, lang), seconds: agent.last_report_seconds }) : formatDayTime(agent.last_report_at, lang)],
+        [t('agent_col_schedule'), t(local ? 'ds_ag_managed_local' : 'ds_ag_managed_central')],
+        [t('agent_col_version'), agent.version ? `${agent.version}${agent.build ? ` (Build ${agent.build})` : ''}` : '–'],
+      ]} />}
+      <section>
+        <h3 className={heading}>{t('agent_col_schedule')}</h3>
+        {local ? <p className="text-sm text-text-muted">{t(agent?.platform === 'linux' ? 'agent_local_hint_linux' : 'agent_local_hint_windows')}</p> : <>
+          <ScheduleFields value={value} max={1440} onChange={setValue} label={t(agent ? 'ds_ag_when' : 'ds_in_step_schedule')} timeHint={t('ds_ag_time_hint')} />
+          <p className="mt-3 text-[13px] text-text-muted">{t(agent ? 'agent_schedule_hint' : 'agent_schedule_bulk_hint')}</p>
         </>}
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-          {onRevoke && <Button variant="ghost" disabled={busy} onClick={onRevoke}><span className="text-danger">{t('agent_revoke_action')}</span></Button>}
-          {onUpdate && <Button variant="outline" disabled={busy} onClick={onUpdate}>{t('agent_update_action')}</Button>}
-          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          {!local && <Button loading={busy} disabled={!valid} onClick={() => onSave({
-            schedule_mode: mode, report_interval_minutes: Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440 ? minutes : 60,
-            schedule_days: mode === 'weekly' ? days : [], schedule_time: mode === 'weekly' ? time : null,
-          })}>{t('agent_schedule_save')}</Button>}
-        </div>
-      </div>
-    </Modal>
+      </section>
+      {onUpdate && (
+        <section>
+          <h3 className={heading}>{t('agent_col_update')}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-text-base">
+            <span>{t('ds_ag_update_available', { version: available ?? '' })}</span>
+            <Button size="sm" variant="outline" disabled={busy} onClick={onUpdate}><Icon name="refresh" />{t('ds_ag_update_now')}</Button>
+          </div>
+        </section>
+      )}
+      {onRevoke && (
+        <section>
+          <h3 className={heading}>{t('ds_ag_disable_title')}</h3>
+          <p className="mb-2 text-sm text-text-muted">{t('ds_ag_disable_hint')}</p>
+          <Button size="sm" variant="outline" disabled={busy} onClick={onRevoke}><span className="text-danger">{t('ds_ag_disable_title')}</span></Button>
+        </section>
+      )}
+    </Drawer>
   )
 }

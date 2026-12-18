@@ -329,7 +329,7 @@ def _interval_seconds(agent: WindowsAgent) -> int:
     return min(gaps) * 86400
 
 
-AGENT_VIEWS = ("all", "waiting", "running", "failed", "outdated", "updating", "update_failed", "not_capable", "local", "revoked")
+AGENT_VIEWS = ("all", "waiting", "running", "failed", "outdated", "updating", "update_failed", "update_manual", "not_capable", "local", "revoked")
 
 
 def _schedule(agent: Any) -> dict[str, Any]:
@@ -346,11 +346,13 @@ def _schedule(agent: Any) -> dict[str, Any]:
     return {**desired, "pending": any(desired[field] != effective[field] for field in fields)}
 
 
-def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[datetime] = None, *, offset: int = 0,
-             search: str = "", platform: str = "", segment_id: Optional[int] = None, include_ids: bool = False) -> dict[str, Any]:
+def overview(db: Session, view: str = "all", limit: Optional[int] = 100, now: Optional[datetime] = None, *, offset: int = 0,
+             search: str = "", platform: str = "", segment_id: Optional[int] = None, token_id: Optional[int] = None,
+             include_ids: bool = False) -> dict[str, Any]:
     """Fleet figures for all active agents, plus the filtered list.
 
-    ``segment_id`` 0 selects agents without a segment. Counters never depend
+    ``segment_id`` 0 selects agents without a segment, ``token_id`` the agents
+    that enrolled with one installation token. Counters never depend
     on the filters.
     """
     term = search.strip().casefold()
@@ -363,6 +365,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     rows = (db.query(
         WindowsAgent.id, WindowsAgent.agent_id, WindowsAgent.device_id, WindowsAgent.platform, WindowsAgent.schedule_owner,
         WindowsAgent.effective_schedule_time, WindowsAgent.desired_schedule_time, WindowsAgent.revoked_at,
+        WindowsAgent.enrollment_token_id, WindowsAgent.created_at,
         WindowsAgent.effective_schedule_mode, WindowsAgent.effective_report_interval_minutes, WindowsAgent.effective_schedule_days,
         WindowsAgent.desired_schedule_mode, WindowsAgent.desired_report_interval_minutes, WindowsAgent.desired_schedule_days,
         WindowsAgent.agent_version, WindowsAgent.agent_build, WindowsAgent.agent_release_id, WindowsAgent.update_capable,
@@ -395,6 +398,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
     def listed(agent: Any, location: Optional[int]) -> bool:
         return ((not platform or agent.platform == platform)
                 and (segment_id is None or (location or 0) == segment_id)
+                and (token_id is None or agent.enrollment_token_id == token_id)
                 and (not term or any(term in str(value or "").casefold() for value in (
                     agent.label, agent.hostname, agent.ip_address, agent.mac_address, agent.agent_version, agent.agent_build))))
 
@@ -403,7 +407,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
             "agent_id": agent.agent_id, "device_id": agent.device_id, "ip_address": agent.ip_address,
             "name": agent.label or agent.hostname or agent.ip_address or agent.mac_address, "platform": agent.platform,
             "segment_id": location, "segment_name": locations.names[location], "revoked": agent.revoked_at is not None,
-            "schedule_owner": agent.schedule_owner, "schedule": _schedule(agent), "last_report_at": agent.last_seen_at,
+            "schedule_owner": agent.schedule_owner, "schedule": _schedule(agent), "last_report_at": agent.last_seen_at, "enrolled_at": agent.created_at,
             "version": agent.agent_version, "build": agent.agent_build, "update_capable": bool(agent.update_capable),
         }
 
@@ -445,6 +449,7 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
             updates["outdated"] += 1
             if not agent.update_capable:
                 updates["manual"] += 1
+                tags.add("update_manual")
         if agent.schedule_owner == "local":
             tags.add("local")
         if agent.update_status in ACTIVE_UPDATE_STATES:
@@ -481,6 +486,6 @@ def overview(db: Session, view: str = "all", limit: int = 100, now: Optional[dat
         "available": {platform: {"version": release["version"], "build": release["build"]}
                       for platform, release in releases.items()},
         "locations": sorted(per_location.values(), key=lambda entry: (entry["segment_id"] is None, entry["name"] or "")),
-        "revoked": len(revoked), "items": items[offset:offset + limit], "item_total": len(items),
+        "revoked": len(revoked), "items": items[offset:] if limit is None else items[offset:offset + limit], "item_total": len(items),
         **({"matching_ids": [item["agent_id"] for item in items]} if include_ids else {}), "settings": settings.__dict__,
     }

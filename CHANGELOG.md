@@ -3,7 +3,7 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## 1.7.1 — unreleased
+## 1.8.0 — unreleased
 
 ### New: User management, LDAP and Microsoft Entra ID
 
@@ -76,6 +76,19 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
   marked as not queue-capable. New agents also work with older LanLens servers.
 - The database migration adds the table `agent_report_slots`, the column
   `segments.agent_report_limit` and five columns in `windows_agents`.
+
+### Changed: Deep Scan section
+
+- Deep Scan now has four pages: an overview, agents, agentless scans and
+  VMware. The overview shows what needs attention and where the data comes from.
+- Agents: one list with search, filters and bulk changes, a guided
+  installation that shows which servers enrolled, update distribution with the
+  agents that need help, and reporting limits including each location's own.
+- Agentless scans: rules show how many devices they cover and how the latest
+  scans ended. Credentials show where they are used and can be tested.
+- VMware: the inventory can be searched and filtered; field mapping, connection
+  and schedule have their own pages.
+- Addresses of the previous tabs still work.
 
 ### Added: Complete data via the REST API
 

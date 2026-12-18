@@ -49,7 +49,7 @@ Only administrators can use bulk actions.
 
 ### Updating many agents
 
-**Deep Scan → Agents → Update agents** requests the update for all outdated
+**Deep Scan → Agents → Updates → Start distribution** requests the update for all outdated
 agents. LanLens hands it out gradually: the next agent receives its update once
 another one has finished.
 

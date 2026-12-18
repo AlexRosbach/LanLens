@@ -802,6 +802,18 @@ def _reconcile_vm_guests(
 
 # ── Auto-scan poll (called by scheduler) ─────────────────────────────────────
 
+def rule_covers_class(rule_class: Optional[str], credential_type: Optional[str], device_class: Optional[str]) -> bool:
+    """Whether a scan rule applies to devices of this class with its credential."""
+    device_class = device_class or ""
+    if rule_class is not None and device_class != rule_class:
+        return False
+    if credential_type == "linux_ssh":
+        return not device_class.startswith("Windows")
+    if credential_type == "windows_winrm":
+        return device_class.startswith("Windows")
+    return True
+
+
 async def poll_auto_scans() -> None:
     """Check which devices are due for an automatic deep scan and run them.
 
@@ -848,10 +860,8 @@ async def poll_auto_scans() -> None:
 
             all_devices = db.query(DeviceModel).all()
             for rule in rules:
-                matching = [
-                    d for d in all_devices
-                    if rule.device_class is None or d.device_class == rule.device_class
-                ]
+                credential_type = rule.credential.credential_type if rule.credential else None
+                matching = [d for d in all_devices if rule_covers_class(rule.device_class, credential_type, d.device_class)]
                 for device in matching:
                     if device.id in triggered_device_ids:
                         continue  # already scheduled via per-device config
@@ -872,18 +882,6 @@ async def poll_auto_scans() -> None:
                     if last_run:
                         elapsed = (now - last_run.started_at).total_seconds() / 60
                         if elapsed < rule.interval_minutes:
-                            continue
-
-                    # Credential type compatibility check
-                    credential = db.query(Credential).filter(Credential.id == rule.credential_id).first()
-                    if credential:
-                        cred_type = credential.credential_type if hasattr(credential, 'credential_type') else ""
-                        device_class = device.device_class or ""
-                        if cred_type == "linux_ssh" and device_class.startswith("Windows"):
-                            logger.debug("Skipping auto-scan for device %s: linux_ssh credential not compatible with Windows class", device.id)
-                            continue
-                        if cred_type == "windows_winrm" and not device_class.startswith("Windows"):
-                            logger.debug("Skipping auto-scan for device %s: windows_winrm credential only for Windows class", device.id)
                             continue
 
                     # Temporarily override device config for this rule-triggered scan

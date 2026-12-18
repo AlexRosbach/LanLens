@@ -112,7 +112,7 @@ test('legacy agent explains the one-time local upgrade without offering an ineff
   const panel = await openDevice(page, [], [], false, 'windows', { update: { ...agentUpdate, capable: false, available: false, installed_version: null, installed_build: null } })
   const updates = panel.getByRole('region', { name: 'Agent updates' })
   await expect(updates).toContainText('One local upgrade required')
-  await expect(updates.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings')
+  await expect(updates.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings?tab=agents&view=install')
   await expect(updates.getByRole('button')).toHaveCount(0)
 })
 
@@ -186,7 +186,7 @@ test('revoked agent shows recovery action while retaining inventory', async ({ p
   await expect(panel.getByRole('alert')).toContainText('The registration was revoked. The server rejects further reports.')
   await expect(panel.getByRole('alert')).toContainText('Create a new installation command')
   await expect(panel.getByRole('alert')).toContainText('as administrator in PowerShell')
-  await expect(panel.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings')
+  await expect(panel.getByRole('link', { name: 'Deep Scan settings' })).toHaveAttribute('href', '/deep-scan-settings?tab=agents&view=install&platform=windows')
   await panel.getByRole('button', { name: 'Windows Agent · 4 · History', exact: true }).click()
   await expect(panel).toContainText('Guest CPU model')
   await expect(panel).toContainText('4.00 GB')

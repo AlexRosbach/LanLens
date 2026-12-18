@@ -493,6 +493,7 @@ def get_agent_overview(
     search: str = Query("", max_length=200),
     platform: str = Query("", pattern="^(|windows|linux)$"),
     segment_id: Optional[int] = Query(None, ge=0),
+    token_id: Optional[int] = Query(None, ge=1),
     include_ids: bool = False,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
@@ -500,7 +501,7 @@ def get_agent_overview(
     if view not in AGENT_VIEWS:
         raise HTTPException(status_code=400, detail="Unknown agent view")
     return overview(db, view, limit, offset=offset, search=search, platform=platform,
-                    segment_id=segment_id, include_ids=include_ids)
+                    segment_id=segment_id, token_id=token_id, include_ids=include_ids)
 
 
 class AgentSelection(BaseModel):

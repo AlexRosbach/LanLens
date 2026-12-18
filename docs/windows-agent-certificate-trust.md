@@ -7,7 +7,7 @@ is exited.
 
 ## HTTPS certificates
 
-TLS verification is enabled by default. On the Deep Scan → Windows Agent installation page, enable **Explicitly trust an untrusted certificate** if necessary. No certificate fingerprint is required.
+TLS verification is enabled by default. Under **Deep Scan → Agents → Install**, open **More options** and enable **Trust an untrusted certificate** if necessary. No certificate fingerprint is required.
 
 The generated installation command allows untrusted certificate chains for downloading the installer, compiling and enrolling the agent, and subsequent inventory reports. The setting is persisted as a boolean in the protected agent.json configuration. HTTPS and a presented server certificate are required; redirects are disabled. With the explicit exception, chain, hostname and validity-date verification are bypassed. Bootstrap and installer use request-local certificate callbacks instead of PowerShell web cmdlets. The Windows trust store is not changed. Existing explicit fingerprint configurations retain their pin checks.
 
@@ -111,7 +111,7 @@ For an active saved identity, running the installation command for the same serv
 
 ### Recovering a revoked registration
 
-Create a **new installation command** in Deep Scan → Windows Agent and run it on the existing installation. The installer checks the saved identity through the authenticated `/api/agents/identity` endpoint. An active identity keeps its credentials and ignores the command's enrollment token. Only a definitive HTTP 401 allows registration with the supplied fresh token; used, expired or revoked tokens are still rejected by the server. A timeout, temporary server failure or an older server without this endpoint never causes automatic registration or deletion of local credentials. The installer may still update local program files if the asset downloads succeed, and warns when identity verification was unavailable.
+Create a **new installation command** under Deep Scan → Agents → Install and run it on the existing installation. The installer checks the saved identity through the authenticated `/api/agents/identity` endpoint. An active identity keeps its credentials and ignores the command's enrollment token. Only a definitive HTTP 401 allows registration with the supplied fresh token; used, expired or revoked tokens are still rejected by the server. A timeout, temporary server failure or an older server without this endpoint never causes automatic registration or deletion of local credentials. The installer may still update local program files if the asset downloads succeed, and warns when identity verification was unavailable.
 
 Recovery uses the saved MAC and requires that adapter to be available. A legacy configuration without a MAC must have its enrolled `primary_mac` restored first; the installer never guesses which adapter was registered. A platform or saved-MAC mismatch is an error. Recovery stops the service and waits for its process to exit before reading its latest saved settings and replaces the configuration atomically after successful enrollment. The new identity starts at sequence zero; reporting interval, TLS settings and other saved options remain. If the new executable cannot start, the previous executable is restored with the newly issued credentials, never with the revoked identity. Missing or corrupt local credentials still require restoration or an explicit fresh installation.
 

@@ -11,6 +11,7 @@
   --color-primary: 99 102 241;
   --color-primary-hover: 79 70 229;
   --color-primary-dim: rgba(99, 102, 241, 0.12);
+  --color-accent: #a5b4fc; /* primary as readable text */
 
   --color-success: 34 197 94;
   --color-success-dim: rgba(34, 197, 94, 0.12);
@@ -36,6 +37,7 @@
   --color-primary: 99 102 241;
   --color-primary-hover: 79 70 229;
   --color-primary-dim: rgba(99, 102, 241, 0.08);
+  --color-accent: #4338ca;
 
   --color-success: 22 163 74;
   --color-success-dim: rgba(22, 163, 74, 0.08);
