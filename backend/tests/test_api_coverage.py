@@ -56,6 +56,7 @@ NOT_FOR_TOKENS = {
     "/api/connect/{device_id}/rdp": "file for a desktop client",
     "/api/idoit/test-application": "calls i-doit",
     "/api/vsphere/custom-fields": "calls vCenter",
+    "/api/vsphere/tag-categories": "calls vCenter",
     "/api/idoit/sync-jobs/{job_id}": "progress of an action in the interface",
     "/api/inventory/applications/catalog-refresh/{job_id}": "progress of an action in the interface",
     "/api/agents/identity": "agent protocol",
@@ -108,7 +109,7 @@ class ApiCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.db.add_all([
             WindowsAgent(agent_id="agent-1", device_id=self.device.id, secret_hash="do-not-export", platform="windows"),
             Service(device_id=self.device.id, name="Web", url="https://srv-01.example"),
-            PortScan(device_id=self.device.id, open_ports=json.dumps([{"port": 443, "protocol": "tcp", "service": "https"}])),
+            PortScan(device_id=self.device.id, open_ports=json.dumps([{"port": 443, "protocol": "tcp", "service": "https", "state": "open"}])),
             DeviceIpHistory(device_id=self.device.id, ip_address="192.0.2.1"),
         ])
         self.db.add_all([DeviceChangeEvent(device_id=self.device.id, event_type="test", source="test", message=str(index)) for index in range(5)])

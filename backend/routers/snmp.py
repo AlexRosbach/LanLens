@@ -599,7 +599,7 @@ def get_device_switch_ports(device_id: int, db: Session = Depends(get_db), _: Us
     switch = (
         db.query(SnmpSwitch)
         .filter(or_(*filters))
-        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.desc().nullslast(), SnmpSwitch.name.asc())
+        .order_by(SnmpSwitch.device_id.is_(None).asc(), SnmpSwitch.last_poll_at.is_(None).asc(), SnmpSwitch.last_poll_at.desc(), SnmpSwitch.name.asc())
         .first()
     )
     if not switch:
