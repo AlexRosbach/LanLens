@@ -6,3 +6,8 @@
 # After the date below the scan blocks again. Remove this file once arm64 passes
 # without it.
 CVE-2026-38754 exp:2027-01-14
+
+# Second temporary exception, approved by the maintainer on 2026-12-18.
+# BusyBox heap buffer overflow when wget resumes an FTP download. The MCP server
+# does not use wget. Fixed in 1.37.0-r34, which the arm64 build does not get yet.
+CVE-2026-124747 exp:2027-01-14
