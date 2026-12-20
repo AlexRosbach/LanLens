@@ -10,7 +10,7 @@ from backend.services.flow_collector import Collector, cleanup, service, store
 from backend.tests.insight_api import add_device, insights  # noqa: F401
 from backend.tests.test_flow_decoder import netflow5
 
-APP, DB, PC, OUTSIDE = "192.168.10.11", "192.168.10.12", "192.168.10.50", "203.0.113.9"
+APP, DB, PC, OUTSIDE = "192.168.10.11", "192.168.10.12", "192.168.10.50", "9.9.9.9"
 
 
 def setup_network(sessions):

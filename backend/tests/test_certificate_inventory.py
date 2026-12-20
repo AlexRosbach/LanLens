@@ -31,10 +31,9 @@ def test_only_the_latest_report_counts_and_renewals_are_named(insights):
             run = observe(db, device, *items, when=now - timedelta(hours=age))
             record_inventory_changes(db, run, "windows_agent", "lanlens_windows_agent")
             db.commit()
-        events = db.query(DeviceChangeEvent).filter_by(event_type="inventory_finding_changed").all()
-        # The first report is the starting point, the repeated one no change.
-        assert "renewed" in events[-1].message.lower()
-        assert len(events) <= 2
+        events = [row.message for row in db.query(DeviceChangeEvent).filter_by(event_type="inventory_finding_changed").order_by(DeviceChangeEvent.id)]
+        # The repeated report is no change.
+        assert len(events) == 2 and "renewed" not in events[0] and "renewed" in events[1]
     data = client.get("/api/certificates").json()
     assert (data["total"], data["summary"]["valid"], data["devices"]) == (1, 1, 1)
     assert data["items"][0]["common_name"] == "intranet.example.test" and data["items"][0]["has_private_key"] is True
@@ -81,6 +80,8 @@ def test_tls_ports_are_checked_and_merged_with_the_device_report(insights, tmp_p
             time.sleep(0.05)
         assert status["result"] == {"checked": 1, "found": 1, "unavailable": 0}
     finally:
+        # close() alone leaves a waiting accept() able to take one more client.
+        listener.shutdown(socket.SHUT_RDWR)
         listener.close()
     row = client.get("/api/certificates", params={"status": "attention"}).json()["items"]
     assert len(row) == 1 and row[0]["status"] == "critical"

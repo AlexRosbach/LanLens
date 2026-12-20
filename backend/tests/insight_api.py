@@ -57,11 +57,11 @@ def add_device(db, number, hostname, ports=(), **values):
     return device
 
 
-def add_finding(db, device, kind, key, value, when=None):
+def add_finding(db, device, kind, key, value, when=None, source="lanlens_windows_agent"):
     when = when or datetime.utcnow()
     run = DeepScanRun(device_id=device.id, profile="full", status="done", started_at=when)
     db.add(run)
     db.flush()
-    db.add(DeepScanFinding(device_id=device.id, run_id=run.id, finding_type=kind, key=key, value_json=json.dumps(value), observed_at=when, source="test"))
+    db.add(DeepScanFinding(device_id=device.id, run_id=run.id, finding_type=kind, key=key, value_json=json.dumps(value), observed_at=when, source=source))
     db.commit()
     return run
