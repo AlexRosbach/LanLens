@@ -1119,16 +1119,21 @@ class FlowRelation(Base):
 
 
 class FlowBucket(Base):
-    """Traffic of one relation in one hour."""
+    """Traffic of one relation in one hour, as one exporter saw it.
+
+    Two exporters on the same path report the same traffic, therefore they are
+    kept apart and never added up.
+    """
     __tablename__ = "flow_buckets"
     __table_args__ = (
-        UniqueConstraint("relation_id", "bucket_start", name="uq_flow_bucket"),
+        UniqueConstraint("relation_id", "bucket_start", "exporter_id", name="uq_flow_bucket"),
         Index("ix_flow_buckets_start", "bucket_start"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     relation_id = Column(Integer, ForeignKey("flow_relations.id", ondelete="CASCADE"), nullable=False)
     bucket_start = Column(DateTime, nullable=False)
+    exporter_id = Column(Integer, ForeignKey("flow_exporters.id", ondelete="CASCADE"), nullable=False)
     bytes = Column(BigInteger, nullable=False, default=0)
     packets = Column(BigInteger, nullable=False, default=0)
     flows = Column(BigInteger, nullable=False, default=0)

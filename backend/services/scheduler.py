@@ -36,8 +36,15 @@ async def _diagnostic_notification_job():
 
 def _certificate_maintenance():
     from .certificate_inventory import maintenance
+    from .device_type_inference import is_enabled, recalculate
+    from .flow_collector import FEATURE as TRAFFIC_FEATURE, cleanup
     with SessionLocal() as db:
-        return maintenance(db)
+        result = maintenance(db)
+        if is_enabled(db):
+            result["device_types"] = recalculate(db)
+        if is_advanced_feature_enabled(db, TRAFFIC_FEATURE):
+            result["traffic"] = cleanup(db)
+        return result
 
 
 async def _certificate_job():

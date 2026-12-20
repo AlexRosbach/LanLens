@@ -1608,12 +1608,13 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
         # Do not fabricate a name from the service label or endpoint.
         if not common_name.strip() or not service.tls_expires_at:
             continue
+        thumbprint = _service_thumbprint(service)
         description_parts = [
             value for value in (
                 f"Subject: {service.tls_subject}" if service.tls_subject else None,
                 f"Issuer: {service.tls_issuer}" if service.tls_issuer else None,
                 f"SANs: {service.tls_sans}" if service.tls_sans else None,
-                f"Thumbprint: {thumbprint}" if (thumbprint := _service_thumbprint(service)) else None,
+                f"Thumbprint: {thumbprint}" if thumbprint else None,
                 f"Endpoint: {endpoint}" if endpoint else None,
                 f"Status: {service.tls_status}" if service.tls_status else None,
                 f"Self-signed: {'yes' if service.tls_self_signed else 'no'}"

@@ -707,6 +707,8 @@ class DeviceResponse(BaseModel):
     password_location: Optional[str]
     os_info: Optional[str]
     kernel_version: Optional[str] = None
+    # An estimate with its probability and evidence; device_class stays the documented value.
+    device_type_estimate: Optional[dict] = None
     inferred_os_family: Optional[str] = None
     os_inference_confidence: Optional[str] = None
     os_inference_reasons: List[str] = Field(default_factory=list)

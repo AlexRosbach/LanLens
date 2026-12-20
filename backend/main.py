@@ -9,10 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings  # validates SECRET_KEY on import — must be first
 from .database import SessionLocal
 from .models import TokenBlacklist
-from .routers import admin, agents, auth, auto_scan_rules, certificates, client_errors, cmdb, connect, credentials, dashboards, debug, deep_scan, deep_scan_overview, devices, dhcp_monitor, dns_names, idoit, inventory, inventory_export, notifications, plugins, scan, scan_nodes, segments, services, snmp
+from .routers import admin, agents, auth, auto_scan_rules, certificates, client_errors, cmdb, connect, credentials, dashboards, debug, deep_scan, deep_scan_overview, device_types, devices, dhcp_monitor, dns_names, idoit, inventory, inventory_export, notifications, plugins, scan, scan_nodes, segments, services, snmp
 from .routers import settings as settings_router
-from .routers import api_tokens, auth_providers, users, vsphere
-from .services import deep_scan_scheduler, dns_names_scheduler, idoit_scheduler, passive_discovery_scheduler, scheduler
+from .routers import api_tokens, auth_providers, traffic, users, vsphere
+from .services import deep_scan_scheduler, dns_names_scheduler, flow_collector, idoit_scheduler, passive_discovery_scheduler, scheduler
 from .services.initial_discovery import prepare_initial_scan_bootstrap
 from .services.scanner import run_scan
 from .services.settings_helpers import get_scan_interval_minutes
@@ -84,6 +84,10 @@ async def lifespan(app: FastAPI):
     idoit_scheduler.start_idoit_scheduler(idoit_interval)
     passive_discovery_scheduler.start_passive_discovery_scheduler()
     dns_names_scheduler.start_dns_names_scheduler()
+    try:
+        flow_collector.service.restart()
+    except Exception:
+        logger.exception("Flow collector could not be started")
     if run_initial_scan:
         import asyncio
 
@@ -94,6 +98,7 @@ async def lifespan(app: FastAPI):
     finally:
         logging.getLogger().removeHandler(system_error_handler)
     scheduler.stop_scheduler()
+    flow_collector.service.stop()
     deep_scan_scheduler.stop_deep_scan_scheduler()
     idoit_scheduler.stop_idoit_scheduler()
     passive_discovery_scheduler.stop_passive_discovery_scheduler()
@@ -141,6 +146,8 @@ app.include_router(settings_router.router)
 app.include_router(notifications.router)
 app.include_router(services.router)
 app.include_router(certificates.router)
+app.include_router(device_types.router)
+app.include_router(traffic.router)
 app.include_router(services.global_router)
 app.include_router(connect.router)
 app.include_router(segments.router)

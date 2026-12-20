@@ -47,6 +47,7 @@ from ..services.mac_vendor import lookup_vendor, normalize_mac
 from ..services.port_scanner import normalize_port_spec, scan_ports_async, scan_single_port_async
 from ..services.scanner import _arp_scan, _get_hostname, _ping_host, add_network_change_notification, record_device_ip_history, record_ping_sample
 from ..services.settings_helpers import is_advanced_feature_enabled, is_advanced_view_enabled, is_os_inference_enabled
+from ..services.device_type_inference import device_estimate
 from ..services.os_inference import infer_os_family
 from ..services.passive_discovery import deduplicate_observations, linked_devices_for_observations, observation_to_response
 from ..services.plugin_registry import is_plugin_enabled
@@ -391,6 +392,7 @@ def _device_to_response(
         display_name=device_display_name(device),
         label=device.label,
         device_class=device.device_class,
+        device_type_estimate=device_estimate(db, device.id) if db is not None else None,
         vendor=device.effective_vendor,
         vendor_detected=device.vendor,
         vendor_override=device.vendor_override,
