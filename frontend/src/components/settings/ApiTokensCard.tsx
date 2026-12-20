@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { apiTokensApi, type ApiToken, type ApiTokenInventory, type ApiTokenScope } from '../../api/apiTokens'
+import { SortTh, useSort } from '../ui/sorting'
 import { useI18n } from '../../i18n'
 import { withBasePath } from '../../utils/basePath'
 import Button from '../ui/Button'
@@ -19,6 +20,9 @@ export default function ApiTokensCard({ onManageFeatures }: { onManageFeatures: 
   const [expiry, setExpiry] = useState('90')
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<number | null>(null)
+  const sort = useSort()
+  const stateOf = (token: ApiTokenInventory['tokens'][number]) => token.revoked_at ? 'api_revoked' as const
+    : token.expires_at !== null && new Date(token.expires_at).getTime() <= Date.now() ? 'api_expired' as const : 'api_active' as const
   const [newToken, setNewToken] = useState<{ token: string; name: string } | null>(null)
 
   async function load() {
@@ -96,10 +100,9 @@ export default function ApiTokensCard({ onManageFeatures }: { onManageFeatures: 
     {inventory && <Card>
       <h2 className="text-lg font-semibold text-text-base">{t('api_tokens')}</h2>
       {!inventory.tokens.length ? <p className="mt-4 text-sm text-text-subtle">{t('api_tokens_empty')}</p> : <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs text-text-subtle"><tr>
-        {[t('api_token_name'), t('api_permissions'), t('api_created'), t('api_expires'), t('api_last_used'), 'Status', ''].map((label, index) => <th key={index} className="px-2 py-2">{label}</th>)}</tr></thead>
-        <tbody className="divide-y divide-border">{inventory.tokens.map(token => {
-          const expired = token.expires_at !== null && new Date(token.expires_at).getTime() <= Date.now()
-          const state = token.revoked_at ? 'api_revoked' : expired ? 'api_expired' : 'api_active'
+        {[['name', t('api_token_name')], ['scopes', t('api_permissions')], ['created_at', t('api_created')], ['expires_at', t('api_expires')], ['last_used_at', t('api_last_used')], ['state', 'Status']].map(([key, label]) => <SortTh key={key} className="px-2 py-2" sort={sort} sortKey={key}>{label}</SortTh>)}<th className="px-2 py-2" /></tr></thead>
+        <tbody className="divide-y divide-border">{sort.apply(inventory.tokens, { state: token => t(stateOf(token)) }).map(token => {
+          const state = stateOf(token)
           return <tr key={token.id}>
             <td className="px-2 py-3"><span className="block font-medium text-text-base">{token.name}</span><code className="text-xs text-text-subtle">{token.token_prefix}…</code></td>
             <td className="px-2 py-3 text-text-muted">{token.scopes.map(scope => <span className="block" key={scope}>{scope === 'inventory:read' ? t('api_read_scope') : scope === 'scans:trigger' ? t('api_scan_scope') : scope}</span>)}</td>

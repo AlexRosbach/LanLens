@@ -3,6 +3,29 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
+## Unreleased
+
+### Fixed: QNAP host on `br0` still missing in 1.8.0
+
+- LanLens finds its own host again when container networks add default routes to
+  other routing tables. `netifaces` then reports no default gateway at all; the
+  default interface is now read from the main routing table instead (#132).
+- A `/32` address such as a macvlan shim is only used as the identity of the
+  host if no other address lies in the scan range.
+- The scan log names the interface and address used for the host. The debug log
+  also shows where the default interface came from.
+
+### New: Sort tables by column header
+
+- Click a column header to sort ascending, click again for descending and a
+  third time for the original order. Numbers in names, versions and IP addresses
+  are compared by value, and empty values stay at the end (#193).
+- Installed agents, patches, applications and the VMware inventory are sorted
+  across all pages, not only the page shown. The REST calls accept `sort` and
+  `direction` for this.
+- Input forms such as field mappings and the editable i-doit export keep their
+  fixed order.
+
 ## 1.8.0 — unreleased
 
 ### New: User management, LDAP and Microsoft Entra ID

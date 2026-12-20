@@ -8,6 +8,7 @@ import DeepScanConfigForm from '../../deep-scan/DeepScanConfigForm'
 import Badge from '../../ui/Badge'
 import Button from '../../ui/Button'
 import { Cell, deepScanLink, Heading, Panel, Table, Two } from '../../ui/kit'
+import { useSort } from '../../ui/sorting'
 import { SOURCE_LABELS, sourceOf, type DeviceScan } from './useDeviceScan'
 
 function StatusBadge({ run }: { run: DeepScanRun | null }) {
@@ -27,6 +28,7 @@ function StatusBadge({ run }: { run: DeepScanRun | null }) {
 export default function SourcesTab({ scan }: { scan: DeviceScan }) {
   const { t, lang } = useI18n()
   const [showConfig, setShowConfig] = useState(false)
+  const sort = useSort()
   const {
     deviceId, vmware, config, setConfig, agentStatus, setAgentStatus, agentInterval, setAgentInterval, agentScheduleMode, setAgentScheduleMode,
     agentScheduleDays, setAgentScheduleDays, agentScheduleTime, setAgentScheduleTime, savingAgentInterval, saveAgentInterval, revokingAgent, revokeAgent,
@@ -41,9 +43,10 @@ export default function SourcesTab({ scan }: { scan: DeviceScan }) {
       <section>
         <Heading title={t('dv_sources')} hint={t('dv_sources_hint')} />
         {sources.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('dv_sources_none')}</p> : (
-          <Table minWidth={520} testId="device-sources" columns={[{ label: t('ds_col_source') }, { label: t('dv_entries'), align: 'right' }, { label: t('dv_latest') }, { label: t('ds_state') }]}>
-            {sources.map((source) => {
-              const latest = newest(source), active = activeSources.has(source)
+          <Table sort={sort} minWidth={520} testId="device-sources" columns={[{ sortKey: 'name', label: t('ds_col_source') }, { sortKey: 'entries', label: t('dv_entries'), align: 'right' }, { sortKey: 'latest', label: t('dv_latest') }, { sortKey: 'state', label: t('ds_state') }]}>
+            {sort.apply(sources.map((source) => ({ source, name: SOURCE_LABELS[source] || source, entries: sourceCount(source), latest: newest(source), active: activeSources.has(source) })), {
+              state: (row) => !row.active ? 2 : row.latest ? 0 : 1,
+            }).map(({ source, latest, active }) => {
               return (
                 <tr key={source}>
                   <Cell><Two title={SOURCE_LABELS[source] || source} /></Cell>

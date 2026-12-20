@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import Drawer from '../ui/Drawer'
 import { Cell, Empty, errorDetail, Icon, SelectField, Table, TextField, Two } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 import { ResultBadge } from './ScanRules'
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
 export default function Credentials({ credentials, rules, overview, adding, onAdding, onChanged }: Props) {
   const { t, lang } = useI18n()
   const [editing, setEditing] = useState<Credential | null>(null)
+  const sort = useSort()
   const close = () => { setEditing(null); onAdding(false) }
   const usage = (credential: Credential) => {
     const item = overview?.credentials.find((entry) => entry.credential_id === credential.id)
@@ -28,16 +30,18 @@ export default function Credentials({ credentials, rules, overview, adding, onAd
     const devices = item.devices.toLocaleString(lang)
     return item.rules === 0 ? t('ds_cr_no_rule') : item.rules === 1 ? t('ds_cr_one_rule', { devices }) : t('ds_cr_rules', { rules: item.rules, devices })
   }
+  const connection = (credential: Credential) => t(credential.credential_type === 'windows_winrm' ? 'ds_cr_winrm' : credential.auth_method === 'key' ? 'ds_cr_ssh_key' : 'ds_cr_ssh_password')
+  const entry = (credential: Credential) => overview?.credentials.find((item) => item.credential_id === credential.id)
   return (
     <div className="space-y-4">
       {credentials.length === 0 ? (
         <Empty title={t('ds_cr_none')} hint={t('ds_cr_none_hint')}><Button onClick={() => onAdding(true)}>{t('ds_cr_add')}</Button></Empty>
       ) : (
-        <Table minWidth={900} testId="credentials" columns={[{ label: t('credential_name') }, { label: t('ds_cr_connection') }, { label: t('ds_cr_user') }, { label: t('ds_cr_used_in') }, { label: t('ds_cr_last') }, { label: t('edit'), hidden: true }]}>
-          {credentials.map((credential) => (
+        <Table sort={sort} minWidth={900} testId="credentials" columns={[{ sortKey: 'name', label: t('credential_name') }, { sortKey: 'connection', label: t('ds_cr_connection') }, { sortKey: 'username', label: t('ds_cr_user') }, { sortKey: 'used_in', label: t('ds_cr_used_in') }, { sortKey: 'last_run_at', label: t('ds_cr_last') }, { label: t('edit'), hidden: true }]}>
+          {sort.apply(credentials, { connection, used_in: (item) => [entry(item)?.rules, entry(item)?.devices], last_run_at: (item) => entry(item)?.last_run_at }).map((credential) => (
             <tr key={credential.id}>
               <Cell><Two title={credential.name} sub={credential.description} /></Cell>
-              <Cell>{t(credential.credential_type === 'windows_winrm' ? 'ds_cr_winrm' : credential.auth_method === 'key' ? 'ds_cr_ssh_key' : 'ds_cr_ssh_password')}</Cell>
+              <Cell>{connection(credential)}</Cell>
               <Cell className="break-all font-mono text-[13px]">{credential.username}</Cell>
               <Cell>{usage(credential)}</Cell>
               <Cell><ResultBadge result={overview?.credentials.find((item) => item.credential_id === credential.id)} unused={t('ds_cr_unused')} /></Cell>

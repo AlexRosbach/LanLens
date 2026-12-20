@@ -15,6 +15,7 @@ import {
   type ProviderTestState,
   type RoleMapping,
 } from '../../api/access'
+import { SortTh, useSort } from '../ui/sorting'
 import { useI18n } from '../../i18n'
 import { useAuthStore } from '../../store/authStore'
 import { withBasePath } from '../../utils/basePath'
@@ -71,6 +72,7 @@ function UsersCard() {
   const { t } = useI18n()
   const currentUser = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<ManagedUser[] | null>(null)
+  const sort = useSort()
   const [busy, setBusy] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
@@ -137,16 +139,16 @@ function UsersCard() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-subtle">
-                <th className="py-2 pr-3 font-medium">{t('user_username')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_source')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_role')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_status')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_last_login')}</th>
+                <SortTh sort={sort} sortKey="username" className="py-2 pr-3 font-medium">{t('user_username')}</SortTh>
+                <SortTh sort={sort} sortKey="source" className="py-2 pr-3 font-medium">{t('user_source')}</SortTh>
+                <SortTh sort={sort} sortKey="role" className="py-2 pr-3 font-medium">{t('user_role')}</SortTh>
+                <SortTh sort={sort} sortKey="is_active" className="py-2 pr-3 font-medium">{t('user_status')}</SortTh>
+                <SortTh sort={sort} sortKey="last_login" className="py-2 pr-3 font-medium">{t('user_last_login')}</SortTh>
                 <th className="py-2 font-medium text-right">{t('actions')}</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => {
+              {sort.apply(users, { source: (user) => t(SOURCE_KEYS[user.auth_source as AuthSource] ?? 'auth_source_local') }).map((user) => {
                 const isSelf = user.id === currentUser?.id
                 const directory = user.auth_source !== 'local'
                 return (
@@ -524,6 +526,7 @@ function EntraCard() {
 function AuditCard() {
   const { t } = useI18n()
   const [events, setEvents] = useState<AuthAuditEvent[] | null>(null)
+  const sort = useSort()
   const load = () => authProvidersApi.audit().then(setEvents).catch(() => setEvents([]))
   useEffect(() => { void load() }, [])
   return (
@@ -537,15 +540,15 @@ function AuditCard() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border text-left text-text-subtle">
-                <th className="py-2 pr-3 font-medium">{t('audit_time')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_actor')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_action')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_target')}</th>
+                <SortTh sort={sort} sortKey="created_at" className="py-2 pr-3 font-medium">{t('audit_time')}</SortTh>
+                <SortTh sort={sort} sortKey="actor_username" className="py-2 pr-3 font-medium">{t('audit_actor')}</SortTh>
+                <SortTh sort={sort} sortKey="action" className="py-2 pr-3 font-medium">{t('audit_action')}</SortTh>
+                <SortTh sort={sort} sortKey="target" className="py-2 pr-3 font-medium">{t('audit_target')}</SortTh>
                 <th className="py-2 font-medium">{t('audit_details')}</th>
               </tr>
             </thead>
             <tbody>
-              {events.map((event) => (
+              {sort.apply(events).map((event) => (
                 <tr key={event.id} className="border-b border-border/60 align-top">
                   <td className="py-1.5 pr-3 whitespace-nowrap text-text-muted">{formatDateTime(event.created_at)}</td>
                   <td className="py-1.5 pr-3">{event.actor_username ?? '—'}</td>

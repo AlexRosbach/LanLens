@@ -12,6 +12,7 @@ import Badge from '../../ui/Badge'
 import Button from '../../ui/Button'
 import Modal from '../../ui/Modal'
 import { Cell, Facts, Heading, Icon, Panel, Table, TextField } from '../../ui/kit'
+import { SortTh, useSort } from '../../ui/sorting'
 import DeviceDnsNamesCard from '../DeviceDnsNamesCard'
 import { InfoRow, Metric } from './bits'
 
@@ -115,6 +116,7 @@ export default function NetworkTab({ device, onDevice }: { device: Device; onDev
   const advancedViewEnabled = useUiSettingsStore((state) => state.advancedViewEnabled)
   const showPassiveDiscovery = useUiSettingsStore((state) => state.showPassiveDiscovery)
   const showTlsChecks = useUiSettingsStore((state) => state.showTlsChecks)
+  const portSort = useSort(), ipSort = useSort(), passiveSort = useSort()
   const [ipHistory, setIpHistory] = useState<DeviceIpHistoryEntry[]>(device.ip_history ?? [])
   const [passiveObservations, setPassiveObservations] = useState<PassiveDiscoveryObservation[]>([])
   const [selectedPassiveObservation, setSelectedPassiveObservation] = useState<PassiveDiscoveryObservation | null>(null)
@@ -244,8 +246,8 @@ export default function NetworkTab({ device, onDevice }: { device: Device; onDev
           </form>
         } />
         {ports.length > 0 ? (
-          <Table minWidth={420} testId="device-ports" columns={[{ label: t('dv_port') }, { label: t('dv_service') }]}>
-            {ports.map((port) => <tr key={`${port.port}-${port.protocol}`}><Cell className="tabular-nums">{port.port} / {port.protocol.toUpperCase()}</Cell><Cell>{port.service || '–'}</Cell></tr>)}
+          <Table sort={portSort} minWidth={420} testId="device-ports" columns={[{ sortKey: 'port', label: t('dv_port') }, { sortKey: 'service', label: t('dv_service') }]}>
+            {portSort.apply(ports, { port: (port) => [port.port, port.protocol] }).map((port) => <tr key={`${port.port}-${port.protocol}`}><Cell className="tabular-nums">{port.port} / {port.protocol.toUpperCase()}</Cell><Cell>{port.service || '–'}</Cell></tr>)}
           </Table>
         ) : device.latest_scan && <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('no_open_ports_found')}</p>}
       </section>
@@ -360,8 +362,8 @@ export default function NetworkTab({ device, onDevice }: { device: Device; onDev
       <section id="device-ip-history">
         <Heading title={t('ip_history')} />
         {ipHistory.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('ip_history_empty')}</p> : (
-          <Table minWidth={560} columns={[{ label: t('ip_address') }, { label: t('first_seen') }, { label: t('last_seen') }, { label: t('seen_count'), align: 'right' }]}>
-            {ipHistory.map((entry) => <tr key={entry.id}><Cell className="font-mono">{entry.ip_address}</Cell><Cell>{formatDayTime(entry.first_seen, lang)}</Cell><Cell>{formatDayTime(entry.last_seen, lang)}</Cell><Cell align="right">{entry.seen_count.toLocaleString(lang)}</Cell></tr>)}
+          <Table sort={ipSort} minWidth={560} columns={[{ sortKey: 'ip_address', label: t('ip_address') }, { sortKey: 'first_seen', label: t('first_seen') }, { sortKey: 'last_seen', label: t('last_seen') }, { sortKey: 'seen_count', label: t('seen_count'), align: 'right' }]}>
+            {ipSort.apply(ipHistory).map((entry) => <tr key={entry.id}><Cell className="font-mono">{entry.ip_address}</Cell><Cell>{formatDayTime(entry.first_seen, lang)}</Cell><Cell>{formatDayTime(entry.last_seen, lang)}</Cell><Cell align="right">{entry.seen_count.toLocaleString(lang)}</Cell></tr>)}
           </Table>
         )}
       </section>
@@ -373,17 +375,17 @@ export default function NetworkTab({ device, onDevice }: { device: Device; onDev
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-text-muted ">
-                  <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</th>
-                  <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_service')}</th>
-                  <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_type')}</th>
-                  <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_inferred_class')}</th>
-                  <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_summary')}</th>
-                  <th className="py-2 pr-3 text-left font-medium">{t('last_seen')}</th>
+                  <SortTh sort={passiveSort} sortKey="protocol" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</SortTh>
+                  <SortTh sort={passiveSort} sortKey="service_name" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_service')}</SortTh>
+                  <SortTh sort={passiveSort} sortKey="service_type" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_type')}</SortTh>
+                  <SortTh sort={passiveSort} sortKey="inferred_device_class" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_inferred_class')}</SortTh>
+                  <SortTh sort={passiveSort} sortKey="summary" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_summary')}</SortTh>
+                  <SortTh sort={passiveSort} sortKey="observed_at" className="py-2 pr-3 text-left font-medium">{t('last_seen')}</SortTh>
                   <th className="py-2 text-right font-medium">{t('details')}</th>
                 </tr>
               </thead>
               <tbody>
-                {passiveObservations.map((row) => (
+                {passiveSort.apply(passiveObservations).map((row) => (
                   <tr
                     key={row.id}
                     className="border-b border-border transition-colors last:border-0 hover:bg-surface2/55"

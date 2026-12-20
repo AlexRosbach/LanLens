@@ -6,6 +6,7 @@ import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
 import Spinner from '../components/ui/Spinner'
+import { SortTh, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { parseDateStr } from '../utils/formatters'
@@ -45,6 +46,7 @@ export default function DhcpMonitor() {
   const [observations, setObservations] = useState<DhcpObservation[]>([])
   const [authorizedServers, setAuthorizedServers] = useState<DhcpAuthorizedServer[]>([])
   const [loading, setLoading] = useState(true)
+  const allowSort = useSort(), observationSort = useSort()
   const [uiSettingsChecked, setUiSettingsChecked] = useState(false)
   const [capturing, setCapturing] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
@@ -249,17 +251,17 @@ export default function DhcpMonitor() {
           <table className="w-full text-sm">
             <thead className="bg-surface2 text-text-subtle text-xs uppercase tracking-wide">
               <tr>
-                <th className="text-left px-3 py-2">{t('name')}</th>
-                <th className="text-left px-3 py-2">{t('dhcp_server_ip')}</th>
-                <th className="text-left px-3 py-2">{t('dhcp_server_mac')}</th>
-                <th className="text-left px-3 py-2">{t('col_status')}</th>
+                <SortTh sort={allowSort} sortKey="name" className="text-left px-3 py-2">{t('name')}</SortTh>
+                <SortTh sort={allowSort} sortKey="server_ip" className="text-left px-3 py-2">{t('dhcp_server_ip')}</SortTh>
+                <SortTh sort={allowSort} sortKey="server_mac" className="text-left px-3 py-2">{t('dhcp_server_mac')}</SortTh>
+                <SortTh sort={allowSort} sortKey="enabled" className="text-left px-3 py-2">{t('col_status')}</SortTh>
                 <th className="text-right px-3 py-2">{t('actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {authorizedServers.length === 0 ? (
                 <tr><td className="px-3 py-3 text-text-subtle" colSpan={5}>{t('dhcp_allowlist_empty')}</td></tr>
-              ) : authorizedServers.map((row) => (
+              ) : allowSort.apply(authorizedServers).map((row) => (
                 <tr key={row.id}>
                   <td className="px-3 py-2 font-medium text-text-base">{row.name}</td>
                   <td className="px-3 py-2 font-mono text-text-muted">{row.server_ip || '—'}</td>
@@ -301,17 +303,19 @@ export default function DhcpMonitor() {
             <table className="w-full text-sm">
               <thead className="bg-surface2 text-text-subtle text-xs uppercase tracking-wide">
                 <tr>
-                  <th className="text-left px-4 py-3">{t('dhcp_observed')}</th>
-                  <th className="text-left px-4 py-3">{t('dhcp_server')}</th>
-                  <th className="text-left px-4 py-3">{t('type')}</th>
-                  <th className="text-left px-4 py-3">{t('dhcp_client')}</th>
-                  <th className="text-left px-4 py-3">{t('dhcp_offered_ip')}</th>
+                  <SortTh sort={observationSort} sortKey="observed_at" className="text-left px-4 py-3">{t('dhcp_observed')}</SortTh>
+                  <SortTh sort={observationSort} sortKey="server" className="text-left px-4 py-3">{t('dhcp_server')}</SortTh>
+                  <SortTh sort={observationSort} sortKey="message_type" className="text-left px-4 py-3">{t('type')}</SortTh>
+                  <SortTh sort={observationSort} sortKey="client" className="text-left px-4 py-3">{t('dhcp_client')}</SortTh>
+                  <SortTh sort={observationSort} sortKey="offered_ip" className="text-left px-4 py-3">{t('dhcp_offered_ip')}</SortTh>
                   <th className="text-left px-4 py-3">{t('dhcp_key_options')}</th>
                   <th className="text-left px-4 py-3">{t('details')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {observations.map((obs) => {
+                {observationSort.apply(observations, {
+                  server: (obs) => [obs.server_ip, obs.server_mac], client: (obs) => [obs.client_hostname, obs.client_mac], offered_ip: (obs) => obs.offered_ip || obs.requested_ip,
+                }).map((obs) => {
                   const expanded = expandedId === obs.id
                   return (
                     <tr key={obs.id} className="align-top hover:bg-surface2/40">

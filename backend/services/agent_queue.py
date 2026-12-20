@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from ..models import AgentReportSlot, Device, Segment, Setting, WindowsAgent
 from .agent_management import schedule_days
 from .agent_updates import ACTIVE_UPDATE_STATES, get_agent_manifest, pending_agent_update
+from .sorting import sort_rows
 
 REASON_PRIORITY = {"manual": 2, "initial": 2, "scheduled": 0, "retry": 0, "update": 0}
 DEFAULT_REPORT_SECONDS = 60
@@ -332,6 +333,34 @@ def _interval_seconds(agent: WindowsAgent) -> int:
 AGENT_VIEWS = ("all", "waiting", "running", "failed", "outdated", "updating", "update_failed", "update_manual", "not_capable", "local", "revoked")
 
 
+def _state_rank(item: dict[str, Any]) -> tuple[int, int]:
+    """The state shown in the list, the most urgent first."""
+    if item["revoked"]:
+        rank = 7
+    elif item["state"] == "failed":
+        rank = 0
+    elif item["update_status"] in ("failed", "rolled_back"):
+        rank = 1
+    elif item["update_status"] in ("queued", "downloading", "installing"):
+        rank = 3
+    elif item["state"] in ("running", "waiting"):
+        rank = 4 if item["state"] == "running" else 5
+    else:
+        rank = 2 if item["outdated"] else 6
+    return rank, item["position"] or 0
+
+
+AGENT_COLUMNS = {
+    "name": lambda item: item["name"],
+    "segment_name": lambda item: item["segment_name"],
+    "schedule": lambda item: (item["schedule"]["mode"], item["schedule"]["time"] or ""
+                              if item["schedule"]["mode"] == "weekly" else item["schedule"]["interval_minutes"] or 0),
+    "last_report_at": lambda item: item["last_report_at"],
+    "version": lambda item: (item["version"], item["build"] or "") if item["version"] else None,
+    "state": _state_rank,
+}
+
+
 def _schedule(agent: Any) -> dict[str, Any]:
     """The schedule in force, and whether a central change has not arrived yet."""
     desired = {"mode": agent.desired_schedule_mode or "interval", "interval_minutes": agent.desired_report_interval_minutes,
@@ -348,7 +377,7 @@ def _schedule(agent: Any) -> dict[str, Any]:
 
 def overview(db: Session, view: str = "all", limit: Optional[int] = 100, now: Optional[datetime] = None, *, offset: int = 0,
              search: str = "", platform: str = "", segment_id: Optional[int] = None, token_id: Optional[int] = None,
-             include_ids: bool = False) -> dict[str, Any]:
+             include_ids: bool = False, sort: str = "", direction: str = "asc") -> dict[str, Any]:
     """Fleet figures for all active agents, plus the filtered list.
 
     ``segment_id`` 0 selects agents without a segment, ``token_id`` the agents
@@ -475,6 +504,7 @@ def overview(db: Session, view: str = "all", limit: Optional[int] = 100, now: Op
     # The full list stays in place while agents report; the queue views follow the queue.
     by_queue = view in ("waiting", "running", "failed")
     items.sort(key=lambda item: ((order[item["state"]], item["position"] or 0) if by_queue else (0, 0), (item["name"] or "").lower(), item["device_id"]))
+    items = sort_rows(items, sort, direction, AGENT_COLUMNS)
     return {
         "agents": len(rows), "expected_end_seconds": max(expected.values()) + average if expected else None,
         "average_report_seconds": average, "average_measured": measured,

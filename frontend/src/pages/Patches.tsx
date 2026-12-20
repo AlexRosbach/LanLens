@@ -4,6 +4,7 @@ import { inventoryApi, type PatchDevice, type PatchInstallation, type PatchInven
 import Badge from '../components/ui/Badge'
 import Drawer from '../components/ui/Drawer'
 import { buttonLink, Cell, Empty, Facts, LoadError, Pager, Panel, SearchField, SelectField, Table, Two } from '../components/ui/kit'
+import { sortParams, useSort } from '../components/ui/sorting'
 import { useI18n, type TranslationKey } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatPatchTime } from '../utils/patches'
@@ -26,6 +27,8 @@ export default function Patches() {
   const [ready, setReady] = useState(false)
   const [filters, setFilters] = useState(FILTERS)
   const [page, setPage] = useState(1)
+  const patchSort = useSort(() => setPage(1)), deviceSort = useSort(() => setPage(1))
+  const sort = byDevice ? deviceSort.state : patchSort.state
   const [data, setData] = useState<PatchInventory | null>(null)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -39,10 +42,10 @@ export default function Patches() {
   useEffect(() => {
     if (!ready || !enabled) return
     let active = true
-    inventoryApi.patches({ ...filters, group_by: byDevice ? 'device' : 'patch', offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })
+    inventoryApi.patches({ ...filters, group_by: byDevice ? 'device' : 'patch', ...sortParams(sort), offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })
       .then((result) => { if (active) { setData(result); setFailed(false) } }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [ready, enabled, filters, page, byDevice, retry])
+  }, [ready, enabled, filters, page, byDevice, retry, sort])
 
   if (!ready) return <p className="text-sm text-text-muted">{t('patches_loading')}</p>
   if (!enabled) return <p className="text-text-muted">{t('patches_disabled')} <Link className="text-accent underline" to="/settings">{t('nav_settings')}</Link></p>
@@ -97,7 +100,7 @@ export default function Patches() {
         </div>
         {failed ? <LoadError onRetry={() => setRetry((value) => value + 1)} /> : !data || !rows ? <p className="text-sm text-text-muted">{t('patches_loading')}</p> : <>
           {data.total === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('pt_none')}</p> : byDevice ? (
-            <Table testId="patch-devices" minWidth={860} columns={[{ label: t('col_device') }, { label: t('agent_col_location') }, { label: t('pt_last_patch') }, { label: t('pt_count'), align: 'right' }, { label: t('ds_state') }]}>
+            <Table sort={deviceSort} testId="patch-devices" minWidth={860} columns={[{ sortKey: 'name', label: t('col_device') }, { sortKey: 'segment_name', label: t('agent_col_location') }, { sortKey: 'last_installed_at', label: t('pt_last_patch') }, { sortKey: 'patch_count', label: t('pt_count'), align: 'right' }, { sortKey: 'state', label: t('ds_state') }]}>
               {data.devices.map((device) => (
                 <tr key={device.id}>
                   <Cell><button type="button" className="text-left" onClick={() => setSelected({ device })}><Two title={<span className="hover:text-accent hover:underline">{device.name}</span>} sub={[device.device_class, device.ip_address !== device.name && device.ip_address].filter(Boolean).join(' · ')} /></button></Cell>
@@ -113,7 +116,7 @@ export default function Patches() {
               ))}
             </Table>
           ) : (
-            <Table testId="patch-list" minWidth={920} columns={[{ label: t('pt_patch'), className: 'w-[36%]' }, { label: t('patches_platform') }, { label: t('patch_col_type') }, { label: t('pt_success_on'), align: 'right' }, { label: t('pt_latest') }, { label: t('patch_col_result') }]}>
+            <Table sort={patchSort} testId="patch-list" minWidth={920} columns={[{ sortKey: 'name', label: t('pt_patch'), className: 'w-[36%]' }, { sortKey: 'platform', label: t('patches_platform') }, { sortKey: 'category', label: t('patch_col_type') }, { sortKey: 'installed_on', label: t('pt_success_on'), align: 'right' }, { sortKey: 'last_installed_at', label: t('pt_latest') }, { sortKey: 'state', label: t('patch_col_result') }]}>
               {data.patches.map((patch) => {
                 const missing = patch.device_count - patch.succeeded_device_count
                 return (

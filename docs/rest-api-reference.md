@@ -104,6 +104,17 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 
 Every `{...}` placeholder is a required path parameter. Query parameters below are optional unless marked required. Omit an optional value to use its default; `None` means no filter. `ge`/`le` are inclusive bounds and `max_length` bounds strings. No endpoint in this catalog accepts credentials in query parameters.
 
+### Sorting
+
+`/api/agents/overview`, `/api/inventory/applications`, `/api/inventory/patches` and `/api/vsphere/inventory` accept `sort` and `direction` (`asc` or `desc`). The whole list is sorted before `offset` and `limit` apply, and entries without a value come last. An unknown column is rejected with HTTP 422; a column that the chosen `group_by` does not have keeps the default order.
+
+| Call | Columns for `sort` |
+|---|---|
+| `/api/agents/overview` | `name`, `segment_name`, `schedule`, `last_report_at`, `version`, `state` |
+| `/api/inventory/applications` | `name`, `publisher`, `versions`, `installation_count`, `product_count`, `ip_address`, `device_class`, `device_name`, `version`, `architecture`, `observed_at`, `catalog_status`, `sync_status` |
+| `/api/inventory/patches` | `name`, `platform`, `category`, `installed_on`, `last_installed_at`, `state`, `segment_name`, `patch_count` |
+| `/api/vsphere/inventory` | `name`, `match_status`, `host_id`, `cluster_id`, `datacenter_id`, `power_state`, `ips`, `equipment`, `guest_os`, `macs`, `tags`, `disks`, `instance_uuid`, `bios_uuid`, `hardware`, `attribute:<key>` |
+
 ### Added in 1.8.0
 
 Parameters and response schemas of these calls are part of `GET /api/integrations/capabilities`.

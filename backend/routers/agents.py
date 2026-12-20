@@ -28,13 +28,14 @@ from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, A
 from ..services.inventory_timeline import record_inventory_changes
 from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agents, selected_agents
 from ..services.agent_queue import (
-    AGENT_VIEWS, Locations, agent_policy, complete_slot, load_settings, offer_agent_update, overview, release_slot, request_slot,
+    AGENT_COLUMNS, AGENT_VIEWS, Locations, agent_policy, complete_slot, load_settings, offer_agent_update, overview, release_slot, request_slot,
 )
 from ..services.agent_updates import (
     ACTIVE_UPDATE_STATES, get_agent_manifest, queue_agent_update, record_update_event, release_label,
 )
 from ..services.hostname_authority import apply_hostname
 from ..services.patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, normalize_patch_history
+from ..services.sorting import DIRECTION_PATTERN, sort_pattern
 from ..services.text_repair import repair_value
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -495,13 +496,16 @@ def get_agent_overview(
     segment_id: Optional[int] = Query(None, ge=0),
     token_id: Optional[int] = Query(None, ge=1),
     include_ids: bool = False,
+    sort: str = Query("", pattern=sort_pattern(*AGENT_COLUMNS)),
+    direction: str = Query("asc", pattern=DIRECTION_PATTERN),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     if view not in AGENT_VIEWS:
         raise HTTPException(status_code=400, detail="Unknown agent view")
     return overview(db, view, limit, offset=offset, search=search, platform=platform,
-                    segment_id=segment_id, token_id=token_id, include_ids=include_ids)
+                    segment_id=segment_id, token_id=token_id, include_ids=include_ids,
+                    sort=sort, direction=direction)
 
 
 class AgentSelection(BaseModel):

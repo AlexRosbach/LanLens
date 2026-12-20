@@ -25,7 +25,9 @@ from ..schemas import (
 )
 from ..services.pagination import TOTAL_HEADER, paged
 from ..services.patch_inventory import list_patch_inventory
-from ..services.software_inventory import list_software_inventory
+from ..services.patch_rows import DEVICE_COLUMNS, PATCH_COLUMNS
+from ..services.software_inventory import SORT_COLUMNS, list_software_inventory
+from ..services.sorting import DIRECTION_PATTERN, sort_pattern
 from ..services.text_repair import repair_text
 from ..services.settings_helpers import is_advanced_feature_enabled
 from ..services.snmp import bulk_identities_for_devices
@@ -204,6 +206,8 @@ def get_applications(
     sync_status: str = Query("", pattern="^(|synced|partial|not_synced|error|unknown)$"),
     group_by: str = Query("application", pattern="^(application|device)$"),
     selected_device_id: Optional[int] = Query(None, ge=1),
+    sort: str = Query("", pattern=sort_pattern(*SORT_COLUMNS)),
+    direction: str = Query("asc", pattern=DIRECTION_PATTERN),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -214,7 +218,8 @@ def get_applications(
                                    publisher=publisher, version=version, architecture=architecture,
                                    device_class=device_class, source=source, group_by=group_by,
                                    selected_device_id=selected_device_id,
-                                   catalog_status=catalog_status, sync_status=sync_status)
+                                   catalog_status=catalog_status, sync_status=sync_status,
+                                   sort=sort, direction=direction)
 
 
 @router.get("/patches")
@@ -234,6 +239,8 @@ def get_patches(
     days: int = Query(0, ge=0, le=3650),
     group_by: str = Query("patch", pattern="^(patch|device)$"),
     selected_device_id: Optional[int] = Query(None, ge=1),
+    sort: str = Query("", pattern=sort_pattern(*dict.fromkeys((*PATCH_COLUMNS, *DEVICE_COLUMNS)))),
+    direction: str = Query("asc", pattern=DIRECTION_PATTERN),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -242,7 +249,7 @@ def get_patches(
     return list_patch_inventory(db, selected_device_id=selected_device_id, search=search, offset=offset, limit=limit,
                                 selected_patch_id=patch_id, device=device, patch=patch, version=version,
                                 device_class=device_class, source=source, category=category, result=result,
-                                platform=platform, days=days, group_by=group_by)
+                                platform=platform, days=days, group_by=group_by, sort=sort, direction=direction)
 
 
 _catalog_refresh_jobs: dict[str, dict[str, Any]] = {}

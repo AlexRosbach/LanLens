@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { ApplicationCatalogLabel, ApplicationCatalogStatus, ApplicationCatalogSummary, ApplicationSyncLabel, ApplicationSyncStatus, CATALOG_STATES, SYNC_STATES } from '../components/inventory/ApplicationCatalogStatus'
 import { inventoryApi, type ApplicationInventory, type ApplicationProduct, type ApplicationFilters, type ApplicationDevice } from '../api/inventory'
+import { SortTh, sortParams, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
 import { useUiSettingsStore } from '../store/uiSettingsStore'
 
@@ -28,9 +29,12 @@ export default function Applications() {
     source: t('applications_filter_source'),
   }
   const [page, setPage] = useState(0)
+  const resetPage = () => { setPage(0); clearSelection() }
+  const productSort = useSort(resetPage), deviceSort = useSort(resetPage), detailSort = useSort(() => setDetailPage(0)), deviceDetailSort = useSort(() => setDetailPage(0))
   const [refresh, setRefresh] = useState(0)
   const [data, setData] = useState<ApplicationInventory | null>(null)
   const [groupBy, setGroupBy] = useState<'application' | 'device'>('application')
+  const sort = groupBy === 'device' ? deviceSort.state : productSort.state
   const [selected, setSelected] = useState<ApplicationProduct | null>(null)
   const [selectedDevice, setSelectedDevice] = useState<ApplicationDevice | null>(null)
   function clearSelection() {
@@ -85,22 +89,22 @@ export default function Applications() {
     if (!ready || !enabled) return
     let active = true
     setLoading(true); setError(false)
-    inventoryApi.applications({...applied, group_by: groupBy, offset: page * PAGE_SIZE, limit: PAGE_SIZE})
+    inventoryApi.applications({...applied, group_by: groupBy, ...sortParams(sort), offset: page * PAGE_SIZE, limit: PAGE_SIZE})
       .then(r => { if (active) setData(r) })
       .catch(() => { if (active) { setError(true); setData(null) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [ready, enabled, applied, page, refresh, groupBy])
+  }, [ready, enabled, applied, page, refresh, groupBy, sort])
   useEffect(() => {
     if (!ready || !enabled || (!selected && !selectedDevice)) return
     let active = true
     setDetail(null); setDetailLoading(true); setDetailError(false)
-    inventoryApi.applications({...applied, application_id: selected?.id, selected_device_id: selectedDevice?.id, offset: detailPage * PAGE_SIZE, limit: PAGE_SIZE})
+    inventoryApi.applications({...applied, application_id: selected?.id, selected_device_id: selectedDevice?.id, ...sortParams(selected ? detailSort.state : deviceDetailSort.state), offset: detailPage * PAGE_SIZE, limit: PAGE_SIZE})
       .then(r => { if (active) setDetail(r) })
       .catch(() => { if (active) setDetailError(true) })
       .finally(() => { if (active) setDetailLoading(false) })
     return () => { active = false }
-  }, [ready, enabled, selected, selectedDevice, detailPage, refresh, applied])
+  }, [ready, enabled, selected, selectedDevice, detailPage, refresh, applied, detailSort.state, deviceDetailSort.state])
 
   if (!ready) return <p className="text-text-muted">{t('applications_loading')}</p>
   if (!enabled) return <p className="text-text-muted">{t('applications_disabled')} <Link className="text-primary" to="/settings">{t('nav_settings')}</Link></p>
@@ -156,7 +160,7 @@ export default function Applications() {
     {!loading && !error && data?.total === 0 && <p className="text-text-muted">{t('applications_empty')}</p>}
     {groupBy === 'device' && !!data?.devices.length && <div className="rounded-xl border border-border bg-surface overflow-x-auto">
       <table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-        {[t('col_device'), 'IP', t('applications_filter_class'), t('applications_products'), t('applications_installations'), t('application_catalog'), t('application_sync')].map(h => <th className="p-3" key={h}>{h}</th>)}
+        {[['name', t('col_device')], ['ip_address', 'IP'], ['device_class', t('applications_filter_class')], ['product_count', t('applications_products')], ['installation_count', t('applications_installations')], ['catalog_status', t('application_catalog')], ['sync_status', t('application_sync')]].map(([key, label]) => <SortTh className="p-3" key={key} sort={deviceSort} sortKey={key}>{label}</SortTh>)}
       </tr></thead><tbody className="divide-y divide-border">{data.devices.map(d => <tr key={d.id}>
         <td className="p-3"><button className="text-primary font-medium text-left hover:underline" aria-expanded={selectedDevice?.id === d.id}
           onClick={() => {setSelectedDevice(selectedDevice?.id === d.id ? null : d); setSelected(null); setDetail(null); setDetailPage(0)}}>{selectedDevice?.id === d.id ? '▾ ' : '▸ '}{d.name}</button></td>
@@ -166,7 +170,7 @@ export default function Applications() {
       </tr>)}</tbody></table></div>}
     {groupBy === 'application' && !!data?.products.length && <div className="rounded-xl border border-border bg-surface overflow-x-auto">
       <table className="w-full text-sm text-left"><thead className="text-text-muted"><tr>
-        {[t('nav_applications'), t('applications_publisher'), t('applications_versions'), t('applications_installations'), t('application_catalog'), t('application_sync')].map(h => <th className="p-3" key={h}>{h}</th>)}
+        {[['name', t('nav_applications')], ['publisher', t('applications_publisher')], ['versions', t('applications_versions')], ['installation_count', t('applications_installations')], ['catalog_status', t('application_catalog')], ['sync_status', t('application_sync')]].map(([key, label]) => <SortTh className="p-3" key={key} sort={productSort} sortKey={key}>{label}</SortTh>)}
       </tr></thead><tbody className="divide-y divide-border">{data.products.flatMap(p => [<tr key={p.id}>
         <td className="p-3"><button className="text-primary font-medium text-left hover:underline" aria-expanded={selected?.id === p.id} onClick={() => {setSelected(selected?.id === p.id ? null : p); setSelectedDevice(null); setDetail(null); setDetailPage(0)}}>{selected?.id === p.id ? '▾ ' : '▸ '}{p.name}</button></td>
         <td className="p-3 text-text-muted">{p.publisher || '—'}</td>
@@ -178,7 +182,7 @@ export default function Applications() {
           {detailError && <p role="alert" className="text-danger">{t('applications_load_failed')}</p>}
           {detailLoading && <p className="text-text-muted">{t('applications_loading')}</p>}
           {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-            {[t('col_device'), 'IP', t('applications_versions'), t('applications_architecture'), t('applications_observed'), t('application_catalog'), t('application_sync')].map(h => <th key={h} className="p-2">{h}</th>)}
+            {[['device_name', t('col_device')], ['ip_address', 'IP'], ['version', t('applications_versions')], ['architecture', t('applications_architecture')], ['observed_at', t('applications_observed')], ['catalog_status', t('application_catalog')], ['sync_status', t('application_sync')]].map(([key, label]) => <SortTh key={key} className="p-2" sort={detailSort} sortKey={key}>{label}</SortTh>)}
           </tr></thead><tbody className="divide-y divide-border">{detail.installations.map((i, n) => <tr key={n}>
             <td className="p-2"><Link className="text-primary hover:underline" to={'/devices/' + i.device_id}>{i.device_name}</Link></td>
             <td className="p-2 text-text-muted">{i.ip_address || '—'}</td><td className="p-2 text-text-base">{i.version || '—'}</td><td className="p-2 text-text-muted">{i.architecture || '—'}</td>
@@ -198,7 +202,7 @@ export default function Applications() {
       {detailLoading && <p className="text-text-muted">{t('applications_loading')}</p>}
       {detailError && <p role="alert" className="text-danger">{t('applications_load_failed')}</p>}
       {detail && <><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-text-muted"><tr>
-        {[t('nav_applications'), t('applications_publisher'), t('applications_versions'), t('applications_installations'), t('application_catalog'), t('application_sync')].map(h => <th key={h} className="p-2">{h}</th>)}
+        {[['name', t('nav_applications')], ['publisher', t('applications_publisher')], ['versions', t('applications_versions')], ['installation_count', t('applications_installations')], ['catalog_status', t('application_catalog')], ['sync_status', t('application_sync')]].map(([key, label]) => <SortTh key={key} className="p-2" sort={deviceDetailSort} sortKey={key}>{label}</SortTh>)}
       </tr></thead><tbody className="divide-y divide-border">{detail.products.map(p => <tr key={p.id}>
         <td className="p-2 text-text-base">{p.name}</td><td className="p-2 text-text-muted">{p.publisher || '—'}</td><td className="p-2 text-text-muted">{p.versions.join(', ') || '—'}</td><td className="p-2 text-text-base">{p.installation_count}</td>
         <td className="p-2">{catalogCell(p)}</td><td className="p-2"><ApplicationSyncStatus state={p.sync_status} counts={p.sync_counts} /></td>
