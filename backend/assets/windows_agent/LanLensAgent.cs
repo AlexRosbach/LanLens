@@ -355,7 +355,7 @@ public sealed class AgentControlHooks
 public sealed class AgentControlRuntime : IDisposable
 {
     public const string FallbackVersion = "1.9.0";
-    public const string FallbackBuild = "20261220.0001";
+    public const string FallbackBuild = "20261220.0002";
     private readonly string _directory, _configuration;
     private readonly AgentControlHooks _hooks;
     private readonly object _gate = new object(), _operation = new object();

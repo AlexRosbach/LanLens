@@ -52,6 +52,7 @@ All new pages are off by default. Turn them on under **Settings → Features**.
 - The vCenter field settings can be reset to their defaults (#143).
 - The MCP companion can read certificates, the cryptographic inventory, device
   type estimates and communication relations.
+## 1.8.1 — unreleased
 
 ### Fixed: QNAP host on `br0` still missing in 1.8.0
 
@@ -74,7 +75,7 @@ All new pages are off by default. Turn them on under **Settings → Features**.
 - Input forms such as field mappings and the editable i-doit export keep their
   fixed order.
 
-## 1.8.0 — unreleased
+## 1.8.0 — 2026-12-18
 
 ### New: User management, LDAP and Microsoft Entra ID
 

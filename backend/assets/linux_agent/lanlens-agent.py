@@ -52,7 +52,7 @@ UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
 AGENT_VERSION = "1.9.0"
-AGENT_BUILD = "20261220.0001"
+AGENT_BUILD = "20261220.0002"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 RETRY_BASE_SECONDS = 60
