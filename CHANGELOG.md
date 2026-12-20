@@ -3,9 +3,19 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## 1.9.0 — unreleased
+## 1.8.1 — unreleased
 
-All new pages are off by default. Turn them on under **Settings → Features**.
+The new pages are off by default. Turn them on under **Settings → Features**.
+
+### Fixed: QNAP host on `br0` still missing in 1.8.0
+
+- LanLens finds its own host again when container networks add default routes to
+  other routing tables. `netifaces` then reports no default gateway at all; the
+  default interface is now read from the main routing table instead (#132).
+- A `/32` address such as a macvlan shim is only used as the identity of the
+  host if no other address lies in the scan range.
+- The scan log names the interface and address used for the host. The debug log
+  also shows where the default interface came from.
 
 ### New: Certificates and cryptographic inventory
 
@@ -21,7 +31,7 @@ All new pages are off by default. Turn them on under **Settings → Features**.
 - **Certificates → Encryption** lists keys, signatures, protocols, ciphers and
   crypto libraries in use, marks outdated ones, and exports the inventory as a
   CycloneDX 1.6 CBOM. **Missing data** names devices without data (#192).
-- Agents must be updated to 1.9.0 to report certificates.
+- Agents must be updated to 1.8.1 to report certificates.
 
 ### New: Device type estimates
 
@@ -47,24 +57,6 @@ All new pages are off by default. Turn them on under **Settings → Features**.
 - Names and addresses are replaced before sending by default. A preview shows
   exactly what is sent, and answers without evidence are discarded.
 
-### Changed
-
-- The vCenter field settings can be reset to their defaults (#143).
-- The MCP companion can read certificates, the cryptographic inventory, device
-  type estimates and communication relations.
-
-## 1.8.1 — unreleased
-
-### Fixed: QNAP host on `br0` still missing in 1.8.0
-
-- LanLens finds its own host again when container networks add default routes to
-  other routing tables. `netifaces` then reports no default gateway at all; the
-  default interface is now read from the main routing table instead (#132).
-- A `/32` address such as a macvlan shim is only used as the identity of the
-  host if no other address lies in the scan range.
-- The scan log names the interface and address used for the host. The debug log
-  also shows where the default interface came from.
-
 ### New: Sort tables by column header
 
 - Click a column header to sort ascending, click again for descending and a
@@ -75,6 +67,12 @@ All new pages are off by default. Turn them on under **Settings → Features**.
   `direction` for this.
 - Input forms such as field mappings and the editable i-doit export keep their
   fixed order.
+
+### Changed
+
+- The vCenter field settings can be reset to their defaults (#143).
+- The MCP companion can read certificates, the cryptographic inventory, device
+  type estimates and communication relations.
 
 ## 1.8.0 — 2026-12-18
 

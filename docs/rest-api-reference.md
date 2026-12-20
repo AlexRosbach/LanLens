@@ -128,7 +128,7 @@ Every `{...}` placeholder is a required path parameter. Query parameters below a
 | `/api/inventory/patches` | `name`, `platform`, `category`, `installed_on`, `last_installed_at`, `state`, `segment_name`, `patch_count` |
 | `/api/vsphere/inventory` | `name`, `match_status`, `host_id`, `cluster_id`, `datacenter_id`, `power_state`, `ips`, `equipment`, `guest_os`, `macs`, `tags`, `disks`, `instance_uuid`, `bios_uuid`, `hardware`, `attribute:<key>` |
 
-### Added in 1.9.0
+### Added in 1.8.1
 
 Each group needs its switch under **Settings → Features**; otherwise the calls answer HTTP 403. All lists return `total` and `items` and accept `limit` and `offset`.
 

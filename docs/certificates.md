@@ -14,7 +14,7 @@ where they are used and which algorithms are in use. Turn it on under
 
 - **Private keys are never read.** For Windows, LanLens only records whether a
   key exists. On Linux, only public certificate blocks leave the device.
-- Agents report certificates from version 1.9.0 on. Update them under
+- Agents report certificates from version 1.8.1 on. Update them under
   **Deep Scan → Agents**.
 - If reading fails, the previous list stays. Directories that could not be read
   are named on the device page.

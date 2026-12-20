@@ -117,7 +117,7 @@ def test_crypto_inventory_and_cyclonedx():
     assert issues == {"RSA-1024": ["weak_key"], "TLSv1": ["old_protocol"], "DES-CBC3-SHA": ["weak_cipher"]}
     assert (inventory["summary"]["complete"], inventory["summary"]["not_scanned"], inventory["summary"]["weak_devices"]) == (1, 1, 1)
     assert inventory["coverage"][1]["missing"] == ["endpoints"]
-    document = cyclonedx(inventory, rows, endpoints, "1.9.0")
+    document = cyclonedx(inventory, rows, endpoints, "1.8.1")
     json.dumps(document)
     assert (document["bomFormat"], document["specVersion"]) == ("CycloneDX", "1.6")
     references = [component["bom-ref"] for component in document["components"]]

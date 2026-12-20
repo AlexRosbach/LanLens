@@ -18,7 +18,7 @@ async function setup(page: Page, role = 'admin', flags: Partial<typeof FLAGS> = 
     return route.fulfill({ json })
   })
   await page.route(/\/api\/auth\/me$/, route => route.fulfill({ json: { username: role, role, force_password_change: false } }))
-  await page.route(/\/api\/settings$/, route => route.fulfill({ json: { advanced_view_enabled: true, ...flags, debug_log_level: 'warning', app_version: '1.9.0', build_code: 'test' } }))
+  await page.route(/\/api\/settings$/, route => route.fulfill({ json: { advanced_view_enabled: true, ...flags, debug_log_level: 'warning', app_version: '1.8.1', build_code: 'test' } }))
   await page.route(/\/api\/notifications\/unread-count$/, route => route.fulfill({ json: { count: 0 } }))
   await page.route(/\/api\/client-errors$/, route => route.fulfill({ json: { ok: true } }))
   await reply(/\/api\/certificates(\?|$)/, { total: 2, devices: 1, summary: { total: 2, expired: 1, critical: 0, expiring: 0, valid: 1, not_yet_valid: 0 }, items: [

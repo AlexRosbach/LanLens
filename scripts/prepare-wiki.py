@@ -76,7 +76,7 @@ def main():
     for source, page in PAGES.items():
         body = convert_links((root / "docs" / source).read_text(), args.ref)
         lines = body.splitlines()
-        notice = (f"Documentation for the 1.9.0 development build. "
+        notice = (f"Documentation for the 1.8.1 development build. "
                   f"[Source]({REPO}/blob/{quote(args.ref, safe='/')}/docs/{source}).")
         lines[1:1] = ["", notice]
         (args.wiki_dir / f"{page}.md").write_text("\n".join(lines) + "\n")
