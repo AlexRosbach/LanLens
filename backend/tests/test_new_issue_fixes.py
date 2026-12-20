@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 import types
 import unittest
 from datetime import datetime
@@ -21,7 +22,7 @@ from backend.routers.devices import _get_dhcp_ranges, _is_dhcp
 from backend.routers.scan import get_scan_status
 from backend.routers.settings import get_settings, update_dhcp
 from backend.schemas import DhcpSettings
-from backend.services.scanner import _detect_local_host_result
+from backend.services.scanner import _detect_host_network, _detect_local_host_result, _main_table_default_interfaces
 
 
 class NewIssueFixTests(unittest.TestCase):
@@ -224,6 +225,82 @@ class NewIssueFixTests(unittest.TestCase):
             result = _detect_local_host_result("10.0.0.1", "10.0.0.254")
 
         self.assertIsNone(result)
+
+    # Layout of issue #132: container networks add default routes to other
+    # routing tables, so netifaces 0.11 reports no default gateway at all.
+    QNAP_INTERFACES = {
+        "macvlan-shim": ("192.168.178.23", "255.255.255.255", "ba:32:7a:7f:45:61"),
+        "lxcbr0": ("10.0.3.1", "255.255.255.0", "be:f7:54:e8:f1:34"),
+        "br0": ("192.168.178.4", "255.255.252.0", "24:5e:be:90:de:99"),
+    }
+    ROUTE_HEADER = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+    QNAP_ROUTES = (
+        "lxcbr0\t0003000A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+        "br0\t00000000\t01B2A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+    )
+
+    def _fake_host(self, interfaces, routes, default=None):
+        """Patch netifaces and the main routing table for one test."""
+        handle = tempfile.NamedTemporaryFile("w", suffix=".route", delete=False)
+        self.addCleanup(os.unlink, handle.name)
+        with handle:
+            handle.write(self.ROUTE_HEADER + routes)
+        fake_netifaces = types.SimpleNamespace(
+            AF_INET=2,
+            AF_LINK=17,
+            gateways=lambda: {"default": default or {}, 2: [("192.168.178.1", "br0", False)]},
+            interfaces=lambda: list(interfaces),
+            ifaddresses=lambda iface: {
+                2: [{"addr": interfaces[iface][0], "netmask": interfaces[iface][1]}],
+                17: [{"addr": interfaces[iface][2]}],
+            } if iface in interfaces else {},
+        )
+        for patcher in (
+            patch.dict(sys.modules, {"netifaces": fake_netifaces}),
+            patch("backend.services.scanner.PROC_NET_ROUTE", handle.name),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_qnap_br0_is_found_when_netifaces_reports_no_default_gateway(self):
+        self._fake_host(self.QNAP_INTERFACES, self.QNAP_ROUTES)
+        result = _detect_local_host_result("192.168.178.1", "192.168.178.254")
+        self.assertIsNotNone(result)
+        self.assertEqual((result.ip, result.mac), ("192.168.178.4", "24:5E:BE:90:DE:99"))
+        self.assertEqual(str(_detect_host_network()), "192.168.176.0/22")
+
+    def test_default_route_bridge_outside_the_scan_range_is_rejected(self):
+        interfaces = {"br0": self.QNAP_INTERFACES["br0"]}
+        self._fake_host(interfaces, self.QNAP_ROUTES)
+        self.assertIsNone(_detect_local_host_result("10.9.0.1", "10.9.0.254"))
+
+    def test_internal_bridge_without_default_route_stays_ignored(self):
+        self._fake_host({"br0": self.QNAP_INTERFACES["br0"]}, "")
+        self.assertIsNone(_detect_local_host_result("192.168.178.1", "192.168.178.254"))
+        self.assertIsNone(_detect_host_network())
+
+    def test_macvlan_shim_is_only_the_last_resort(self):
+        interfaces = {
+            "macvlan-shim": self.QNAP_INTERFACES["macvlan-shim"],
+            "eth0": ("192.168.178.5", "255.255.255.0", "00:11:22:33:44:55"),
+        }
+        self._fake_host(interfaces, "")
+        self.assertEqual(_detect_local_host_result("192.168.178.1", "192.168.178.254").ip, "192.168.178.5")
+        del interfaces["eth0"]
+        self.assertEqual(_detect_local_host_result("192.168.178.1", "192.168.178.254").ip, "192.168.178.23")
+
+    def test_main_table_default_routes_are_filtered_and_ordered(self):
+        self._fake_host({}, (
+            "eth1\t00000000\t0101A8C0\t0003\t0\t0\t200\t00000000\t0\t0\t0\n"
+            "br0\t00000000\t01B2A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+            "down0\t00000000\t0101A8C0\t0002\t0\t0\t0\t00000000\t0\t0\t0\n"
+            "reject0\t00000000\t00000000\t0201\t0\t0\t0\t00000000\t0\t0\t0\n"
+            "half0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000080\t0\t0\t0\n"
+            "broken\n"
+        ))
+        self.assertEqual(_main_table_default_interfaces(), ["br0", "eth1"])
+        with patch("backend.services.scanner.PROC_NET_ROUTE", "/nonexistent/route"):
+            self.assertEqual(_main_table_default_interfaces(), [])
 
 
 if __name__ == "__main__":

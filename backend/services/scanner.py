@@ -42,6 +42,10 @@ def is_scan_running() -> bool:
     return _scan_running
 
 
+PROC_NET_ROUTE = "/proc/net/route"
+RTF_UP = 0x0001
+RTF_REJECT = 0x0200
+
 DEFAULT_SCAN_START = "192.168.1.1"
 DEFAULT_SCAN_END = "192.168.1.254"
 MIN_OFFLINE_GRACE_MINUTES = 15
@@ -406,19 +410,64 @@ async def monitor_known_device_pings(source: str = "monitor") -> int:
         db.close()
 
 
+def _main_table_default_interfaces() -> List[str]:
+    """Return interfaces with an active IPv4 default route, lowest metric first.
+
+    ``/proc/net/route`` contains the main routing table only, so default routes
+    of policy-routing tables cannot interfere. It is missing outside Linux.
+    """
+    routes: List[tuple[int, str]] = []
+    try:
+        with open(PROC_NET_ROUTE, encoding="ascii", errors="replace") as handle:
+            lines = handle.read().splitlines()[1:]
+    except OSError:
+        return []
+    for line in lines:
+        fields = line.split()
+        try:
+            iface, destination, flags = fields[0], int(fields[1], 16), int(fields[3], 16)
+            metric, mask = int(fields[6]), int(fields[7], 16)
+        except (IndexError, ValueError):
+            continue
+        if destination == 0 and mask == 0 and flags & RTF_UP and not flags & RTF_REJECT:
+            routes.append((metric, iface))
+    return [iface for _, iface in sorted(routes, key=lambda route: route[0])]
+
+
+def _resolve_default_interface(netifaces) -> Optional[str]:
+    """Return the interface of the IPv4 default route, if it has an address.
+
+    netifaces 0.11 reports no default gateway when another routing table holds
+    a default route with a lower metric, as on QNAP with container networks.
+    The main routing table is then read directly.
+    """
+    def usable(iface: str) -> bool:
+        try:
+            return bool(netifaces.ifaddresses(iface).get(netifaces.AF_INET))
+        except Exception:
+            return False
+
+    try:
+        gateway = netifaces.gateways().get("default", {}).get(netifaces.AF_INET)
+    except Exception:
+        gateway = None
+    if gateway and usable(gateway[1]):
+        logger.debug("Default interface %s reported by netifaces", gateway[1])
+        return gateway[1]
+    for iface in _main_table_default_interfaces():
+        if usable(iface):
+            logger.debug("Default interface %s read from the main routing table", iface)
+            return iface
+    logger.debug("No usable IPv4 default interface found")
+    return None
+
+
 def _detect_host_network() -> Optional[ipaddress.IPv4Network]:
     """Detect the host's primary IPv4 network by inspecting active interfaces."""
     try:
         import netifaces
 
-        default_iface = None
-        try:
-            default_gateway = netifaces.gateways().get("default", {}).get(netifaces.AF_INET)
-            if default_gateway:
-                default_iface = default_gateway[1]
-        except Exception:
-            default_iface = None
-
+        default_iface = _resolve_default_interface(netifaces)
         interfaces = list(netifaces.interfaces())
         if default_iface in interfaces:
             interfaces.remove(default_iface)
@@ -464,8 +513,8 @@ def _detect_local_host_result(scan_start: str, scan_end: str) -> Optional[Discov
 
         start = ipaddress.IPv4Address(scan_start)
         end = ipaddress.IPv4Address(scan_end)
-        default_gateway = netifaces.gateways().get("default", {}).get(netifaces.AF_INET)
-        default_iface = default_gateway[1] if default_gateway else None
+        default_iface = _resolve_default_interface(netifaces)
+        point_to_point: Optional[tuple[str, DiscoveryResult]] = None
         interfaces = list(netifaces.interfaces())
         if default_iface in interfaces:
             interfaces.remove(default_iface)
@@ -490,9 +539,20 @@ def _detect_local_host_result(scan_start: str, scan_end: str) -> Optional[Discov
                 if not raw_ip or raw_ip.startswith("127."):
                     continue
                 candidate = ipaddress.IPv4Address(raw_ip)
-                if start <= candidate <= end:
-                    logger.info("Including local host identity from interface %s", iface)
-                    return DiscoveryResult(ip=str(candidate), mac=mac)
+                if not start <= candidate <= end:
+                    continue
+                result = DiscoveryResult(ip=str(candidate), mac=mac)
+                # A /32 on a secondary interface is typically a macvlan shim,
+                # not the LAN identity. Use it only if nothing better exists.
+                if iface != default_iface and row.get("netmask") == "255.255.255.255":
+                    point_to_point = point_to_point or (iface, result)
+                    continue
+                logger.info("Including local host identity %s from interface %s", result.ip, iface)
+                return result
+        if point_to_point:
+            iface, result = point_to_point
+            logger.info("Including local host identity %s from interface %s (/32 address, no better match)", result.ip, iface)
+            return result
     except Exception as exc:
         logger.warning("Local host identity detection failed: %s", exc)
     return None
