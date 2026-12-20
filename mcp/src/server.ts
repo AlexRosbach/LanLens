@@ -50,7 +50,7 @@ function array(value: unknown): unknown[] {
 
 export function createLanLensMcpServer(config: LanLensMcpConfig): McpServer {
   const client = new LanLensClient(config);
-  const server = new McpServer({name: 'lanlens', version: '1.8.0'});
+  const server = new McpServer({name: 'lanlens', version: '1.8.1'});
 
   server.registerResource(
     'lanlens-health',

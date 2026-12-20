@@ -3,7 +3,7 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## Unreleased
+## 1.8.1 — unreleased
 
 ### Fixed: QNAP host on `br0` still missing in 1.8.0
 
@@ -26,7 +26,7 @@ User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 - Input forms such as field mappings and the editable i-doit export keep their
   fixed order.
 
-## 1.8.0 — unreleased
+## 1.8.0 — 2026-12-18
 
 ### New: User management, LDAP and Microsoft Entra ID
 
