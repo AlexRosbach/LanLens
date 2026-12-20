@@ -21,7 +21,7 @@ import CertificateCleanup from '../components/settings/CertificateCleanup'
 import AccessManagement from '../components/settings/AccessManagement'
 import { SortTh, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
-import { useUiSettingsStore } from '../store/uiSettingsStore'
+import { featureFlags, OPTIONAL_FEATURES, useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
 import { dedupePassiveObservations } from '../utils/passiveDiscovery'
 
@@ -508,6 +508,7 @@ export default function Settings() {
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
   const setShowApplicationsNav = useUiSettingsStore((state) => state.setShowApplicationsNav)
   const setShowPatchesNav = useUiSettingsStore((state) => state.setShowPatchesNav)
+  const setFeatures = useUiSettingsStore((state) => state.setFeatures)
   const setShowDhcpMonitorNav = useUiSettingsStore((state) => state.setShowDhcpMonitorNav)
   const setShowNetworkTopologyNav = useUiSettingsStore((state) => state.setShowNetworkTopologyNav)
   const setShowPluginApi = useUiSettingsStore((state) => state.setShowPluginApi)
@@ -535,6 +536,7 @@ export default function Settings() {
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
       setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
       setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
+      setFeatures(featureFlags(data, data.advanced_view_enabled))
       setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
       setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1450,6 +1452,7 @@ export default function Settings() {
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
         setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
       setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
+      setFeatures(featureFlags(data, data.advanced_view_enabled))
         setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
         setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
         setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1685,6 +1688,7 @@ export default function Settings() {
           entra_enabled: current.entra_enabled,
         },
         current.show_patches_nav,
+        featureFlags(current),
       )
       rememberAccess(current)
       setAdvancedViewEnabled(current.advanced_view_enabled)
@@ -1692,6 +1696,7 @@ export default function Settings() {
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
       setShowApplicationsNav(current.advanced_view_enabled && current.show_applications_nav)
       setShowPatchesNav(current.advanced_view_enabled && current.show_patches_nav)
+      setFeatures(featureFlags(current, current.advanced_view_enabled))
       setShowDhcpMonitorNav(current.advanced_view_enabled && current.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(current.advanced_view_enabled && current.show_network_topology_nav)
       setShowPluginApi(current.advanced_view_enabled && current.show_plugin_api)
@@ -1782,6 +1787,7 @@ export default function Settings() {
             show_services_nav: checked ? current.show_services_nav : false,
             show_applications_nav: checked ? current.show_applications_nav : false,
                 show_patches_nav: checked ? current.show_patches_nav : false,
+                ...featureFlags(current, checked),
             show_vsphere: checked ? current.show_vsphere : false,
             show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
             show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -1980,6 +1986,14 @@ export default function Settings() {
           description: t('show_patches_nav_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_patches_nav: checked }),
         },
+        ...OPTIONAL_FEATURES.map((name) => ({
+          key: name,
+          checked: current[name],
+          disabled: !current.advanced_view_enabled,
+          label: t(name),
+          description: t(`${name}_hint`),
+          onChange: (checked: boolean) => setSettings({ ...current, [name]: checked }),
+        })),
         {
           key: 'services',
           checked: current.show_services_nav,
@@ -2186,6 +2200,7 @@ export default function Settings() {
                 show_services_nav: checked ? current.show_services_nav : false,
                 show_applications_nav: checked ? current.show_applications_nav : false,
                 show_patches_nav: checked ? current.show_patches_nav : false,
+                ...featureFlags(current, checked),
                 show_vsphere: checked ? current.show_vsphere : false,
                 show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
                 show_network_topology_nav: checked ? current.show_network_topology_nav : false,

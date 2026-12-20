@@ -3,7 +3,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, or_
+from sqlalchemy import func, literal, or_
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
@@ -45,7 +45,7 @@ def list_estimates(
     differs = (DeviceTypeInference.review_status == "documented", DeviceTypeInference.predicted_class != "Unknown",
                DeviceTypeInference.confidence >= service.get_config(db)["high_threshold"],
                Device.device_class != DeviceTypeInference.predicted_class,
-               Device.device_class.notlike(func.concat("% ", DeviceTypeInference.predicted_class)))
+               Device.device_class.notlike(literal("% ").concat(DeviceTypeInference.predicted_class)))
     counts["differs"] = rows.filter(*differs).count()
     if status == "differs":
         rows = rows.filter(*differs)

@@ -93,6 +93,10 @@ export interface AllSettings {
   show_services_nav: boolean
   show_applications_nav: boolean
   show_patches_nav: boolean
+  show_certificates_nav: boolean
+  show_traffic_nav: boolean
+  show_ai_analysis_nav: boolean
+  show_device_type_estimates: boolean
   show_vsphere: boolean
   show_dhcp_monitor_nav: boolean
   show_network_topology_nav: boolean
@@ -291,6 +295,7 @@ export const settingsApi = {
     rest_api_enabled?: boolean,
     access?: { user_management_enabled: boolean; ldap_enabled: boolean; entra_enabled: boolean },
     show_patches_nav?: boolean,
+    features?: Partial<Record<'show_certificates_nav' | 'show_traffic_nav' | 'show_ai_analysis_nav' | 'show_device_type_estimates', boolean>>,
   ) =>
     apiClient.put('/settings/ui', {
       advanced_view_enabled,
@@ -301,6 +306,7 @@ export const settingsApi = {
       show_vsphere,
       rest_api_enabled,
       ...(access ?? {}),
+      ...(features ?? {}),
       show_dhcp_monitor_nav,
       show_network_topology_nav,
       show_plugin_api,

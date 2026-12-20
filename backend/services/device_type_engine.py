@@ -95,39 +95,40 @@ def collect_evidence(features: dict[str, Any]) -> list[dict[str, Any]]:
     """Readable evidence with its group and weights per class."""
     found: list[dict[str, Any]] = []
 
-    def add(group: str, text: str, weights: dict[str, float]) -> None:
-        found.append({"group": group, "text": text, "weights": weights})
+    def add(group: str, code: str, value: Any, text: str, weights: dict[str, float]) -> None:
+        # ``code`` and ``value`` let the interface show the reason in its own language.
+        found.append({"group": group, "code": code, "value": str(value), "text": text, "weights": weights})
     vendor = features["vendor"].casefold()
     rule = next(((word, name) for keywords, name in VENDOR_RULES for word in keywords if word in vendor), None) if vendor else None
     if rule:
         weights = _VENDOR_SPREAD.get(rule[1], {rule[1]: 2.6})
-        add("vendor", f"{'Documented manufacturer' if features['vendor_source'] == 'manual' else 'Vendor of the MAC address'}: {features['vendor']}", weights)
+        add("vendor", "vendor_manual" if features["vendor_source"] == "manual" else "vendor", features["vendor"], f"{'Documented manufacturer' if features['vendor_source'] == 'manual' else 'Vendor of the MAC address'}: {features['vendor']}", weights)
     for name in features["names"]:
         for pattern, weights in _NAMES:
             if match := re.search(pattern, name):
-                add("name", f"Name contains \"{match.group(0).strip('-_.')}\"", weights)
+                add("name", "name", match.group(0).strip("-_."), f"Name contains \"{match.group(0).strip('-_.')}\"", weights)
     for port in features["ports"]:
         if port in _PORTS:
             group, label, weights = _PORTS[port]
-            add(f"port:{group}", f"Port {port} is open ({label})", weights)
+            add(f"port:{group}", "port", f"{port} ({label})", f"Port {port} is open ({label})", weights)
     if len(features["ports"]) >= 12:
-        add("port:many", f"{len(features['ports'])} open ports", {"Server": 1.0, "NAS": 0.5, "VM": 0.3})
+        add("port:many", "many_ports", len(features["ports"]), f"{len(features['ports'])} open ports", {"Server": 1.0, "NAS": 0.5, "VM": 0.3})
     for service in features["discovery"]:
         for pattern, label, weights in _DISCOVERY:
             if re.search(pattern, service):
-                add(f"discovery:{label}", f"Announces a {label}", weights)
+                add(f"discovery:{label}", "discovery", service, f"Announces a {label}", weights)
     for pattern, label, weights in _DHCP:
         if features["dhcp_vendor"] and re.search(pattern, features["dhcp_vendor"].casefold()):
-            add("dhcp", f"DHCP client identifies as {label}", weights)
+            add("dhcp", "dhcp", features["dhcp_vendor"], f"DHCP client identifies as {label}", weights)
     for capability in features["capabilities"]:
         label, weights = _CAPABILITIES[capability]
-        add(f"capability:{capability}", f"Reports the capability {label} (LLDP/CDP)", weights)
+        add(f"capability:{capability}", "capability", label, f"Reports the capability {label} (LLDP/CDP)", weights)
     if features["snmp_interfaces"] >= 8:
-        add("snmp", f"{features['snmp_interfaces']} interfaces via SNMP", {"Switch": 2.6 if features["learned_macs"] else 1.6, "Router": 0.8, "Firewall": 0.5})
+        add("snmp", "snmp", features["snmp_interfaces"], f"{features['snmp_interfaces']} interfaces via SNMP", {"Switch": 2.6 if features["learned_macs"] else 1.6, "Router": 0.8, "Firewall": 0.5})
     if features["is_guest"]:
-        add("guest", "Known as a guest of a virtualization host", {"VM": 5.0})
+        add("guest", "guest", "", "Known as a guest of a virtualization host", {"VM": 5.0})
     if features["guests"]:
-        add("guest", f"Runs {features['guests']} virtual machines", {"Server": 4.0})
+        add("guest", "guests", features["guests"], f"Runs {features['guests']} virtual machines", {"Server": 4.0})
     return found
 
 
@@ -170,8 +171,8 @@ class WeightedEvidenceProvider:
         supporting = sorted((item for item in evidence if item["weights"].get(predicted, 0) > 0), key=lambda item: -item["weights"][predicted])
         others = [item for item in evidence if item not in supporting]
         return {"predicted_class": predicted, "distribution": distribution,
-                "evidence": [{"text": item["text"], "supports": True} for item in supporting[:12]]
-                + [{"text": item["text"], "supports": False} for item in others[:6]]}
+                "evidence": [{**{key: item[key] for key in ("code", "value", "text")}, "supports": True} for item in supporting[:12]]
+                + [{**{key: item[key] for key in ("code", "value", "text")}, "supports": False} for item in others[:6]]}
 
 
 PROVIDERS: dict[str, Provider] = {"rules": WeightedEvidenceProvider()}

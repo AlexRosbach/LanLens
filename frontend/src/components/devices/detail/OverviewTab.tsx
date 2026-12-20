@@ -6,6 +6,7 @@ import { useUiSettingsStore } from '../../../store/uiSettingsStore'
 import { hostProcessor, systemName, vmwareHardware } from '../../../utils/vmwareHardware'
 import { formatDayTime, formatMac, formatRelativeTime } from '../../../utils/formatters'
 import { extractCompact } from '../../deep-scan/FindingsGrid'
+import EstimateDetails, { EstimateDecision } from '../../insights/EstimateDetails'
 import Badge from '../../ui/Badge'
 import { buttonLink, Facts, Heading, Icon, Panel } from '../../ui/kit'
 import ConnectButtons from '../ConnectButtons'
@@ -98,6 +99,14 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
           </section>
         )}
         <Panel><Heading title={t('dv_system')} /><Facts items={system} /></Panel>
+        {device.device_type_estimate && (
+          <Panel className="space-y-4" id="device-type-estimate">
+            <Heading title={`${t('dt_estimate')}: ${device.device_type_estimate.predicted_class}`} hint={`${t('dt_documented_type')}: ${device.device_class}`}
+              action={<Badge variant={device.device_type_estimate.review_status === 'pending' ? 'warning' : 'muted'}>{t(`dt_${device.device_type_estimate.review_status}`)}</Badge>} />
+            <EstimateDetails estimate={device.device_type_estimate} />
+            {device.device_type_estimate.review_status === 'pending' && <EstimateDecision deviceId={device.id} estimate={device.device_type_estimate} onDone={() => devicesApi.get(device.id).then(onDevice).catch(() => {})} />}
+          </Panel>
+        )}
         {device.inferred_os_family && (
           <div className="rounded-xl border border-border bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
