@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "lanlens",
   "display_name": "LanLens",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Query a self-hosted LanLens inventory from Claude through the official read-only-by-default MCP companion.",
   "long_description": "The official LanLens MCP companion exposes safe inventory, device, service, port, topology, segment, notification, and network-change tools. Dedicated credential fields, password locations, private notes and raw authentication fields are excluded; inventory may still contain sensitive user-entered data. An allow-listed device metadata write tool can be enabled explicitly.",
   "author": {
@@ -69,6 +69,22 @@
     {
       "name": "list_network_changes",
       "description": "List recent audited network changes."
+    },
+    {
+      "name": "list_certificates",
+      "description": "List public certificates of devices and TLS ports."
+    },
+    {
+      "name": "get_crypto_inventory",
+      "description": "List algorithms, protocols and crypto libraries in use."
+    },
+    {
+      "name": "list_device_type_estimates",
+      "description": "List estimated device types with reasons."
+    },
+    {
+      "name": "list_traffic_relations",
+      "description": "List communication relations from flow data."
     }
   ],
   "tools_generated": true,

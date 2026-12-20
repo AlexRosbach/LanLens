@@ -107,6 +107,13 @@ Read-only tools:
 - `list_segments`
 - `list_notifications`
 - `list_network_changes`
+- `list_certificates`
+- `get_crypto_inventory`
+- `list_device_type_estimates`
+- `list_traffic_relations`
+
+The last four need their module turned on in LanLens (Certificates, Device types
+or Traffic); otherwise they answer `FORBIDDEN`.
 
 Resources:
 

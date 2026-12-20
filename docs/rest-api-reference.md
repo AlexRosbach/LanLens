@@ -99,6 +99,19 @@ Common errors are `401` invalid/expired/revoked credentials, `403` feature/scope
 | GET | `/api/vsphere/discover/status` | `inventory:read` | `VsphereDiscoveryStatus` |
 | GET | `/api/vsphere/inventory` | `inventory:read` | `VsphereInventory` |
 | GET | `/api/deep-scan/overview` | `inventory:read` | `DeepScanOverview` |
+| GET | `/api/ai-analysis` | `inventory:read` | `AiAnalysisList` |
+| GET | `/api/ai-analysis/{analysis_id}` | `inventory:read` | `AiAnalysis` |
+| GET | `/api/certificates` | `inventory:read` | `CertificateList` |
+| GET | `/api/certificates/cbom` | `inventory:read` | `CryptoInventory` |
+| GET | `/api/certificates/cbom/coverage` | `inventory:read` | `CryptoCoverage` |
+| GET | `/api/certificates/cbom/export` | `inventory:read` | `CycloneDX 1.6 JSON` |
+| GET | `/api/device-types` | `inventory:read` | `DeviceTypeEstimateList` |
+| GET | `/api/device-types/reviews` | `inventory:read` | `DeviceTypeReviewList` |
+| GET | `/api/device-types/{device_id}` | `inventory:read` | `DeviceTypeEstimate` |
+| GET | `/api/traffic/map` | `inventory:read` | `DependencyMap` |
+| GET | `/api/traffic/relations` | `inventory:read` | `TrafficRelationList` |
+| GET | `/api/traffic/status` | `inventory:read` | `TrafficStatus` |
+| GET | `/api/traffic/timeline` | `inventory:read` | `TrafficTimeline` |
 
 ## Parameters and requests
 
@@ -114,6 +127,24 @@ Every `{...}` placeholder is a required path parameter. Query parameters below a
 | `/api/inventory/applications` | `name`, `publisher`, `versions`, `installation_count`, `product_count`, `ip_address`, `device_class`, `device_name`, `version`, `architecture`, `observed_at`, `catalog_status`, `sync_status` |
 | `/api/inventory/patches` | `name`, `platform`, `category`, `installed_on`, `last_installed_at`, `state`, `segment_name`, `patch_count` |
 | `/api/vsphere/inventory` | `name`, `match_status`, `host_id`, `cluster_id`, `datacenter_id`, `power_state`, `ips`, `equipment`, `guest_os`, `macs`, `tags`, `disks`, `instance_uuid`, `bios_uuid`, `hardware`, `attribute:<key>` |
+
+### Added in 1.9.0
+
+Each group needs its switch under **Settings → Features**; otherwise the calls answer HTTP 403. All lists return `total` and `items` and accept `limit` and `offset`.
+
+| Call | Parameters | Content |
+|---|---|---|
+| `/api/certificates` | `search`, `status` (`attention` for everything that expires within 30 days or has expired), `source` (`device`, `endpoint`), `device_id`, `include_ca`, `sort`, `direction` | One row per certificate and device with validity, issuer, names, key, thumbprints, stores and TLS ports. No private keys. |
+| `/api/certificates/cbom` | `search`, `kind`, `only_issues`, `sort`, `direction` | Keys, signatures, protocols, ciphers and crypto libraries with the devices using them. |
+| `/api/certificates/cbom/coverage` | `missing`, `search` | Devices that still lack certificate, TLS or software data. |
+| `/api/certificates/cbom/export` | – | The whole inventory as CycloneDX 1.6. |
+| `/api/device-types` | `status` (default `pending`, empty for all), `search`, `sort`, `direction` | Estimated next to the documented device type, with probability, alternatives and reasons. |
+| `/api/device-types/{device_id}`, `/api/device-types/reviews` | `device_id` for the log | One estimate; the log of all decisions. |
+| `/api/traffic/relations`, `/api/traffic/map`, `/api/traffic/timeline` | `hours`, `search`, `device_id`, `segment_id`, `protocol`, `port`, `scope` (`internal`, `internet`), `only_new` | Client, server and service with their traffic; the same as nodes and edges; traffic per hour or day. |
+| `/api/traffic/status` | – | Collector state and flow exporters. |
+| `/api/ai-analysis`, `/api/ai-analysis/{analysis_id}` | – | Stored analyses with findings, evidence and the data that was sent. |
+
+`/api/devices/{device_id}` and the inventory report also contain `device_type_estimate`, and `/api/inventory/export` has the section `certificates`.
 
 ### Added in 1.8.0
 

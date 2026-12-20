@@ -354,8 +354,8 @@ public sealed class AgentControlHooks
 // an allowlisted status projection and never opens the credential file.
 public sealed class AgentControlRuntime : IDisposable
 {
-    public const string FallbackVersion = "1.8.0";
-    public const string FallbackBuild = "20261218.0011";
+    public const string FallbackVersion = "1.9.0";
+    public const string FallbackBuild = "20261220.0001";
     private readonly string _directory, _configuration;
     private readonly AgentControlHooks _hooks;
     private readonly object _gate = new object(), _operation = new object();

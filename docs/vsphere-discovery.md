@@ -6,7 +6,7 @@ LanLens discovers virtualization inventory directly from a configured VMware end
 
 1. Enable Advanced View and **Settings → System → Features & advanced → VMware**.
 2. Open **Deep Scan → VMware** and save the HTTPS origin, username and password.
-3. Test the connection, select inventory fields and mappings, then start discovery.
+3. Test the connection, select inventory fields and mappings, then start discovery. **Reset to defaults** restores the standard fields and removes all mappings; it takes effect when you save.
 
 One endpoint is configured at a time. vCenter 7+ uses the REST session and inventory APIs. Standalone ESXi 7+ is detected from SOAP `ServiceContent.about.apiType = HostAgent` when the REST session endpoint is unavailable. It uses a session-scoped ContainerView and the paginated PropertyCollector. Failed authentication or TLS verification does not trigger a fallback to an insecure transport. Both paths use the same validated, DNS-pinned HTTPS transport, response-size limits and session cleanup.
 

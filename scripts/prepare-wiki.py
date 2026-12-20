@@ -12,6 +12,10 @@ PAGES = {
     "n8n-examples.md": "n8n-Examples",
     "software-inventory.md": "Applications-Inventory",
     "custom-dashboards.md": "Custom-Dashboards",
+    "certificates.md": "Certificates",
+    "device-type-estimate.md": "Device-Type-Estimates",
+    "traffic-analysis.md": "Traffic-Analysis",
+    "ai-analysis.md": "AI-Analysis",
 }
 LABELS = {
     "REST-API": "REST API and integration tokens",
@@ -19,6 +23,10 @@ LABELS = {
     "n8n-Examples": "n8n examples and workflow downloads",
     "Applications-Inventory": "Applications and i-doit catalog",
     "Custom-Dashboards": "Custom Dashboards",
+    "Certificates": "Certificates and cryptographic inventory",
+    "Device-Type-Estimates": "Device type estimates",
+    "Traffic-Analysis": "Traffic analysis",
+    "AI-Analysis": "AI analysis",
 }
 
 
@@ -68,7 +76,7 @@ def main():
     for source, page in PAGES.items():
         body = convert_links((root / "docs" / source).read_text(), args.ref)
         lines = body.splitlines()
-        notice = (f"Documentation for the 1.8.0 development build. "
+        notice = (f"Documentation for the 1.9.0 development build. "
                   f"[Source]({REPO}/blob/{quote(args.ref, safe='/')}/docs/{source}).")
         lines[1:1] = ["", notice]
         (args.wiki_dir / f"{page}.md").write_text("\n".join(lines) + "\n")
