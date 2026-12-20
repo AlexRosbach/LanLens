@@ -1007,6 +1007,10 @@ class UiSettings(BaseModel):
     show_vsphere: Optional[bool] = None
     show_applications_nav: Optional[bool] = None
     show_patches_nav: Optional[bool] = None
+    show_certificates_nav: Optional[bool] = None
+    show_traffic_nav: Optional[bool] = None
+    show_ai_analysis_nav: Optional[bool] = None
+    show_device_type_estimates: Optional[bool] = None
     advanced_view_enabled: bool = False
     show_cmdb_integrations: bool = False
     show_services_nav: bool = False
@@ -1052,6 +1056,10 @@ class AllSettings(BaseModel):
     show_vsphere: bool = False
     show_applications_nav: bool = False
     show_patches_nav: bool = False
+    show_certificates_nav: bool = False
+    show_traffic_nav: bool = False
+    show_ai_analysis_nav: bool = False
+    show_device_type_estimates: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"
     dhcp_end: Optional[str] = "192.168.1.254"
     dhcp_ranges: List[DhcpRange] = Field(default_factory=list)

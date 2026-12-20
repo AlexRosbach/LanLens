@@ -32,6 +32,7 @@ READ_ROUTES = (
     "/api/services", "/api/services/groups",
     "/api/devices/{device_id}/services", "/api/devices/{device_id}/services/{service_id}",
     "/api/segments", "/api/inventory/applications", "/api/inventory/patches", "/api/inventory/topology",
+    "/api/ai-analysis", "/api/ai-analysis/{analysis_id}",
     "/api/traffic/relations", "/api/traffic/map", "/api/traffic/timeline", "/api/traffic/status",
     "/api/device-types", "/api/device-types/reviews", "/api/device-types/{device_id}",
     "/api/certificates", "/api/certificates/cbom", "/api/certificates/cbom/coverage", "/api/certificates/cbom/export",
@@ -160,6 +161,8 @@ def route_features(path: str) -> list[str]:
         return ["advanced_view_enabled", "show_applications_nav"]
     if path == "/api/inventory/patches":
         return ["advanced_view_enabled", "show_patches_nav"]
+    if path.startswith("/api/ai-analysis"):
+        return ["advanced_view_enabled", "show_ai_analysis_nav"]
     if path.startswith("/api/traffic"):
         return ["advanced_view_enabled", "show_traffic_nav"]
     if path.startswith("/api/device-types"):
