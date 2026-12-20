@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { CertificateFacts as Facts_, CertificateStatus } from '../../api/insights'
 import { useI18n } from '../../i18n'
 import Badge from '../ui/Badge'
@@ -31,7 +32,7 @@ export const keyText = (certificate: Pick<Facts_, 'key_algorithm' | 'key_size' |
 export default function CertificateDetails({ certificate, endpoints = [] }: { certificate: Facts_; endpoints?: string[] }) {
   const { t, lang } = useI18n()
   const lines = (values: string[]) => <>{values.map((value) => <span key={value} className="block break-all">{value}</span>)}</>
-  const items: [string, React.ReactNode][] = [
+  const items: [string, ReactNode][] = [
     [t('ce_subject'), certificate.subject],
     [t('ce_issuer'), certificate.self_signed ? t('ce_self_signed') : certificate.issuer],
     [t('ce_from'), formatDay(certificate.not_before, lang)],
