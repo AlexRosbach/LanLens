@@ -1,5 +1,6 @@
 from datetime import datetime
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -248,6 +249,8 @@ class Service(Base):
     tls_sans = Column(Text, nullable=True)
     tls_self_signed = Column(Boolean, nullable=True)
     tls_error = Column(Text, nullable=True)
+    # Parsed certificate plus negotiated protocol and cipher of the last check.
+    tls_details_json = Column(Text, nullable=True)
 
     # ── Meta ───────────────────────────────────────────────────────────────────
     sort_order = Column(Integer, default=0)
@@ -1027,3 +1030,122 @@ class VsphereDebugLog(Base):
     level = Column(String(16), nullable=False)
     message = Column(String(512), nullable=False)
     details_json = Column(Text, nullable=False, default="{}")
+
+
+class TlsEndpoint(Base):
+    """Last TLS handshake with an open port of a device (#191)."""
+    __tablename__ = "tls_endpoints"
+    __table_args__ = (UniqueConstraint("device_id", "port", name="uq_tls_endpoint_device_port"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False)
+    port = Column(Integer, nullable=False)
+    status = Column(String(16), nullable=False)  # ok/unavailable
+    protocol = Column(String(16), nullable=True)
+    cipher = Column(String(128), nullable=True)
+    details_json = Column(Text, nullable=True)
+    error = Column(String(500), nullable=True)
+    checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DeviceTypeInference(Base):
+    """Latest estimate of a device type; never the documented class (#131)."""
+    __tablename__ = "device_type_inferences"
+
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    predicted_class = Column(String(64), nullable=False)
+    confidence = Column(Float, nullable=False)
+    distribution_json = Column(Text, nullable=False)
+    evidence_json = Column(Text, nullable=False)
+    provider = Column(String(32), nullable=False)
+    model_version = Column(String(64), nullable=False)
+    # pending, unknown, accepted, rejected or applied (automatically)
+    review_status = Column(String(16), nullable=False, default="pending", index=True)
+    reviewed_by = Column(String(64), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    evaluated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DeviceTypeReview(Base):
+    """Audit trail of decisions on estimates; accepted ones are local examples."""
+    __tablename__ = "device_type_reviews"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
+    decision = Column(String(16), nullable=False)  # accepted/rejected/applied/cleared
+    predicted_class = Column(String(64), nullable=False)
+    confidence = Column(Float, nullable=False)
+    previous_class = Column(String(64), nullable=True)
+    provider = Column(String(32), nullable=False)
+    model_version = Column(String(64), nullable=False)
+    features_json = Column(Text, nullable=False)
+    username = Column(String(64), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class FlowExporter(Base):
+    """A switch or firewall allowed to send NetFlow, IPFIX or sFlow (#85)."""
+    __tablename__ = "flow_exporters"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    address = Column(String(45), nullable=False, unique=True)
+    name = Column(String(128), nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    sampling_rate = Column(Integer, nullable=True)  # only if the exporter does not report it
+    protocol = Column(String(16), nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)
+    packets = Column(BigInteger, nullable=False, default=0)
+    flows = Column(BigInteger, nullable=False, default=0)
+    errors = Column(BigInteger, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class FlowRelation(Base):
+    """Client, server and port that were seen talking to each other."""
+    __tablename__ = "flow_relations"
+    __table_args__ = (
+        UniqueConstraint("client_ip", "server_ip", "protocol", "port", name="uq_flow_relation"),
+        Index("ix_flow_relations_server", "server_ip"),
+        Index("ix_flow_relations_last_seen", "last_seen"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    client_ip = Column(String(45), nullable=False)
+    server_ip = Column(String(45), nullable=False)
+    protocol = Column(Integer, nullable=False)
+    port = Column(Integer, nullable=False)
+    first_seen = Column(DateTime, nullable=False)
+    last_seen = Column(DateTime, nullable=False)
+
+
+class FlowBucket(Base):
+    """Traffic of one relation in one hour."""
+    __tablename__ = "flow_buckets"
+    __table_args__ = (
+        UniqueConstraint("relation_id", "bucket_start", name="uq_flow_bucket"),
+        Index("ix_flow_buckets_start", "bucket_start"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    relation_id = Column(Integer, ForeignKey("flow_relations.id", ondelete="CASCADE"), nullable=False)
+    bucket_start = Column(DateTime, nullable=False)
+    bytes = Column(BigInteger, nullable=False, default=0)
+    packets = Column(BigInteger, nullable=False, default=0)
+    flows = Column(BigInteger, nullable=False, default=0)
+
+
+class AiAnalysis(Base):
+    """Result of an optional language model analysis; a recommendation, not a fact (#96)."""
+    __tablename__ = "ai_analyses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(32), nullable=False)  # anomalies/topology
+    provider = Column(String(32), nullable=False)
+    model = Column(String(128), nullable=False)
+    status = Column(String(16), nullable=False, default="running")  # running/done/error
+    payload_json = Column(LongText, nullable=False)  # exactly what was sent
+    result_json = Column(LongText, nullable=True)
+    error = Column(String(500), nullable=True)
+    created_by = Column(String(64), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    finished_at = Column(DateTime, nullable=True)

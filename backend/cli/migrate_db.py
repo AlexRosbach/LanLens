@@ -1254,11 +1254,18 @@ def migrate():
             conn.execute(text("ALTER TABLE segments ADD COLUMN agent_report_limit INTEGER"))
             print("Migration: added segments.agent_report_limit")
 
+        # ── #191 ── certificate details of a service check ────────────────
+        if _table_exists(conn, "services") and not _column_exists(conn, "services", "tls_details_json"):
+            conn.execute(text("ALTER TABLE services ADD COLUMN tls_details_json TEXT"))
+            print("Migration: added services.tls_details_json")
+
         conn.commit()
 
     # References windows_agents, therefore created after that table is upgraded.
-    from backend.models import AgentReportSlot
-    AgentReportSlot.__table__.create(bind=engine, checkfirst=True)
+    from backend import models
+    for model in (models.AgentReportSlot, models.TlsEndpoint, models.DeviceTypeInference, models.DeviceTypeReview,
+                  models.FlowExporter, models.FlowRelation, models.FlowBucket, models.AiAnalysis):
+        model.__table__.create(bind=engine, checkfirst=True)
     if engine.dialect.name in {"mysql", "mariadb"}:
         with engine.begin() as conn:
             column = next(item for item in sa_inspect(conn).get_columns("deep_scan_findings") if item["name"] == "value_json")

@@ -51,6 +51,7 @@ ADMIN_ONLY_PREFIXES = (
 ADMIN_WRITE_PREFIXES = (
     "/api/settings", "/api/idoit", "/api/cmdb", "/api/vsphere", "/api/scan-nodes",
     "/api/agents", "/api/plugins", "/api/auto-scan-rules", "/api/snmp/profiles",
+    "/api/certificates/config",
 )
 # Personal, harmless writes every signed-in role needs for the UI to work.
 ALL_ROLE_WRITE_ROUTES = {

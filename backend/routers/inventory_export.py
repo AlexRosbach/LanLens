@@ -16,6 +16,8 @@ from ..database import get_db
 from ..models import Device, DeviceChangeEvent, DhcpAuthorizedServer, DhcpObservation, User
 from ..services.dhcp_monitor import observation_to_response as dhcp_response
 from ..services.idoit_application_status import installation_status, status_context
+from ..services.certificate_inventory import FEATURE as CERTIFICATE_FEATURE, collect_certificates
+from ..services.certificates import CERTIFICATE_FINDING_TYPE
 from ..services.patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, patch_entries, summarize_patch_history
 from ..services.plugin_registry import is_plugin_enabled
 from ..services.settings_helpers import get_setting_value, is_advanced_feature_enabled, is_advanced_view_enabled
@@ -27,7 +29,7 @@ router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
 SOFTWARE_KEY = "installed_software"
 SECTIONS = (
-    "services_and_ports", "ip_history", "findings", "software", "patches", "agent", "relationships",
+    "services_and_ports", "ip_history", "findings", "software", "patches", "certificates", "agent", "relationships",
     "dns_names", "passive_discovery", "dhcp", "snmp",
 )
 
@@ -76,6 +78,8 @@ def _disabled_sections(db: Session) -> dict[str, str]:
     disabled = {}
     if get_setting_value(db, "dns_names_enabled", "false") != "true":
         disabled["dns_names"] = "dns_names_enabled"
+    if not is_advanced_feature_enabled(db, CERTIFICATE_FEATURE):
+        disabled["certificates"] = CERTIFICATE_FEATURE
     if not is_plugin_enabled(db, "passive-discovery"):
         disabled["passive_discovery"] = "show_passive_discovery"
     if not is_advanced_feature_enabled(db, "show_dhcp_monitor_nav"):
@@ -127,11 +131,14 @@ def export_inventory(
             findings = deep_scan.get_findings(device.id, None, db, user)
             if "findings" in active:
                 # Installed software and patches have their own, readable sections.
-                record["findings"] = [item for item in findings if not _is_software(item) and not _is_patch_history(item)]
+                record["findings"] = [item for item in findings if not _is_software(item) and not _is_patch_history(item)
+                                      and item.finding_type != CERTIFICATE_FINDING_TYPE]
             if "software" in active:
                 record["software"] = _software(findings, device.id, db)
             if "patches" in active:
                 record["patches"] = _patches(findings)
+        if "certificates" in active:
+            record["certificates"] = collect_certificates(db, [device.id])
         if "agent" in active:
             record["agent"] = deep_scan.get_agent_status(device.id, db, user)
         if "relationships" in active:

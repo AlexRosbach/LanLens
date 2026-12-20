@@ -34,6 +34,22 @@ async def _diagnostic_notification_job():
         await _send_notification_deliveries(db)
 
 
+def _certificate_maintenance():
+    from .certificate_inventory import maintenance
+    with SessionLocal() as db:
+        return maintenance(db)
+
+
+async def _certificate_job():
+    import asyncio
+    try:
+        result = await asyncio.to_thread(_certificate_maintenance)
+        if result:
+            logger.info("Certificate maintenance: %s", result)
+    except Exception:
+        logger.exception("Certificate maintenance failed")
+
+
 async def _vsphere_scan_job():
     from ..routers.vsphere import scheduled_discovery_tick
     await scheduled_discovery_tick()
@@ -201,6 +217,9 @@ def start_scheduler(interval_minutes: int = DEFAULT_INTERVAL_MINUTES):
                        id="diagnostic_notification_delivery", replace_existing=True, max_instances=1)
     _scheduler.add_job(_vsphere_scan_job, trigger=IntervalTrigger(seconds=60),
                        id="vsphere_scan", replace_existing=True, max_instances=1, coalesce=True)
+    # Checks hourly whether the daily work is due, so a restart does not skip a day.
+    _scheduler.add_job(_certificate_job, trigger=IntervalTrigger(hours=1),
+                       id="certificate_maintenance", replace_existing=True, max_instances=1, coalesce=True)
 
 
 def _add_or_reschedule_job(interval_minutes: int):

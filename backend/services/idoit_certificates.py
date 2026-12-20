@@ -75,6 +75,13 @@ def matching_certificates(rows: list[dict[str, Any]], data: dict[str, Any]) -> l
     if not name:
         return []
     named = [row for row in rows if _plain(row.get("common_name")) == name]
+    if thumbprint := description_thumbprint(data.get("description")):
+        # The thumbprint identifies a certificate exactly. A row that carries
+        # another one is another certificate, even with the same dates.
+        known = [row for row in rows if description_thumbprint(row.get("description")) == thumbprint]
+        if known:
+            return [min(known, key=_entry_number)] if all(_written_by_lanlens(row) for row in known) else known
+        named = [row for row in named if not description_thumbprint(row.get("description"))]
     matches = [row for row in named if same_date(row.get("expire_date"), data.get("expire_date"))]
     if not matches:
         matches = [row for row in named if _written_by_lanlens(row) and not date_candidates(row.get("expire_date"))]
@@ -84,14 +91,23 @@ def matching_certificates(rows: list[dict[str, Any]], data: dict[str, Any]) -> l
     return matches
 
 
+def description_thumbprint(description: Any) -> str:
+    """The thumbprint LanLens wrote into a description, or an empty string."""
+    for line in _description_lines(description):
+        if match := re.fullmatch(r"thumbprint: ([0-9a-f]{40})", line):
+            return match.group(1).upper()
+    return ""
+
+
 def _written_by_lanlens(row: dict[str, Any]) -> bool:
     return LANLENS_MARKER in _plain(row.get("description"))
 
 
 # ── Superfluous copies ───────────────────────────────────────────────────────
 
-_GENERATED_LABELS = ("subject:", "issuer:", "sans:", "endpoint:", "status:", "self-signed:", "error:")
-_IDENTITY_LABELS = ("subject:", "issuer:", "sans:")
+_GENERATED_LABELS = ("subject:", "issuer:", "sans:", "endpoint:", "status:", "self-signed:", "error:",
+                     "thumbprint:", "serial:", "valid from:", "store:", "purpose:", "key:", "private key:")
+_IDENTITY_LABELS = ("subject:", "issuer:", "sans:", "thumbprint:")
 
 
 def _description_lines(value: Any) -> list[str]:
