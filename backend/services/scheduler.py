@@ -34,27 +34,33 @@ async def _diagnostic_notification_job():
         await _send_notification_deliveries(db)
 
 
-def _certificate_maintenance():
+def _hourly_maintenance() -> dict:
+    """Independent steps: a failing one must not keep the others from running."""
     from .certificate_inventory import maintenance
     from .device_type_inference import is_enabled, recalculate
-    from .flow_collector import FEATURE as TRAFFIC_FEATURE, cleanup
-    with SessionLocal() as db:
-        result = maintenance(db)
-        if is_enabled(db):
-            result["device_types"] = recalculate(db)
-        if is_advanced_feature_enabled(db, TRAFFIC_FEATURE):
-            result["traffic"] = cleanup(db)
-        return result
+    from .flow_collector import cleanup
+    steps = {
+        # Also while the feature is off: stored connections must still expire.
+        "traffic": cleanup,
+        "certificates": maintenance,
+        "device_types": lambda db: recalculate(db) if is_enabled(db) else {},
+    }
+    result = {}
+    for name, step in steps.items():
+        try:
+            with SessionLocal() as db:
+                if outcome := step(db):
+                    result[name] = outcome
+        except Exception:
+            logger.exception("Hourly maintenance failed: %s", name)
+    return result
 
 
-async def _certificate_job():
+async def _hourly_maintenance_job():
     import asyncio
-    try:
-        result = await asyncio.to_thread(_certificate_maintenance)
-        if result:
-            logger.info("Certificate maintenance: %s", result)
-    except Exception:
-        logger.exception("Certificate maintenance failed")
+    result = await asyncio.to_thread(_hourly_maintenance)
+    if result:
+        logger.debug("Hourly maintenance: %s", result)
 
 
 async def _vsphere_scan_job():
@@ -225,8 +231,8 @@ def start_scheduler(interval_minutes: int = DEFAULT_INTERVAL_MINUTES):
     _scheduler.add_job(_vsphere_scan_job, trigger=IntervalTrigger(seconds=60),
                        id="vsphere_scan", replace_existing=True, max_instances=1, coalesce=True)
     # Checks hourly whether the daily work is due, so a restart does not skip a day.
-    _scheduler.add_job(_certificate_job, trigger=IntervalTrigger(hours=1),
-                       id="certificate_maintenance", replace_existing=True, max_instances=1, coalesce=True)
+    _scheduler.add_job(_hourly_maintenance_job, trigger=IntervalTrigger(hours=1),
+                       id="hourly_maintenance", replace_existing=True, max_instances=1, coalesce=True)
 
 
 def _add_or_reschedule_job(interval_minutes: int):

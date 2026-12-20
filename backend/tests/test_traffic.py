@@ -117,3 +117,19 @@ def test_collector_listens_only_when_enabled_and_stores_on_stop(insights):
         assert client.get("/api/traffic/relations").json()["total"] == 0
     finally:
         service.stop()
+
+
+def test_stored_connections_expire_even_if_the_feature_is_off_and_other_steps_fail(insights, monkeypatch):
+    from backend.services import certificate_inventory, scheduler
+    _, sessions = insights
+    collect(sessions, setup_network(sessions), [("192.168.10.1", REQUEST)], datetime.utcnow() - timedelta(days=40))
+    with sessions() as db:
+        set_value(db, "show_traffic_nav", "false")
+        db.commit()
+
+    def broken(_):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(certificate_inventory, "maintenance", broken)
+    monkeypatch.setattr(scheduler, "SessionLocal", sessions)
+    result = scheduler._hourly_maintenance()
+    assert result["traffic"] == {"buckets": 2, "relations": 2} and "device_types" in result and "certificates" not in result
