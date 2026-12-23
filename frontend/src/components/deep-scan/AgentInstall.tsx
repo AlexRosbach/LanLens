@@ -8,6 +8,7 @@ import { formatDayTime, formatRelativeTime, parseDateStr } from '../../utils/for
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import { Cell, CheckField, Choice, errorDetail, EVERY_DAY, Heading, Icon, Panel, ScheduleFields, scheduleValid, SelectField, Table, TextField, Two, type ScheduleValue } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 
 const VALIDITIES = ['60', '1440', '10080', '43200', '129600', '525600', 'never'] as const
 const ENROLLED_SHOWN = 8
@@ -165,6 +166,7 @@ export default function AgentInstall({ initialPlatform }: { initialPlatform: 'wi
 function TokenList({ tokens, onChanged }: { tokens: EnrollmentToken[]; onChanged: () => Promise<void> }) {
   const { t, lang } = useI18n()
   const [busy, setBusy] = useState(false)
+  const sort = useSort()
 
   async function change(token: EnrollmentToken, remove: boolean) {
     const disablesAgent = !token.reusable && token.last_used_at !== null
@@ -186,10 +188,14 @@ function TokenList({ tokens, onChanged }: { tokens: EnrollmentToken[]; onChanged
     <section>
       <Heading title={t('ds_tk_title')} hint={t('ds_tk_hint')} />
       {tokens.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('ds_tk_none')}</p> : (
-        <Table testId="token-table" columns={[{ label: t('ds_tk_token') }, { label: t('ds_tk_for') }, { label: t('ds_tk_until') }, { label: t('ds_tk_used'), align: 'right' }, { label: t('ds_state') }, { label: t('ds_tk_revoke'), hidden: true }]}>
-          {tokens.map((token) => {
-            const expired = token.expires_at !== null && parseDateStr(token.expires_at).getTime() <= Date.now()
-            const consumed = !token.reusable && token.last_used_at !== null
+        <Table sort={sort} testId="token-table" columns={[{ sortKey: 'name', label: t('ds_tk_token') }, { sortKey: 'reusable', label: t('ds_tk_for') }, { sortKey: 'expires_at', label: t('ds_tk_until') }, { sortKey: 'used', label: t('ds_tk_used'), align: 'right' }, { sortKey: 'state', label: t('ds_state') }, { label: t('ds_tk_revoke'), hidden: true }]}>
+          {sort.apply(tokens.map((token) => ({ token, expired: token.expires_at !== null && parseDateStr(token.expires_at).getTime() <= Date.now(), consumed: !token.reusable && token.last_used_at !== null })), {
+            name: ({ token }) => token.name,
+            reusable: ({ token }) => token.reusable,
+            expires_at: ({ token }) => token.expires_at,
+            used: ({ token, consumed }) => token.reusable ? token.usage_count : consumed ? 1 : 0,
+            state: ({ token, expired, consumed }) => token.revoked_at ? 3 : consumed ? 1 : expired ? 2 : 0,
+          }).map(({ token, expired, consumed }) => {
             // Removing an expired token must never disable the agent that used it.
             const remove = token.revoked_at !== null || (expired && !consumed)
             return (

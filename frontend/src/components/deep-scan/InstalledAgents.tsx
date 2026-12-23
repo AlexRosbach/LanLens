@@ -11,6 +11,7 @@ import {
   buttonLink, Cell, deepScanLink, Empty, EVERY_DAY, Facts, formatDays, Icon, Pager, ScheduleFields, scheduleValid, SearchField, SelectField, Table, Two,
   useIntervalText, useMediaQuery, type ScheduleValue,
 } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 
 export const AGENTS_PER_PAGE = 50
 export const AGENT_STATES = ['all', 'failed', 'running', 'waiting', 'outdated', 'updating', 'update_failed', 'update_manual', 'not_capable', 'local', 'revoked'] as const
@@ -38,6 +39,9 @@ export default function InstalledAgents({ overview, query, onQuery, onChanged }:
   const [busy, setBusy] = useState(false)
   const latestQuery = useRef(query)
   latestQuery.current = query
+  // The server sorts all agents, not only the page shown here.
+  const sort = useSort((state) => onQuery({ ...latestQuery.current, sort: state?.key, direction: state?.direction, offset: 0 }),
+    query.sort ? { key: query.sort, direction: query.direction ?? 'asc' } : null)
 
   function filter(change: Partial<AgentListQuery>) {
     // A selection always belongs to the list it was made in.
@@ -189,10 +193,10 @@ export default function InstalledAgents({ overview, query, onQuery, onChanged }:
       )}
 
       {overview.items.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('agent_no_match')}</p> : wide ? (
-        <Table testId="agent-table" minWidth={900} columns={[
+        <Table sort={sort} testId="agent-table" minWidth={900} columns={[
           checkbox(t('agent_select_page'), pageSelected, (on) => toggle(pageIds, on), pageIds.length === 0),
-          { label: t('col_device') }, { label: t('agent_col_location') }, { label: t('agent_col_schedule') }, { label: t('agent_col_last') },
-          { label: t('agent_col_version') }, { label: t('ds_state') }, { label: t('edit'), hidden: true },
+          { sortKey: 'name', label: t('col_device') }, { sortKey: 'segment_name', label: t('agent_col_location') }, { sortKey: 'schedule', label: t('agent_col_schedule') }, { sortKey: 'last_report_at', label: t('agent_col_last') },
+          { sortKey: 'version', label: t('agent_col_version') }, { sortKey: 'state', label: t('ds_state') }, { label: t('edit'), hidden: true },
         ]}>
           {overview.items.map((item) => (
             <tr key={item.agent_id} className={selected.has(item.agent_id) ? 'bg-surface2' : ''}>

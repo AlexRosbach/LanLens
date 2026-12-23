@@ -6,6 +6,7 @@ import { systemName, vmwareHardware } from '../../utils/vmwareHardware'
 import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import { buttonLink, Cell, deepScanLink, Empty, Icon, linkClass, LoadError, Pager, SearchField, SelectField, Table } from '../ui/kit'
+import { sortParams, useSort } from '../ui/sorting'
 
 const PAGE_SIZE = 25
 const KINDS: VsphereKind[] = ['vm', 'host', 'cluster', 'datacenter', 'network']
@@ -29,6 +30,7 @@ export default function VmwareInventory({ config, revision }: { config: VsphereC
   const [status, setStatus] = useState(() => params.get('state') ?? '')
   const [cluster, setCluster] = useState('')
   const [page, setPage] = useState(1)
+  const sort = useSort(() => setPage(1))
   const [inventory, setInventory] = useState<VsphereInventory | null>(null)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -37,10 +39,10 @@ export default function VmwareInventory({ config, revision }: { config: VsphereC
 
   useEffect(() => {
     let active = true
-    vsphereApi.inventory({ kind, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE, search: search || undefined, match_status: status || undefined, cluster_id: cluster || undefined })
+    vsphereApi.inventory({ kind, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE, search: search || undefined, match_status: status || undefined, cluster_id: cluster || undefined, ...sortParams(sort.state) })
       .then((data) => { if (active) { setInventory(data); setFailed(false) } }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [kind, page, search, status, cluster, revision, retry])
+  }, [kind, page, search, status, cluster, revision, retry, sort.state])
   useEffect(() => {
     let active = true
     Promise.all((['host', 'cluster', 'datacenter'] as const).map((item) => vsphereApi.inventory({ kind: item, limit: 100 })))
@@ -118,8 +120,8 @@ export default function VmwareInventory({ config, revision }: { config: VsphereC
         </>}
       </div>
       {inventory.items.length === 0 ? <p className="rounded-xl border border-border bg-surface px-5 py-6 text-sm text-text-muted">{t('ds_vm_no_match')}</p> : (
-        <Table testId="vmware-inventory" minWidth={Math.max(720, 280 + (columns.length + attributes.length) * 130)} columns={[
-          { label: t('credential_name') }, ...columns.map(([, label]) => ({ label: t(label) })), ...attributes.map(([, label]) => ({ label })), { label: t('ds_vm_match') },
+        <Table sort={sort} testId="vmware-inventory" minWidth={Math.max(720, 280 + (columns.length + attributes.length) * 130)} columns={[
+          { sortKey: 'name', label: t('credential_name') }, ...columns.map(([key, label]) => ({ sortKey: key, label: t(label) })), ...attributes.map(([key, label]) => ({ sortKey: `attribute:${key}`, label })), { sortKey: 'match_status', label: t('ds_vm_match') },
         ]}>
           {inventory.items.map((item) => (
             <tr key={item.id}>

@@ -20,4 +20,19 @@ foreach ($codePage in 850, 437, 65001) {
 if ($null -ne $method.Invoke($agent, @('if($false){1}'))) { throw 'Empty output must be omitted.' }
 $multi = $method.Invoke($agent, @('@([pscustomobject]@{A=1},[pscustomobject]@{A=2}) | ConvertTo-Json'))
 if (@($multi).Count -ne 2) { throw 'Formatted JSON with several lines must stay valid.' }
+# The certificate collector against the real store: the public part and a flag, nothing else.
+$command = $type.GetField('CertificateCommand').GetValue($null)
+$certificate = New-SelfSignedCertificate -DnsName 'lanlens-collector.example.test' -CertStoreLocation 'Cert:\LocalMachine\My' -FriendlyName $expected
+try {
+    $value = $method.Invoke($agent, @($command))
+    if ($null -eq $value -or $value['Format'] -cne 'lanlens-certificates') { throw 'The certificate collector returned nothing.' }
+    $der = [Convert]::ToBase64String($certificate.RawData)
+    $found = @($value['Certificates'] | Where-Object { $_['Der'] -ceq $der })
+    if ($found.Count -ne 1) { throw "The new certificate was found $($found.Count) times." }
+    if ($found[0]['Store'] -cne 'My' -or $found[0]['PrivateKey'] -ne $true) { throw 'Store or key flag is wrong.' }
+    if ($found[0]['Name'] -cne $expected) { throw "Unexpected friendly name $($found[0]['Name'])" }
+    if (($found[0].Keys | Sort-Object) -join ',' -cne 'Der,Name,PrivateKey,Store') { throw 'The collector sends other fields.' }
+} finally {
+    Remove-Item -LiteralPath "Cert:\LocalMachine\My\$($certificate.Thumbprint)" -DeleteKey
+}
 Write-Output 'Windows Agent encoding verified.'

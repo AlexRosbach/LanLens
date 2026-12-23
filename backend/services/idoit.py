@@ -31,7 +31,9 @@ from sqlalchemy.orm import Session
 from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
 from .mac_vendor import normalize_mac
 from .idoit_application_status import APPLICATION_MATCHING_REVISION
-from .idoit_certificates import matching_certificates, same_date
+from .certificate_inventory import CONFIG_KEYS as CERTIFICATE_CONFIG_KEYS, FEATURE as CERTIFICATE_FEATURE, collect_certificates
+from .settings_helpers import get_setting_value, is_advanced_feature_enabled
+from .idoit_certificates import description_thumbprint, matching_certificates, same_date
 from .notification import request_json_via_validated_url
 from .passive_discovery import deduplicate_observations
 from .snmp import bulk_identities_for_devices, identity_for_device
@@ -1606,11 +1608,13 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
         # Do not fabricate a name from the service label or endpoint.
         if not common_name.strip() or not service.tls_expires_at:
             continue
+        thumbprint = _service_thumbprint(service)
         description_parts = [
             value for value in (
                 f"Subject: {service.tls_subject}" if service.tls_subject else None,
                 f"Issuer: {service.tls_issuer}" if service.tls_issuer else None,
                 f"SANs: {service.tls_sans}" if service.tls_sans else None,
+                f"Thumbprint: {thumbprint}" if thumbprint else None,
                 f"Endpoint: {endpoint}" if endpoint else None,
                 f"Status: {service.tls_status}" if service.tls_status else None,
                 f"Self-signed: {'yes' if service.tls_self_signed else 'no'}"
@@ -1642,6 +1646,57 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
             previous = grouped[group]
             previous["description"] = "\n".join(sorted(set(previous["description"].splitlines() + entry["description"].splitlines())))[:4000]
     return result
+
+
+def _service_thumbprint(service: Any) -> str:
+    try:
+        details = json.loads(getattr(service, "tls_details_json", None) or "{}")
+    except (TypeError, ValueError):
+        return ""
+    return str((details.get("certificate") or {}).get("thumbprint") or "")
+
+
+def _certificate_entries(device: Device, db: Optional[Session]) -> list[dict[str, Any]]:
+    """Checked services, plus certificates found on the device if enabled (#195).
+
+    Both describe the same kind of entry. A certificate that a service offers
+    and the device stores is transferred once.
+    """
+    entries = _tls_certificate_entries(device)
+    if db is None or not device.id or not (
+            is_advanced_feature_enabled(db, CERTIFICATE_FEATURE)
+            and get_setting_value(db, CERTIFICATE_CONFIG_KEYS["idoit_sync_enabled"], "false") == "true"):
+        return entries
+    known = {description_thumbprint(entry.get("description")): entry for entry in entries}
+    known.pop("", None)
+    # Entries of checks made before thumbprints were stored.
+    undated = {(str(entry.get("common_name")).casefold(), entry.get("expire_date")): entry
+               for entry in entries if not description_thumbprint(entry.get("description"))}
+    rows = collect_certificates(db, [device.id])
+    rows.sort(key=lambda row: (row["not_after"] or "", row["sha256"]), reverse=True)
+    for row in rows[:200]:
+        if not row["common_name"] or not row["not_after"] or not row["thumbprint"]:
+            continue
+        lines = [line for line in (
+            f"Subject: {row['subject']}" if row["subject"] else None,
+            f"Issuer: {row['issuer']}" if row["issuer"] else None,
+            f"SANs: {', '.join(row['sans'])}" if row["sans"] else None,
+            f"Thumbprint: {row['thumbprint']}", f"Serial: {row['serial']}",
+            f"Valid from: {str(row['not_before'])[:10]}" if row["not_before"] else None,
+            f"Key: {' '.join(str(part) for part in (row['key_algorithm'], row['key_size'], row['curve']) if part)}" if row["key_algorithm"] else None,
+            f"Purpose: {', '.join(row['purposes'])}" if row["purposes"] else None,
+            f"Private key: {'yes' if row['has_private_key'] else 'no'}" if row["has_private_key"] is not None else None,
+            *(f"Store: {store}" for store in row["stores"][:10]), *(f"Endpoint: {endpoint}" for endpoint in row["endpoints"][:10]),
+            f"Self-signed: {'yes' if row['self_signed'] else 'no'}", "Discovered by LanLens") if line]
+        entry = known.get(row["thumbprint"]) or undated.pop((row["common_name"].casefold(), row["not_after"][:10]), None)
+        if entry is None:
+            entries.append({"type": "SSL/TLS", "common_name": row["common_name"][:1000], "expire_date": row["not_after"][:10],
+                            "description": "\n".join(lines)[:4000]})
+        else:
+            # The status line changes daily close to expiry; the date does not.
+            own = entry["description"].splitlines()
+            entry["description"] = "\n".join([*lines[:-1], *(line for line in own if line not in lines and line.startswith(("Endpoint:", "Status:", "Error:"))), lines[-1]])[:4000]
+    return entries
 
 
 def _container_entries(raw: Any) -> list[dict[str, Any]]:
@@ -2075,7 +2130,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "mdns_discovery": passive_discovery.get("mdns_discovery"),
         "upnp_discovery": passive_discovery.get("upnp_discovery"),
         "passive_discovery": passive_discovery.get("passive_discovery"),
-        "tls_certificates": _tls_certificate_entries(device),
+        "tls_certificates": _certificate_entries(device, db),
         "containers": containers,
         "hypervisor": hypervisor,
         "licenses": licenses,
@@ -3970,7 +4025,9 @@ def _category_identity_key(category, data):
         return (text("title") or text("type"),) if text("title") or text("type") else None
     if category == "C__CATG__CERTIFICATE":
         serial = _drive_serial(data.get("serial") or data.get("serial_number")).casefold()
-        return ("serial", serial) if serial else ("certificate", text("common_name"), text("expire_date")[:10]) if text("common_name") and text("expire_date") else None
+        # Reissued on the same day: only the thumbprint tells them apart.
+        thumbprint = (description_thumbprint(data.get("description")),) if description_thumbprint(data.get("description")) else ()
+        return ("serial", serial) if serial else ("certificate", text("common_name"), text("expire_date")[:10], *thumbprint) if text("common_name") and text("expire_date") else None
     if category == "C__CATG__NET_CONNECTIONS_FOLDER":
         values = tuple(text(k) for k in ("port_from", "port_to", "protocol"))
         return values if all(values) else None

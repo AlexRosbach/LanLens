@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import Modal from '../ui/Modal'
 import { Cell, Pager, Table } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 
 const PAGE_SIZE = 25
 /** A rejected request carries a text, a failed job an object with a message. */
@@ -25,6 +26,7 @@ export default function CertificateCleanup({ onArchived }: { onArchived: () => v
   const [archived, setArchived] = useState<CertificateCleanupResult | null>(null)
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [page, setPage] = useState(1)
+  const sort = useSort(() => setPage(1))
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -32,7 +34,7 @@ export default function CertificateCleanup({ onArchived }: { onArchived: () => v
   const selected = items.filter(item => !skipped.has(keyOf(item)))
   const copies = selected.reduce((sum, item) => sum + item.copy_entry_ids.length, 0)
   const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
-  const visible = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const visible = sort.apply(items, { copies: (item) => item.copy_entry_ids.length }).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
   async function search() {
     setFound(null); setSkipped(new Set()); setPage(1)
@@ -92,10 +94,10 @@ export default function CertificateCleanup({ onArchived }: { onArchived: () => v
         </div>
         <Failures result={found} />
         {items.length > 0 && <>
-          <Table testId="certificate-copies" columns={[
+          <Table sort={sort} testId="certificate-copies" columns={[
             <input key="all" type="checkbox" aria-label={t('ic_select_all')} checked={selected.length === items.length}
               onChange={event => setSkipped(event.target.checked ? new Set() : new Set(items.map(keyOf)))} />,
-            { label: t('col_device') }, { label: t('ic_certificate') }, { label: t('ic_expires') }, { label: t('ic_keep') }, { label: t('ic_copies'), align: 'right' },
+            { sortKey: 'device_name', label: t('col_device') }, { sortKey: 'common_name', label: t('ic_certificate') }, { sortKey: 'expire_date', label: t('ic_expires') }, { sortKey: 'keep_entry_id', label: t('ic_keep') }, { sortKey: 'copies', label: t('ic_copies'), align: 'right' },
           ]}>
             {visible.map(item => (
               <tr key={keyOf(item)}>

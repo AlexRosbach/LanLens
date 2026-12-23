@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, ReactNode 
 import { deepScanTexts } from './deepScan'
 import { deviceTexts } from './devices'
 import { idoitTexts } from './idoit'
+import { insightTexts } from './insights'
 
 export type Lang = 'en' | 'de' | 'it' | 'zh'
 
@@ -34,6 +35,7 @@ const translations = {
   en: {
     ...deepScanTexts.en,
     ...deviceTexts.en,
+    ...insightTexts.en,
     ...idoitTexts.en,
     application_catalog_refreshing: "Refreshing catalog…",
     application_catalog: "i-doit catalog",
@@ -1649,6 +1651,7 @@ const translations = {
   de: {
     ...deepScanTexts.de,
     ...deviceTexts.de,
+    ...insightTexts.de,
     ...idoitTexts.de,
     application_catalog_refreshing: "Katalog wird aktualisiert…",
     application_catalog: "i-doit-Katalog",
@@ -3264,6 +3267,7 @@ const translations = {
   it: {
     ...deepScanTexts.it,
     ...deviceTexts.it,
+    ...insightTexts.it,
     ...idoitTexts.it,
     application_catalog_refreshing: "Aggiornamento del catalogo…",
     application_catalog: "Catalogo i-doit",
@@ -4879,6 +4883,7 @@ const translations = {
   zh: {
     ...deepScanTexts.zh,
     ...deviceTexts.zh,
+    ...insightTexts.zh,
     ...idoitTexts.zh,
     application_catalog_refreshing: "正在刷新目录…",
     application_catalog: "i-doit 目录",

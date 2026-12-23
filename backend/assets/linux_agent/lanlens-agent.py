@@ -51,8 +51,8 @@ UPDATE_STATE_FILE = "/etc/lanlens-agent/update.json"
 UPDATE_LOCK = "/etc/lanlens-agent/update.lock"
 UPDATE_BUNDLE_PATHS = (AGENT_SCRIPT, "/usr/local/bin/lanlens-agent", "/etc/systemd/system/lanlens-agent.service",
                        "/etc/systemd/system/lanlens-agent-update.service", RELEASE_FILE)
-AGENT_VERSION = "1.8.0"
-AGENT_BUILD = "20261218.0011"
+AGENT_VERSION = "1.8.1"
+AGENT_BUILD = "20261220.0003"
 MIN_REPORT_GAP = 31
 SETTINGS_POLL_SECONDS = 60
 RETRY_BASE_SECONDS = 60
@@ -405,6 +405,58 @@ def patch_history():
     return None
 
 
+CERTIFICATE_PATHS = (
+    "/etc/letsencrypt/live", "/etc/ssl", "/etc/pki/tls/certs", "/etc/pki/nginx", "/etc/nginx", "/etc/apache2",
+    "/etc/httpd", "/etc/haproxy", "/etc/caddy", "/etc/traefik", "/etc/postfix", "/etc/dovecot",
+    "/etc/ldap", "/etc/openldap", "/etc/mysql", "/etc/postgresql", "/etc/cockpit/ws-certs.d", "/etc/pve/local",
+    "/etc/openvpn", "/etc/docker/certs.d", "/etc/kubernetes/pki", "/opt/certs", "/srv/certs",
+)
+CERTIFICATE_BYTES = 140000
+CERTIFICATE_PATTERN = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
+
+
+def certificates():
+    """Public certificates in the usual server directories.
+
+    Only the first certificate block of a file leaves the host, never a
+    private key in the same file. Bundles of trusted authorities are skipped.
+    """
+    lines, size, files = ["#lanlens-certificates"], 0, 0
+    for root in CERTIFICATE_PATHS:
+        if not os.path.isdir(root):
+            continue
+        if not os.access(root, os.R_OK | os.X_OK):
+            lines.append("#unreadable:" + root)
+            continue
+        for folder, names, entries in os.walk(root, followlinks=True):
+            if folder[len(root):].count(os.sep) >= 3:
+                names[:] = []
+            names[:] = sorted(name for name in names if os.path.join(folder, name) != "/etc/ssl/certs")
+            for entry in sorted(entries):
+                path = os.path.join(folder, entry)
+                if not entry.lower().endswith((".pem", ".crt", ".cer", ".cert")) or "\n" in path:
+                    continue
+                files += 1
+                if files > 400:
+                    LOGGER.warning("Certificate collection limit reached")
+                    return "\n".join(lines)
+                try:
+                    if not os.path.isfile(path) or os.path.getsize(path) > 65536:
+                        continue
+                    with open(path, encoding="ascii", errors="ignore") as source:
+                        blocks = CERTIFICATE_PATTERN.findall(source.read())
+                except OSError:
+                    continue
+                if not 1 <= len(blocks) <= 8:
+                    continue
+                size += len(blocks[0]) + len(path) + 8
+                if size > CERTIFICATE_BYTES:
+                    LOGGER.warning("Certificate collection limit reached")
+                    return "\n".join(lines)
+                lines.extend(("#file:" + path, blocks[0]))
+    return "\n".join(lines)
+
+
 def proxmox_configs(kind):
     """Preserve useful inventory without uploading credentials or raw configs."""
     folder, marker, name_field = ("qemu-server", "VMID", "name") if kind == "qemu" else ("lxc", "CTID", "hostname")
@@ -539,6 +591,8 @@ def findings():
             result.append({"finding_type": "container", "key": "k3s_pods", "value": pods})
     # Last, so the other findings take precedence over the output limits.
     if time.monotonic() < deadline:
+        result.append({"finding_type": "certificate", "key": "local_certificates", "value": certificates(),
+                       "source": "lanlens_linux_agent"})
         patches = patch_history()
         if patches:
             result.append({"finding_type": "patch", "key": "patch_history", "value": patches,

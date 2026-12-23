@@ -8,7 +8,7 @@
 
 ### Self-hosted network inventory & documentation — from discovery to deep insight
 
-[![Version](https://img.shields.io/badge/version-1.8.0-6366f1)](https://github.com/AlexRosbach/LanLens)
+[![Version](https://img.shields.io/badge/version-1.8.1-6366f1)](https://github.com/AlexRosbach/LanLens)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 [![Docker Hub](https://img.shields.io/docker/pulls/alexrosbach/lanlens?color=0ea5e9)](https://hub.docker.com/r/alexrosbach/lanlens)
 [![Follow on X](https://img.shields.io/badge/X-@itneedtoknow-000000)](https://x.com/itneedtoknow)
@@ -37,6 +37,8 @@ LanLens turns a Docker host into a local network scanner that discovers MAC/IP d
 - Optional Windows and Linux Agents report inventory over outbound HTTPS, including systems outside the LAN — no inbound WinRM or SSH required. Use a single-use token per endpoint or a reusable token for fleet rollout. **Device → Data sources → Disable agent** revokes one registration while preserving inventory and the rest of the fleet. Revoking a reusable token only blocks new enrollments; a revoked device needs a new installation token to re-enroll. Install only from a trusted LanLens server, since the installer runs with administrator/root privileges.
 - Manage an installed agent from its Windows tray or Linux CLI: change the target server, choose local or central scheduling, synchronize immediately and inspect logs. Request verified agent updates directly from the device's Deep Scan panel in LanLens.
 - Optionally reconcile vCenter or standalone ESXi inventory with existing devices, inspect guest hardware, and map custom attributes and vCenter tag categories without guest credentials.
+- Keep an eye on certificates of servers and TLS ports, and export a cryptographic inventory as CycloneDX CBOM: [certificates guide](docs/certificates.md).
+- Optionally estimate the [type of unknown devices](docs/device-type-estimate.md), analyze [NetFlow, IPFIX and sFlow](docs/traffic-analysis.md), or let a [language model](docs/ai-analysis.md) look at changes.
 - Visualize topology, scan changes and relevant network-security signals when expert modules are enabled.
 - Build opt-in custom dashboards from saved, reusable device filters for focused operational views.
 - Generate named, revocable API tokens in Settings for inventory queries and n8n. Enable external access under Features and grant scan-start permission separately; see the [REST API guide](docs/rest-api.md) and [importable n8n examples](docs/n8n-examples.md).

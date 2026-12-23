@@ -14,7 +14,7 @@ FROM node:25-alpine
 RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm \
     /usr/local/bin/npm /usr/local/bin/npx
 
-ARG LANLENS_APP_VERSION=1.8.0
+ARG LANLENS_APP_VERSION=1.8.1
 ARG LANLENS_BUILD_CODE=dev
 ARG LANLENS_BUILD_COMMIT=unknown
 ARG LANLENS_BUILD_BRANCH=unknown

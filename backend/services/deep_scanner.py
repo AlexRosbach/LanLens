@@ -33,6 +33,9 @@ from ..models import (
 )
 from .crypto import decrypt_secret
 from .inventory_timeline import record_inventory_changes
+from .certificates import (
+    CERTIFICATE_FINDING_KEY, CERTIFICATE_FINDING_TYPE, LINUX_CERTIFICATE_COMMAND, WINDOWS_CERTIFICATE_COMMAND, normalize_certificates,
+)
 from .patch_history import (
     LINUX_PATCH_COMMAND,
     PATCH_FINDING_KEY,
@@ -87,6 +90,11 @@ _LINUX_PATCHES = [
     (PATCH_FINDING_TYPE, PATCH_FINDING_KEY, LINUX_PATCH_COMMAND),
 ]
 
+# Public certificates in the usual server directories; parsed before storing.
+_LINUX_CERTIFICATES = [
+    (CERTIFICATE_FINDING_TYPE, CERTIFICATE_FINDING_KEY, LINUX_CERTIFICATE_COMMAND),
+]
+
 _LINUX_CONTAINERS = [
     ("container", "docker_containers",
      "docker ps --format '{{json .}}' 2>/dev/null || true"),
@@ -126,14 +134,14 @@ _LINUX_HYPERVISOR = [
 ]
 
 LINUX_PROFILE_COMMANDS: Dict[str, List[Tuple[str, str, str]]] = {
-    "hardware_only":        _LINUX_HARDWARE + _LINUX_OS[:2] + _LINUX_SOFTWARE + _LINUX_PATCHES,
-    "os_services":          _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES,
-    "linux_container_host": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES
+    "hardware_only":        _LINUX_HARDWARE + _LINUX_OS[:2] + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CERTIFICATES,
+    "os_services":          _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CERTIFICATES,
+    "linux_container_host": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CERTIFICATES
                             + _LINUX_CONTAINERS,
-    "hypervisor_inventory": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES
+    "hypervisor_inventory": _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CERTIFICATES
                             + _LINUX_HYPERVISOR,
     "full":                 _LINUX_HARDWARE + _LINUX_OS + _LINUX_SERVICES
-                            + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CONTAINERS + _LINUX_HYPERVISOR,
+                            + _LINUX_SOFTWARE + _LINUX_PATCHES + _LINUX_CERTIFICATES + _LINUX_CONTAINERS + _LINUX_HYPERVISOR,
 }
 LINUX_PROFILE_COMMANDS["windows_audit"] = []  # not applicable for Linux
 
@@ -179,6 +187,10 @@ _WIN_PATCHES = [
     (PATCH_FINDING_TYPE, PATCH_FINDING_KEY, WINDOWS_PATCH_COMMAND),
 ]
 
+_WIN_CERTIFICATES = [
+    (CERTIFICATE_FINDING_TYPE, CERTIFICATE_FINDING_KEY, WINDOWS_CERTIFICATE_COMMAND),
+]
+
 _WIN_AUDIT = [
     ("audit", "windows_features",
      "$ProgressPreference='SilentlyContinue'; Get-WindowsFeature | Where-Object {$_.InstallState -eq 'Installed'} | Select-Object Name,DisplayName | ConvertTo-Json -Compress"),
@@ -197,14 +209,17 @@ _WIN_AUDIT = [
 ]
 
 WIN_PROFILE_COMMANDS: Dict[str, List[Tuple[str, str, str]]] = {
-    "hardware_only":  _WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES,
-    "os_services":    _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES,
-    "windows_audit":  _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_AUDIT,
-    "full":           _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_AUDIT,
+    "hardware_only":  _WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_CERTIFICATES,
+    "os_services":    _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_CERTIFICATES,
+    "windows_audit":  _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_CERTIFICATES + _WIN_AUDIT,
+    "full":           _WIN_HARDWARE + _WIN_OS + _WIN_SERVICES + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_CERTIFICATES + _WIN_AUDIT,
 }
 WIN_PROFILE_COMMANDS["linux_container_host"] = []
-WIN_PROFILE_COMMANDS["hypervisor_inventory"] = (_WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES
+WIN_PROFILE_COMMANDS["hypervisor_inventory"] = (_WIN_HARDWARE + _WIN_OS + _WIN_SOFTWARE + _WIN_PATCHES + _WIN_CERTIFICATES
                                                 + _WIN_AUDIT[3:4])  # Hyper-V
+
+
+_NORMALIZERS = {PATCH_FINDING_TYPE: normalize_patch_history, CERTIFICATE_FINDING_TYPE: normalize_certificates}
 
 
 # ── Main entry point ──────────────────────────────────────────────────────────
@@ -354,12 +369,12 @@ def _run_linux_scan(
                 # Commands come only from the fixed profile bundles above.
                 _, stdout, stderr = client.exec_command(cmd, timeout=cmd_timeout)  # nosec B601
                 output = stdout.read().decode(errors="replace").strip()
-                if finding_type == PATCH_FINDING_TYPE:
-                    # Store the normalized history. No usable output (for
+                if normalize := _NORMALIZERS.get(finding_type):
+                    # Store the normalized value. No usable output (for
                     # example no apt/rpm) keeps the previous observation.
-                    patches = normalize_patch_history(output)
-                    if patches is not None:
-                        _save_finding(db, device.id, run.id, finding_type, key, patches, source="ssh")
+                    value = normalize(output)
+                    if value is not None:
+                        _save_finding(db, device.id, run.id, finding_type, key, value, source="ssh")
                         finding_count += 1
                     continue
                 if not output:
@@ -581,7 +596,7 @@ def _run_windows_scan(
                 # Windows PowerShell can otherwise emit text using a legacy
                 # console code page, losing non-ASCII inventory characters.
                 utf8_prefix = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-                if key in ("installed_software", PATCH_FINDING_KEY):
+                if key in ("installed_software", PATCH_FINDING_KEY, CERTIFICATE_FINDING_KEY):
                     # Transfer the Unicode JSON as ASCII Base64, avoiding the
                     # WinRM/PowerShell console code page entirely.
                     result = session.run_ps(
@@ -592,10 +607,10 @@ def _run_windows_scan(
                     if result.status_code != 0 or not result.std_out.strip():
                         continue
                     output = _decode_software_transport(result.std_out)
-                    if finding_type == PATCH_FINDING_TYPE:
-                        patches = normalize_patch_history(output)
-                        if patches is not None:
-                            _save_finding(db, device.id, run.id, finding_type, key, patches, source="winrm/ps")
+                    if normalize := _NORMALIZERS.get(finding_type):
+                        value = normalize(output)
+                        if value is not None:
+                            _save_finding(db, device.id, run.id, finding_type, key, value, source="winrm/ps")
                             finding_count += 1
                         continue
                 else:

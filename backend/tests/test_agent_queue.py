@@ -437,3 +437,21 @@ def test_agents_can_be_filtered_and_changed_together(api):
         assert db.query(DeviceChangeEvent).filter_by(event_type="agent_revoked").count() == 1
     for path in ("schedule", "update", "revoke"):
         assert not role_allows("operator", "POST", f"/api/agents/bulk/{path}")
+
+
+def test_agent_list_is_sorted_across_pages(api):
+    client, sessions = api
+    with sessions() as db:
+        for index, version in ((1, "1.9.0"), (2, None), (3, "1.10.0"), (10, "1.8.0")):
+            add_agent(db, index, ip=f"10.0.0.{index}", agent_version=version)
+
+    def names(**params):
+        response = client.get("/api/agents/overview", params=params)
+        assert response.status_code == 200, response.text
+        return [item["name"] for item in response.json()["items"]]
+    assert names(sort="name") == ["server-1", "server-2", "server-3", "server-10"]
+    assert names(sort="version", direction="desc", limit=2) == ["server-3", "server-1"]
+    assert names(sort="version", direction="desc", limit=2, offset=2) == ["server-10", "server-2"]
+    for column in ("segment_name", "schedule", "last_report_at", "state"):
+        assert len(names(sort=column)) == 4
+    assert client.get("/api/agents/overview", params={"sort": "secret_hash"}).status_code == 422

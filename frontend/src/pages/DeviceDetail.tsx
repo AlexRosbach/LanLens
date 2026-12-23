@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { devicesApi, type Device } from '../api/devices'
 import DeviceClassIcon from '../components/devices/DeviceClassIcon'
 import EditDrawer from '../components/devices/detail/EditDrawer'
+import CertificatesTab from '../components/devices/detail/CertificatesTab'
 import FindingsTab from '../components/devices/detail/FindingsTab'
 import HistoryTab from '../components/devices/detail/HistoryTab'
 import NetworkTab from '../components/devices/detail/NetworkTab'
@@ -19,7 +20,7 @@ import { useI18n } from '../i18n'
 import { buildSshUri, buildWebLinks } from '../utils/connectionUtils'
 import { formatDeviceLabel } from '../utils/formatters'
 
-const TABS = ['overview', 'hardware', 'software', 'patches', 'network', 'history', 'sources'] as const
+const TABS = ['overview', 'hardware', 'software', 'patches', 'certificates', 'network', 'history', 'sources'] as const
 
 export default function DeviceDetail() {
   const { id } = useParams()
@@ -76,7 +77,7 @@ function DevicePage({ device, onDevice }: { device: Device; onDevice: (device: D
     try { await devicesApi.delete(device.id); toast.success(t('device_removed')); navigate('/') } catch { toast.error(t('device_delete_failed')) }
   }
 
-  const labels = { overview: t('dv_tab_overview'), hardware: t('dv_tab_hardware'), software: t('dv_tab_software'), patches: t('dv_tab_patches'), network: t('dv_tab_network'), history: t('dv_tab_history'), sources: t('dv_tab_sources') }
+  const labels = { overview: t('dv_tab_overview'), hardware: t('dv_tab_hardware'), software: t('dv_tab_software'), patches: t('dv_tab_patches'), certificates: t('ce_tab_list'), network: t('dv_tab_network'), history: t('dv_tab_history'), sources: t('dv_tab_sources') }
   const viaVmwareOnly = device.is_online && device.reachability_sources?.includes('vmware') && !device.reachability_sources.includes('network')
   return (
     <div className="mx-auto max-w-[1280px] space-y-5">
@@ -107,7 +108,7 @@ function DevicePage({ device, onDevice }: { device: Device; onDevice: (device: D
           </div>
         </div>
         <nav aria-label={t('dv_tabs')} className="flex gap-6 overflow-x-auto border-b border-border">
-          {TABS.map((name) => (
+          {TABS.filter((name) => name !== 'certificates' || tab === name || scan.findings.some((item) => item.finding_type === 'certificate')).map((name) => (
             <Link key={name} to={`/devices/${device.id}${name === 'overview' ? '' : `?tab=${name}`}`} replace aria-current={tab === name ? 'page' : undefined}
               className={`-mb-px whitespace-nowrap border-b-2 px-0.5 py-2.5 text-[15px] font-semibold ${tab === name ? 'border-primary text-text-base' : 'border-transparent text-text-muted hover:text-text-base'}`}>{labels[name]}</Link>
           ))}
@@ -119,6 +120,7 @@ function DevicePage({ device, onDevice }: { device: Device; onDevice: (device: D
       {tab !== 'overview' && tab !== 'network' && tab !== 'history' && (scan.loading ? <p className="text-sm text-text-muted">{t('loading')}</p> : <>
         {(tab === 'hardware' || tab === 'software') && <FindingsTab key={tab} kind={tab} scan={scan} device={device} />}
         {tab === 'patches' && <PatchesTab scan={scan} />}
+        {tab === 'certificates' && <CertificatesTab scan={scan} />}
         {tab === 'sources' && <SourcesTab scan={scan} />}
       </>)}
       {editing && <EditDrawer device={device} onClose={() => setEditing(false)} onSaved={(updated) => { onDevice(updated); setEditing(false) }} />}

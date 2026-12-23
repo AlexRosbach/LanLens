@@ -27,7 +27,7 @@ export interface VsphereConfig {
 export type VsphereKind = 'vm' | 'host' | 'cluster' | 'datacenter' | 'network'
 export interface VsphereItem { id: number; external_id: string; name: string; device_id: number | null; match_status: string; metadata: Record<string, unknown> }
 export interface VsphereInventory { total: number; items: VsphereItem[]; kinds?: Partial<Record<VsphereKind, number>>; statuses?: Record<string, number> }
-export interface VsphereQuery { kind: VsphereKind; offset?: number; limit?: number; search?: string; match_status?: string; cluster_id?: string }
+export interface VsphereQuery { kind: VsphereKind; offset?: number; limit?: number; search?: string; match_status?: string; cluster_id?: string; sort?: string; direction?: 'asc' | 'desc' }
 export interface VsphereResult { hosts?: number; vms?: number; host_count?: number; warnings?: string[] }
 export interface VsphereAttribute { key: string; name: string; kind: 'attribute' | 'tag' }
 

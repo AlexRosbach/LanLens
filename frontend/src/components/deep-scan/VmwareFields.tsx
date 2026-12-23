@@ -139,6 +139,12 @@ export default function VmwareFields({ config, edit, footer, disabled, revision 
           </div>
         </Panel>
       </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" disabled={disabled} onClick={() => edit({
+          visible_fields: FIELDS.map(([name]) => name), attribute_mappings: {}, device_field_mappings: {}, read_sysid: false, writeback_sysid: false, sysid_field_key: null,
+        })}>{t('ds_vm_reset')}</Button>
+        <span className="text-[13px] text-text-muted">{t('ds_vm_reset_hint')}</span>
+      </div>
       {footer}
     </div>
   )

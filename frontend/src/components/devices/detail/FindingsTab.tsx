@@ -9,6 +9,7 @@ import VmHostSection from '../../deep-scan/VmHostSection'
 import VsphereDeviceInventory from '../../deep-scan/VsphereDeviceInventory'
 import Badge from '../../ui/Badge'
 import { buttonLink, Cell, Empty, Heading, Pager, Panel, Table, TextField } from '../../ui/kit'
+import { useSort } from '../../ui/sorting'
 import { isVmClass } from '../DeviceClassIcon'
 import { SOURCE_LABELS, sourceOf, type DeviceScan } from './useDeviceScan'
 
@@ -92,15 +93,17 @@ function SoftwareList({ finding }: { finding: DeepScanFinding }) {
   const { t, lang } = useI18n()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const sort = useSort(() => setPage(1))
   const software = useMemo(() => finding.key === 'installed_software' ? buildSoftwareTable(finding.value) : null, [finding])
   if (!software) return <FindingsGrid findings={[finding]} alwaysExpanded />
   const term = search.trim().toLowerCase()
-  const rows = software.rows.filter((row) => !term || row.some((cell) => cell.toLowerCase().includes(term)))
+  const rows = sort.apply(software.rows.filter((row) => !term || row.some((cell) => cell.toLowerCase().includes(term))),
+    { name: (row) => row[0], version: (row) => row[1], publisher: (row) => row[2], architecture: (row) => row[3] })
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE)), current = Math.min(page, pages)
   return (
     <div className="space-y-3">
       <TextField label={t('ds_search')} type="search" placeholder={t('dv_app_search')} value={search} wrapper="max-w-md" onChange={(event) => { setSearch(event.target.value); setPage(1) }} />
-      <Table minWidth={620} testId="device-software" columns={[{ label: t('credential_name'), className: 'w-[42%]' }, { label: t('dv_version') }, { label: t('dv_publisher') }, { label: t('dv_architecture') }]}>
+      <Table sort={sort} minWidth={620} testId="device-software" columns={[{ sortKey: 'name', label: t('credential_name'), className: 'w-[42%]' }, { sortKey: 'version', label: t('dv_version') }, { sortKey: 'publisher', label: t('dv_publisher') }, { sortKey: 'architecture', label: t('dv_architecture') }]}>
         {rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map(([name, ...cells], index) => (
           <tr key={`${name}-${index}`}><Cell className="font-semibold">{name}</Cell>{cells.map((cell, column) => <Cell key={column} className="break-words">{cell}</Cell>)}</tr>
         ))}

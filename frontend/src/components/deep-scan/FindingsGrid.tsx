@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DeepScanFinding } from '../../api/deepScan'
+import { SortTh, useSort } from '../ui/sorting'
 import { useI18n } from '../../i18n'
 
 interface Props {
@@ -456,18 +457,19 @@ function KvTable({ pairs }: { pairs: { key: string; value: string }[] }) {
 }
 
 function DataTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
+  const sort = useSort()
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-surface2 border-b border-border">
             {headers.map((h, i) => (
-              <th key={i} className="px-3 py-2 text-left font-medium text-text-muted">{h}</th>
+              <SortTh key={i} sort={sort} sortKey={String(i)} className="px-3 py-2 text-left font-medium text-text-muted">{h}</SortTh>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, ri) => (
+          {sort.apply(rows).map((row, ri) => (
             <tr key={ri} className="border-b border-border last:border-0 hover:bg-surface2">
               {headers.map((_, ci) => (
                 <td key={ci} className="px-3 py-2 text-text-base">{row[ci] ?? '—'}</td>

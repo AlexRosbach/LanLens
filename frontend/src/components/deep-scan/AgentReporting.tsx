@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import { formatDuration } from './InstalledAgents'
 import { Cell, Heading, Panel, Table, TextField, Toggle } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 
 type NumberField = Exclude<keyof AgentReportingSettings, 'enabled' | 'max_parallel_updates'>
 const RANGES: Record<NumberField, [number, number]> = {
@@ -33,6 +34,7 @@ export default function AgentReporting({ overview, onChanged }: { overview: Agen
   // Changed limits per segment as entered; empty means the default limit.
   const [limits, setLimits] = useState<Record<number, string>>({})
   const [saving, setSaving] = useState(false)
+  const sort = useSort()
 
   useEffect(() => {
     agentFleetApi.getSettings().then((data) => { setSaved(data); setSettings(data) }).catch(() => toast.error(t('agent_load_failed')))
@@ -109,8 +111,8 @@ export default function AgentReporting({ overview, onChanged }: { overview: Agen
       {overview.locations.length > 0 && (
         <section>
           <Heading title={t('ds_rp_locations')} hint={t('ds_rp_locations_hint')} />
-          <Table testId="agent-locations" columns={[{ label: t('agent_col_location') }, { label: t('ds_tab_agents'), align: 'right' }, { label: t('ds_rp_running'), align: 'right' }, { label: t('ds_rp_waiting'), align: 'right' }, { label: t('ds_rp_limit'), className: 'w-72' }]}>
-            {overview.locations.map((item) => {
+          <Table sort={sort} testId="agent-locations" columns={[{ sortKey: 'name', label: t('agent_col_location') }, { sortKey: 'agents', label: t('ds_tab_agents'), align: 'right' }, { sortKey: 'running', label: t('ds_rp_running'), align: 'right' }, { sortKey: 'waiting', label: t('ds_rp_waiting'), align: 'right' }, { sortKey: 'own_limit', label: t('ds_rp_limit'), className: 'w-72' }]}>
+            {sort.apply(overview.locations, { name: (item) => item.name ?? t('agent_unassigned') }).map((item) => {
               const id = item.segment_id, name = item.name ?? t('agent_unassigned')
               const text = id === null ? '' : limits[id] ?? String(item.own_limit ?? '')
               const fallback = Number.isNaN(settings.max_per_location) ? '–' : settings.max_per_location

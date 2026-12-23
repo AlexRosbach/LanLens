@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_current_user
 from ..database import get_db, SessionLocal
-from ..models import Device, DeviceChangeEvent, DeviceHostRelationship, DeviceIgnoreRule, PassiveDiscoveryObservation, Segment, Service, Setting, User
+from ..models import Device, DeviceChangeEvent, DeviceHostRelationship, DeviceIgnoreRule, DeviceTypeInference, PassiveDiscoveryObservation, Segment, Service, Setting, User
 from ..schemas import (
     DeviceIgnoreRuleCreate,
     DeviceIgnoreRuleResponse,
@@ -23,9 +23,12 @@ from ..schemas import (
     TopologyNode,
     TopologyResponse,
 )
+from ..services.device_type_inference import is_enabled as estimates_enabled
 from ..services.pagination import TOTAL_HEADER, paged
 from ..services.patch_inventory import list_patch_inventory
-from ..services.software_inventory import list_software_inventory
+from ..services.patch_rows import DEVICE_COLUMNS, PATCH_COLUMNS
+from ..services.software_inventory import SORT_COLUMNS, list_software_inventory
+from ..services.sorting import DIRECTION_PATTERN, sort_pattern
 from ..services.text_repair import repair_text
 from ..services.settings_helpers import is_advanced_feature_enabled
 from ..services.snmp import bulk_identities_for_devices
@@ -204,6 +207,8 @@ def get_applications(
     sync_status: str = Query("", pattern="^(|synced|partial|not_synced|error|unknown)$"),
     group_by: str = Query("application", pattern="^(application|device)$"),
     selected_device_id: Optional[int] = Query(None, ge=1),
+    sort: str = Query("", pattern=sort_pattern(*SORT_COLUMNS)),
+    direction: str = Query("asc", pattern=DIRECTION_PATTERN),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -214,7 +219,8 @@ def get_applications(
                                    publisher=publisher, version=version, architecture=architecture,
                                    device_class=device_class, source=source, group_by=group_by,
                                    selected_device_id=selected_device_id,
-                                   catalog_status=catalog_status, sync_status=sync_status)
+                                   catalog_status=catalog_status, sync_status=sync_status,
+                                   sort=sort, direction=direction)
 
 
 @router.get("/patches")
@@ -234,6 +240,8 @@ def get_patches(
     days: int = Query(0, ge=0, le=3650),
     group_by: str = Query("patch", pattern="^(patch|device)$"),
     selected_device_id: Optional[int] = Query(None, ge=1),
+    sort: str = Query("", pattern=sort_pattern(*dict.fromkeys((*PATCH_COLUMNS, *DEVICE_COLUMNS)))),
+    direction: str = Query("asc", pattern=DIRECTION_PATTERN),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
@@ -242,7 +250,7 @@ def get_patches(
     return list_patch_inventory(db, selected_device_id=selected_device_id, search=search, offset=offset, limit=limit,
                                 selected_patch_id=patch_id, device=device, patch=patch, version=version,
                                 device_class=device_class, source=source, category=category, result=result,
-                                platform=platform, days=days, group_by=group_by)
+                                platform=platform, days=days, group_by=group_by, sort=sort, direction=direction)
 
 
 _catalog_refresh_jobs: dict[str, dict[str, Any]] = {}
@@ -543,18 +551,20 @@ def export_report(
     services_by_device: dict[int, list[Service]] = {}
     for service in db.query(Service).all():
         services_by_device.setdefault(service.device_id, []).append(service)
+    # Estimates are labeled as such and never replace the documented class.
+    estimates = {row.device_id: row for row in db.query(DeviceTypeInference)} if estimates_enabled(db) else {}
 
     if format == "json":
         payload = {
             "generated_at": datetime.utcnow().isoformat(),
-            "devices": [_safe_device_export(device, services_by_device.get(device.id, [])) for device in devices],
+            "devices": [_safe_device_export(device, services_by_device.get(device.id, []), estimates.get(device.id)) for device in devices],
         }
         return payload
 
     if format == "csv":
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["CMDB ID", "Name", "IP", "MAC", "Class", "Vendor", "Online", "Location", "Responsible", "OS / Version", "Kernel Version", "Services"])
+        writer.writerow(["CMDB ID", "Name", "IP", "MAC", "Class", "Vendor", "Online", "Location", "Responsible", "OS / Version", "Kernel Version", "Services", *(["Estimated Class", "Estimate Confidence"] if estimates else [])])
         for device in devices:
             writer.writerow([_safe_csv_cell(value) for value in [
                 device.cmdb_id or "",
@@ -569,6 +579,7 @@ def export_report(
                 device.os_info or "",
                 device.kernel_version or "",
                 ", ".join(s.name for s in services_by_device.get(device.id, [])),
+                *([estimates[device.id].predicted_class, f"{estimates[device.id].confidence:.2f}"] if device.id in estimates else ["", ""] if estimates else []),
             ]])
         return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=lanlens-report.csv"})
 
@@ -581,6 +592,8 @@ def export_report(
             f"- IP: {device.ip_address or '—'}",
             f"- MAC: {device.mac_address or '—'}",
             f"- Class: {device.device_class or '—'}",
+            *([f"- Estimated class: {estimates[device.id].predicted_class} ({estimates[device.id].confidence:.0%}, not confirmed)"]
+              if device.id in estimates and estimates[device.id].review_status in ("pending", "documented") else []),
             f"- Vendor: {device.effective_vendor or '—'}",
             f"- Online: {'yes' if device.is_online else 'no'}",
             f"- Location: {device.location or '—'}",
@@ -602,7 +615,7 @@ def export_report(
     return Response("\n".join(lines), media_type="text/markdown", headers={"Content-Disposition": "attachment; filename=lanlens-report.md"})
 
 
-def _safe_device_export(device: Device, services: list[Service]) -> dict[str, Any]:
+def _safe_device_export(device: Device, services: list[Service], estimate: Optional[DeviceTypeInference] = None) -> dict[str, Any]:
     return {
         "id": device.id,
         "cmdb_id": device.cmdb_id,
@@ -611,6 +624,9 @@ def _safe_device_export(device: Device, services: list[Service]) -> dict[str, An
         "ip_address": device.ip_address,
         "mac_address": device.mac_address,
         "device_class": device.device_class,
+        **({"device_type_estimate": {"predicted_class": estimate.predicted_class, "confidence": estimate.confidence,
+                                     "review_status": estimate.review_status, "provider": estimate.provider,
+                                     "model_version": estimate.model_version}} if estimate else {}),
         "vendor": device.effective_vendor,
         "purpose": device.purpose,
         "description": device.description,

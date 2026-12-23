@@ -6,7 +6,7 @@ import { useNotificationStore } from '../../store/notificationStore'
 import { useI18n } from '../../i18n'
 import { APP_VERSION, GITHUB_REPO } from '../../version'
 import { dismissUpdate, useUpdateCheck } from '../../hooks/useUpdateCheck'
-import { useUiSettingsStore } from '../../store/uiSettingsStore'
+import { useUiSettingsStore, type OptionalFeature } from '../../store/uiSettingsStore'
 import { useAuthStore } from '../../store/authStore'
 
 interface Props {
@@ -31,6 +31,7 @@ export default function Sidebar({ onClose }: Props) {
   const showServicesNav = useUiSettingsStore((state) => state.showServicesNav)
   const showApplicationsNav = useUiSettingsStore((state) => state.showApplicationsNav)
   const showPatchesNav = useUiSettingsStore((state) => state.showPatchesNav)
+  const features = useUiSettingsStore((state) => state.features)
   const showDhcpMonitorNav = useUiSettingsStore((state) => state.showDhcpMonitorNav)
   const showNetworkTopologyNav = useUiSettingsStore((state) => state.showNetworkTopologyNav)
   const showCustomDashboards = useUiSettingsStore((state) => state.showCustomDashboards)
@@ -97,6 +98,11 @@ export default function Sidebar({ onClose }: Props) {
     label: t('nav_patches'),
     icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3zM9 12l2 2 4-4" /></svg>,
   }] : []
+  const optional = (feature: OptionalFeature, item: NavItem): NavItem[] => advancedViewEnabled && features[feature] ? [item] : []
+  const certificateItems = optional('show_certificates_nav', { to: '/certificates', label: t('nav_certificates'), icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M6 3h12a2 2 0 012 2v9a2 2 0 01-2 2h-2M8 16H6a2 2 0 01-2-2V5a2 2 0 012-2M8 8h8M8 11h4M12 13a3 3 0 100 6 3 3 0 000-6zm-1.500 5.500V22l1.500-1 1.500 1v-3.500" /></svg> })
+  const trafficItems = optional('show_traffic_nav', { to: '/traffic', label: t('nav_traffic'), icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 8h13m0 0l-4-4m4 4l-4 4M20 16H7m0 0l4-4m-4 4l4 4" /></svg> })
+  const aiItems = optional('show_ai_analysis_nav', { to: '/ai-analysis', label: t('nav_ai_analysis'), icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3l1.800 4.700L18.500 9.500l-4.700 1.800L12 16l-1.800-4.700L5.500 9.500l4.700-1.800L12 3zM19 15l.9 2.100L22 18l-2.100.9L19 21l-.9-2.100L16 18l2.100-.9L19 15z" /></svg> })
+  const deviceTypeItems = optional('show_device_type_estimates', { to: '/device-types', label: t('nav_device_types'), icon: <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 5H5v4h4V5zm0 10H5v4h4v-4zM13 7h7M13 17l2 2 4-4" /></svg> })
   const dhcpItems: NavItem[] = advancedViewEnabled && showDhcpMonitorNav ? [{
       to: '/dhcp-monitor',
       label: t('nav_dhcp_monitor'),
@@ -156,8 +162,8 @@ export default function Sidebar({ onClose }: Props) {
 
   const navSections: Array<{ title: string; items: NavItem[] }> = [
     { title: t('nav_group_monitor'), items: [dashboardItem, notificationsItem] },
-    { title: t('nav_group_analyze'), items: [changesItem, ...dashboardItems, ...dhcpItems, ...topologyItems] },
-    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, ...patchItems, segmentsItem, ...(isAdmin ? [deepScanItem] : [])] },
+    { title: t('nav_group_analyze'), items: [changesItem, ...dashboardItems, ...dhcpItems, ...topologyItems, ...trafficItems, ...aiItems] },
+    { title: t('nav_group_manage'), items: [...serviceItems, ...applicationItems, ...patchItems, ...certificateItems, ...deviceTypeItems, segmentsItem, ...(isAdmin ? [deepScanItem] : [])] },
     ...(isAdmin ? [{ title: t('nav_group_admin'), items: [settingsItem] }] : []),
   ]
 

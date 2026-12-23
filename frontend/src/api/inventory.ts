@@ -225,10 +225,10 @@ async function pollCatalogRefresh(signal?: AbortSignal): Promise<ApplicationCata
   return result
 }
 export const inventoryApi = {
-  applications: (params: Partial<ApplicationFilters> & { offset?: number; limit?: number; application_id?: string; group_by?: 'application' | 'device'; selected_device_id?: number }) =>
+  applications: (params: Partial<ApplicationFilters> & { offset?: number; limit?: number; application_id?: string; group_by?: 'application' | 'device'; selected_device_id?: number; sort?: string; direction?: 'asc' | 'desc' }) =>
     apiClient.get<ApplicationInventory>('/inventory/applications', { params }).then((r) => r.data),
   refreshApplicationCatalog: pollCatalogRefresh,
-  patches: ({ days, ...params }: Partial<PatchFilters> & { offset?: number; limit?: number; patch_id?: string; group_by?: 'patch' | 'device'; selected_device_id?: number }) =>
+  patches: ({ days, ...params }: Partial<PatchFilters> & { offset?: number; limit?: number; patch_id?: string; group_by?: 'patch' | 'device'; selected_device_id?: number; sort?: string; direction?: 'asc' | 'desc' }) =>
     apiClient.get<PatchInventory>('/inventory/patches', { params: { ...params, days: days || undefined } }).then((r) => r.data),
   topology: () => apiClient.get<TopologyResponse>('/inventory/topology').then((r) => r.data),
   changes: (params?: {

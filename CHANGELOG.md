@@ -3,7 +3,83 @@
 User-facing changes are grouped by release. Changes in 1.7.0 are compared with
 [the published 1.6.1 release](https://github.com/AlexRosbach/LanLens/releases/tag/v1.6.1).
 
-## 1.8.0 — unreleased
+## 1.8.1 — unreleased
+
+The new pages are off by default. Turn them on under **Settings → Features**.
+
+### Fixed: QNAP host on `br0` still missing in 1.8.0
+
+- LanLens finds its own host again when container networks add default routes to
+  other routing tables. `netifaces` then reports no default gateway at all; the
+  default interface is now read from the main routing table instead (#132).
+- A `/32` address such as a macvlan shim is only used as the identity of the
+  host if no other address lies in the scan range.
+- The scan log names the interface and address used for the host. The debug log
+  also shows where the default interface came from.
+- Entries left over from other addresses of the LanLens host, such as the
+  macvlan shim or a container bridge, no longer stay online forever: the host
+  answered its own ping. They now go offline after the normal grace period.
+  Nothing is deleted. Entries with a field you filled in, such as name, purpose
+  or location, are still pinged; a CMDB ID alone does not count.
+
+### New: Certificates and cryptographic inventory
+
+- Agents and Deep Scans read the public certificates of a server: the Windows
+  stores *Personal*, *Web Hosting* and *Remote Desktop*, and the usual
+  certificate directories on Linux. Private keys are never read (#191, #195).
+- LanLens can also read the certificates offered on open TLS ports, on request
+  or once a day. The same certificate on one device is listed once.
+- **Certificates** shows all of them with expiry, issuer, key and location, and
+  can send a reminder 30 days before, 7 days before and after expiry.
+- All certificates of a device can be transferred to i-doit. This is a separate
+  switch; existing entries are recognized by thumbprint and not duplicated.
+- **Certificates → Encryption** lists keys, signatures, protocols, ciphers and
+  crypto libraries in use, marks outdated ones, and exports the inventory as a
+  CycloneDX 1.6 CBOM. **Missing data** names devices without data (#192).
+- Agents must be updated to 1.8.1 to report certificates.
+
+### New: Device type estimates
+
+- LanLens estimates the type of unknown devices from vendor, name, open ports,
+  LLDP/CDP, mDNS/SSDP, DHCP and SNMP, with a probability and the reasons. You
+  confirm, reject or correct it; documented types are never changed (#131).
+- Applying very certain estimates automatically is optional and only affects
+  devices whose type is still *Unknown*.
+
+### New: Traffic analysis
+
+- LanLens receives NetFlow v5/v9, IPFIX and sFlow v5 from switches and firewalls
+  you enter, and shows who talks to whom, a dependency map and the traffic over
+  time (#85).
+- Addresses outside your network are stored as *Internet* only, unless you turn
+  that on. Data is removed after 30 days by default.
+
+### New: AI analysis
+
+- A language model can look for unusual changes, gaps in the topology or
+  connections between notifications. Ollama and other local servers work
+  without sending anything outside; OpenAI needs an additional switch (#96).
+- Names and addresses are replaced before sending by default. A preview shows
+  exactly what is sent, and answers without evidence are discarded.
+
+### New: Sort tables by column header
+
+- Click a column header to sort ascending, click again for descending and a
+  third time for the original order. Numbers in names, versions and IP addresses
+  are compared by value, and empty values stay at the end (#193).
+- Installed agents, patches, applications and the VMware inventory are sorted
+  across all pages, not only the page shown. The REST calls accept `sort` and
+  `direction` for this.
+- Input forms such as field mappings and the editable i-doit export keep their
+  fixed order.
+
+### Changed
+
+- The vCenter field settings can be reset to their defaults (#143).
+- The MCP companion can read certificates, the cryptographic inventory, device
+  type estimates and communication relations.
+
+## 1.8.0 — 2026-12-18
 
 ### New: User management, LDAP and Microsoft Entra ID
 

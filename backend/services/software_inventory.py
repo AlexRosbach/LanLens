@@ -9,6 +9,7 @@ from ..models import DeepScanFinding, DeepScanRun, Device
 from .idoit_application_status import (
     application_key, installation_status, status_context, summarize_status,
 )
+from .sorting import sort_rows
 
 def parse_software(raw):
     """Accept agent/WinRM JSON and Linux package-manager text."""
@@ -90,10 +91,16 @@ def application_catalog_rows(db: Session, device_ids=None):
     return result
 
 
+# Products, devices and installations share the names of their columns.
+SORT_COLUMNS = {key: (lambda row, key=key: row.get(key)) for key in (
+    "name", "publisher", "versions", "installation_count", "product_count", "ip_address", "device_class",
+    "device_name", "version", "architecture", "observed_at", "catalog_status", "sync_status")}
+
+
 def list_software_inventory(db: Session, search="", offset=0, limit=25, application_id=None,
                             device="", application="", publisher="", version="", architecture="",
                             device_class="", source="", group_by="application", selected_device_id=None,
-                            catalog_status="", sync_status=""):
+                            catalog_status="", sync_status="", sort="", direction="asc"):
     def contains(term, *values):
         return not term or any(term in str(value or "").casefold() for value in values)
 
@@ -194,11 +201,13 @@ def list_software_inventory(db: Session, search="", offset=0, limit=25, applicat
             for g in device_groups.values()
         ]
         device_rows.sort(key=lambda g: (g["name"].casefold(), g["id"]))
+        device_rows = sort_rows(device_rows, sort, direction, SORT_COLUMNS)
         return {**common, "products": [], "installations": [],
                 "devices": device_rows[offset:offset+limit], "total": len(device_rows)}
     if application_id:
         installs = list(groups.get(application_id, {}).get("installations", {}).values())
         installs.sort(key=lambda i: (i["device_name"].casefold(), i["device_id"], i["version"], i["architecture"]))
+        installs = sort_rows(installs, sort, direction, SORT_COLUMNS)
         return {**common, "products": [], "devices": [], "installations": installs[offset:offset+limit], "total": len(installs)}
     products = []
     for g in groups.values():
@@ -207,4 +216,5 @@ def list_software_inventory(db: Session, search="", offset=0, limit=25, applicat
                          "installation_count": len(g["installations"]),
                          **summarize_status(g["installations"].values())})
     products.sort(key=lambda g: (g["name"].casefold(), g["publisher"].casefold(), g["id"]))
+    products = sort_rows(products, sort, direction, SORT_COLUMNS)
     return {**common, "products": products[offset:offset+limit], "devices": [], "installations": [], "total": len(products)}
