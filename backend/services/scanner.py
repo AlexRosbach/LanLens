@@ -46,6 +46,13 @@ PROC_NET_ROUTE = "/proc/net/route"
 RTF_UP = 0x0001
 RTF_REJECT = 0x0200
 
+# Fields that only a user fills in. is_registered and cmdb_id do not belong here:
+# opening the page of a device already sets both.
+USER_DOCUMENTATION_FIELDS = (
+    "label", "preferred_name", "purpose", "description", "location", "responsible",
+    "password_location", "asset_tag", "notes", "vendor_override",
+)
+
 DEFAULT_SCAN_START = "192.168.1.1"
 DEFAULT_SCAN_END = "192.168.1.254"
 MIN_OFFLINE_GRACE_MINUTES = 15
@@ -594,8 +601,12 @@ def _other_interface_addresses(primary_ip: str) -> set[str]:
     }
 
 
+def _is_documented_by_user(device: Device) -> bool:
+    return any((getattr(device, field) or "").strip() for field in USER_DOCUMENTATION_FIELDS)
+
+
 def _secondary_host_device_ids(db: Session, devices: List[Device]) -> set[int]:
-    """Return discovered devices that are only another address of this host.
+    """Return undocumented devices that are only another address of this host.
 
     A ping to an own address (macvlan shim, container bridge) is answered by
     the host itself and never fails. Such an entry, left over from an earlier
@@ -611,7 +622,7 @@ def _secondary_host_device_ids(db: Session, devices: List[Device]) -> set[int]:
         device
         for device in devices
         if device.ip_address in own_addresses
-        and not device.is_registered
+        and not _is_documented_by_user(device)
         and device.mac_address != primary.mac
     ]
     for device in skipped:

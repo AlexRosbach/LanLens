@@ -303,7 +303,8 @@ class NewIssueFixTests(unittest.TestCase):
 
     def test_leftover_addresses_of_the_host_go_offline(self):
         self._fake_host(self.QNAP_INTERFACES, self.QNAP_ROUTES)
-        self._qnap_inventory(datetime.utcnow() - timedelta(hours=3))
+        # Opening the device page registers a device and gives it a CMDB ID.
+        self._qnap_inventory(datetime.utcnow() - timedelta(hours=3), is_registered=True, cmdb_id="DEV-0001")
 
         self.assertEqual(self._monitor(), {"192.168.178.4", "192.168.178.50"})
         with patch("backend.services.scanner.SessionLocal", self.Session), patch(
@@ -330,7 +331,7 @@ class NewIssueFixTests(unittest.TestCase):
 
     def test_documented_host_address_is_still_pinged(self):
         self._fake_host(self.QNAP_INTERFACES, self.QNAP_ROUTES)
-        self._qnap_inventory(datetime.utcnow(), is_registered=True)
+        self._qnap_inventory(datetime.utcnow(), is_registered=True, purpose="Macvlan shim")
         self.assertEqual(self._monitor(), {"192.168.178.4", "192.168.178.23", "192.168.178.50"})
 
     def test_all_devices_are_pinged_without_a_local_host_identity(self):
