@@ -372,6 +372,8 @@ async def monitor_known_device_pings(source: str = "monitor") -> int:
             .limit(PING_MONITOR_SAMPLE_LIMIT)
             .all()
         )
+        secondary_ids = _secondary_host_device_ids(db, devices)
+        devices = [device for device in devices if device.id not in secondary_ids]
         if not devices:
             return 0
 
@@ -462,7 +464,7 @@ def _resolve_default_interface(netifaces) -> Optional[str]:
     return None
 
 
-def _detect_host_network() -> Optional[ipaddress.IPv4Network]:
+def _detect_host_network(log_level: int = logging.INFO) -> Optional[ipaddress.IPv4Network]:
     """Detect the host's primary IPv4 network by inspecting active interfaces."""
     try:
         import netifaces
@@ -492,7 +494,7 @@ def _detect_host_network() -> Optional[ipaddress.IPv4Network]:
                     network = ipaddress.IPv4Network(f"{ip}/{netmask}", strict=False)
                     if _is_ignored_detection_network(network):
                         continue
-                    logger.info(f"Detected host network: {network} on interface {iface}")
+                    logger.log(log_level, f"Detected host network: {network} on interface {iface}")
                     return network
                 except Exception:
                     continue
@@ -501,7 +503,9 @@ def _detect_host_network() -> Optional[ipaddress.IPv4Network]:
     return None
 
 
-def _detect_local_host_result(scan_start: str, scan_end: str) -> Optional[DiscoveryResult]:
+def _detect_local_host_result(
+    scan_start: str, scan_end: str, log_level: int = logging.INFO
+) -> Optional[DiscoveryResult]:
     """Return the host interface identity when it belongs to the ARP range.
 
     ARP broadcasts do not produce a reply from the sending host itself. In host
@@ -547,15 +551,72 @@ def _detect_local_host_result(scan_start: str, scan_end: str) -> Optional[Discov
                 if iface != default_iface and row.get("netmask") == "255.255.255.255":
                     point_to_point = point_to_point or (iface, result)
                     continue
-                logger.info("Including local host identity %s from interface %s", result.ip, iface)
+                logger.log(log_level, "Including local host identity %s from interface %s", result.ip, iface)
                 return result
         if point_to_point:
             iface, result = point_to_point
-            logger.info("Including local host identity %s from interface %s (/32 address, no better match)", result.ip, iface)
+            logger.log(
+                log_level,
+                "Including local host identity %s from interface %s (/32 address, no better match)",
+                result.ip,
+                iface,
+            )
             return result
     except Exception as exc:
         logger.warning("Local host identity detection failed: %s", exc)
     return None
+
+
+def _other_interface_addresses(primary_ip: str) -> set[str]:
+    """Return the host's IPv4 addresses on interfaces that do not hold primary_ip.
+
+    Further addresses on the primary interface itself are left out. They may be
+    floating addresses that move between hosts, for example with keepalived.
+    """
+    try:
+        import netifaces
+
+        by_interface = [
+            {row["addr"] for row in netifaces.ifaddresses(iface).get(netifaces.AF_INET, []) if row.get("addr")}
+            for iface in netifaces.interfaces()
+        ]
+    except Exception as exc:
+        logger.debug("Reading the host addresses failed: %s", exc)
+        return set()
+    if not any(primary_ip in addresses for addresses in by_interface):
+        return set()
+    return {
+        address
+        for addresses in by_interface
+        if primary_ip not in addresses
+        for address in addresses
+        if not address.startswith("127.")
+    }
+
+
+def _secondary_host_device_ids(db: Session, devices: List[Device]) -> set[int]:
+    """Return discovered devices that are only another address of this host.
+
+    A ping to an own address (macvlan shim, container bridge) is answered by
+    the host itself and never fails. Such an entry, left over from an earlier
+    scan, would stay online forever. Without the ping it goes offline after the
+    normal grace period. Entries documented by a user are not touched.
+    """
+    _, _, start, end, _ = _derive_scan_targets(db, logging.DEBUG)
+    primary = _detect_local_host_result(start, end, logging.DEBUG)
+    if primary is None:
+        return set()
+    own_addresses = _other_interface_addresses(primary.ip)
+    skipped = [
+        device
+        for device in devices
+        if device.ip_address in own_addresses
+        and not device.is_registered
+        and device.mac_address != primary.mac
+    ]
+    for device in skipped:
+        logger.debug("Not pinging %s: another address of the LanLens host %s", device.ip_address, primary.ip)
+    return {device.id for device in skipped}
 
 
 def _is_ignored_detection_interface(iface: str) -> bool:
@@ -861,7 +922,7 @@ def _record_mac_drift_for_ip(db: Session, device: Device, ip: str, observed_mac:
         ))
 
 
-def _derive_scan_targets(db: Session) -> tuple[List[str], List[str], str, str, str]:
+def _derive_scan_targets(db: Session, log_level: int = logging.INFO) -> tuple[List[str], List[str], str, str, str]:
     # Primary scan range is ARP/L2. Additional routed targets use nmap ping scan
     # because MAC addresses are usually unavailable beyond the local broadcast
     # domain. Return effective bounds/source so scan logs explain what happened.
@@ -891,7 +952,7 @@ def _derive_scan_targets(db: Session) -> tuple[List[str], List[str], str, str, s
         except Exception as e:
             logger.warning(f"Configured scan_start is invalid, ignoring it: {e}")
 
-    detected = _detect_host_network()
+    detected = _detect_host_network(log_level)
     if detected:
         start, end = _network_host_bounds(detected)
         return [str(detected)], routed_targets, start, end, "auto-detected"

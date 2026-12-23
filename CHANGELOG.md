@@ -16,6 +16,10 @@ The new pages are off by default. Turn them on under **Settings → Features**.
   host if no other address lies in the scan range.
 - The scan log names the interface and address used for the host. The debug log
   also shows where the default interface came from.
+- Entries left over from other addresses of the LanLens host, such as the
+  macvlan shim or a container bridge, no longer stay online forever: the host
+  answered its own ping. They now go offline after the normal grace period.
+  Nothing is deleted, and devices you documented are still pinged.
 
 ### New: Certificates and cryptographic inventory
 

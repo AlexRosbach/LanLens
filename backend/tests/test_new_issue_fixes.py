@@ -1,10 +1,11 @@
+import asyncio
 import os
 import sys
 import tempfile
 import types
 import unittest
-from datetime import datetime
-from unittest.mock import patch
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
@@ -22,7 +23,15 @@ from backend.routers.devices import _get_dhcp_ranges, _is_dhcp
 from backend.routers.scan import get_scan_status
 from backend.routers.settings import get_settings, update_dhcp
 from backend.schemas import DhcpSettings
-from backend.services.scanner import _detect_host_network, _detect_local_host_result, _main_table_default_interfaces
+from backend.services.scanner import (
+    DiscoveryResult,
+    _detect_host_network,
+    _detect_local_host_result,
+    _main_table_default_interfaces,
+    _other_interface_addresses,
+    monitor_known_device_pings,
+    run_scan,
+)
 
 
 class NewIssueFixTests(unittest.TestCase):
@@ -268,6 +277,79 @@ class NewIssueFixTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual((result.ip, result.mac), ("192.168.178.4", "24:5E:BE:90:DE:99"))
         self.assertEqual(str(_detect_host_network()), "192.168.176.0/22")
+
+    def _qnap_inventory(self, last_seen, **shim):
+        db = self.Session()
+        db.add_all([
+            Setting(key="scan_start", value="192.168.178.1"),
+            Setting(key="scan_end", value="192.168.178.254"),
+            Setting(key="notify_on_new_device", value="false"),
+            Device(mac_address="24:5E:BE:90:DE:99", ip_address="192.168.178.4", is_online=True, last_seen=last_seen),
+            Device(mac_address="BA:32:7A:7F:45:61", ip_address="192.168.178.23", is_online=True, last_seen=last_seen, **shim),
+            # QNAP gives lxcbr0 a new MAC address after a restart.
+            Device(mac_address="EE:CE:77:F7:74:92", ip_address="10.0.3.1", is_online=True, last_seen=last_seen),
+            Device(mac_address="00:11:22:33:44:55", ip_address="192.168.178.50", is_online=True, last_seen=last_seen),
+        ])
+        db.commit()
+        db.close()
+
+    def _monitor(self):
+        """Run the ping monitor with every address answering; return the pinged ones."""
+        with patch("backend.services.scanner.SessionLocal", self.Session), patch(
+            "backend.services.scanner._ping_host", return_value=0.1,
+        ) as ping:
+            asyncio.run(monitor_known_device_pings("test"))
+        return {call.args[0] for call in ping.call_args_list}
+
+    def test_leftover_addresses_of_the_host_go_offline(self):
+        self._fake_host(self.QNAP_INTERFACES, self.QNAP_ROUTES)
+        self._qnap_inventory(datetime.utcnow() - timedelta(hours=3))
+
+        self.assertEqual(self._monitor(), {"192.168.178.4", "192.168.178.50"})
+        with patch("backend.services.scanner.SessionLocal", self.Session), patch(
+            "backend.services.scanner._arp_scan",
+            return_value=[DiscoveryResult(ip="192.168.178.50", mac="00:11:22:33:44:55")],
+        ), patch(
+            "backend.services.scanner._measure_scan_latencies", new=AsyncMock(return_value={}),
+        ), patch(
+            "backend.services.scanner._get_hostname", return_value=None,
+        ), patch(
+            "backend.services.scanner._send_notification_deliveries", new=AsyncMock(),
+        ):
+            self.assertEqual(asyncio.run(run_scan("test")).status, "done")
+        self._monitor()
+
+        db = self.Session()
+        try:
+            self.assertEqual(
+                {row.ip_address: row.is_online for row in db.query(Device).all()},
+                {"192.168.178.4": True, "192.168.178.23": False, "10.0.3.1": False, "192.168.178.50": True},
+            )
+        finally:
+            db.close()
+
+    def test_documented_host_address_is_still_pinged(self):
+        self._fake_host(self.QNAP_INTERFACES, self.QNAP_ROUTES)
+        self._qnap_inventory(datetime.utcnow(), is_registered=True)
+        self.assertEqual(self._monitor(), {"192.168.178.4", "192.168.178.23", "192.168.178.50"})
+
+    def test_all_devices_are_pinged_without_a_local_host_identity(self):
+        self._fake_host({"eth0": ("172.17.0.2", "255.255.0.0", "02:42:ac:11:00:02")}, "")
+        self._qnap_inventory(datetime.utcnow())
+        self.assertEqual(self._monitor(), {"192.168.178.4", "192.168.178.23", "10.0.3.1", "192.168.178.50"})
+
+    def test_floating_address_on_the_primary_interface_is_not_an_other_interface(self):
+        rows = {
+            "eth0": [{"addr": "192.0.2.5"}, {"addr": "192.0.2.100", "netmask": "255.255.255.255"}],
+            "lxcbr0": [{"addr": "10.0.3.1"}],
+            "lo": [{"addr": "127.0.0.1"}],
+        }
+        fake_netifaces = types.SimpleNamespace(
+            AF_INET=2, interfaces=lambda: list(rows), ifaddresses=lambda iface: {2: rows[iface]},
+        )
+        with patch.dict(sys.modules, {"netifaces": fake_netifaces}):
+            self.assertEqual(_other_interface_addresses("192.0.2.5"), {"10.0.3.1"})
+            self.assertEqual(_other_interface_addresses("198.51.100.1"), set())
 
     def test_default_route_bridge_outside_the_scan_range_is_rejected(self):
         interfaces = {"br0": self.QNAP_INTERFACES["br0"]}
