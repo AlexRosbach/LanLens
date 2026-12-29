@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-vsphere-inventory-123456")
 from backend.services.notification import PinnedHttpResponse
+from backend.services.operating_system import vmware_os_title
 from backend.routers.vsphere import _client, _set_feature_enabled
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -203,8 +204,18 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(VsphereError):
                 validate_endpoint(url)
 
+    def test_generic_guest_names_are_not_os_assignments(self):
+        for name in (None, "", "Unknown", "Other Linux (64-bit)", "Other 5.x or later Linux (64-bit)",
+                     "Windows Server", "Linux (64-bit)", "6.1.0-amd64", "RHEL_9_64", "windows9Server64Guest",
+                     "Microsoft Windows Server 2016 or later (64-bit)", "N/A (64-bit)"):
+            with self.subTest(name=name):
+                self.assertIsNone(vmware_os_title(name))
+        self.assertEqual(vmware_os_title("Microsoft Windows Server 2022 (64-bit)"), "Microsoft Windows Server 2022")
+
     async def test_collect_with_missing_tools(self):
         class Client(VsphereClient):
+            powered_on = False
+
             async def _request(self, method, path, login=False, optional=False, payload=None):
                 if path == "/api/session":
                     return "test-session" if login else None
@@ -218,11 +229,13 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
                     return [{"cluster":"domain-c1","name":"Cluster"}]
                 if path.startswith("/api/vcenter/vm?") or path == "/api/vcenter/vm":
                     # Notation of vCenter 7 and 8.
-                    return [{"vm":"vm-1","name":"VM 1","power_state":"POWERED_OFF","cpu_count":4,"memory_size_MiB":8192}]
+                    return [{"vm":"vm-1","name":"VM 1","power_state":"POWERED_ON" if self.powered_on else "POWERED_OFF","cpu_count":4,"memory_size_MiB":8192}]
                 if path == "/api/cis/tagging/tag-association?action=list-attached-tags-on-objects":
                     return [{"object_id": {"type": "VirtualMachine", "id": "vm-1"}, "tag_ids": []}]
                 if path.endswith("/guest/networking/interfaces"):
                     return None
+                if path.endswith("/guest/identity"):
+                    return {"full_name": {"default_message": "Rocky Linux 9 (64-bit)"}}
                 if path == "/api/vcenter/vm/vm-1":
                     return {"identity":{"instance_uuid":"11111111-2222-3333-4444-555555555555"}, "guest_OS":"RHEL_9_64",
                             "cpu":{"count":4,"cores_per_socket":2}, "boot":{"type":"EFI"}, "hardware":{"version":"VMX_19"},
@@ -269,6 +282,11 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data[1]["cluster_id"], "domain-c1")
         self.assertEqual(data[1]["datacenter_id"], "datacenter-1")
         self.assertEqual(data[1]["disks"][0]["uuid"], "6000c290-1234-5678-9012-123456789abc")
+
+        self.assertEqual(data[1]["guest_os_source"], "configured")
+        client.powered_on = True
+        data, _ = await client.collect()
+        self.assertEqual((data[1]["guest_os"], data[1]["guest_os_source"]), ("Rocky Linux 9 (64-bit)", "guest"))
 
     def test_reconcile_creates_once_and_preserves_user_data(self):
         host = Device(mac_address="02:00:00:00:00:01", hostname="esxi.example.test")
@@ -611,6 +629,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
             prop("config.hardware.memoryMB", "4096", 'xsi:type="xsd:int"') + \
             prop("runtime.host", "ha-host", 'xsi:type="ManagedObjectReference" type="HostSystem"') + \
             prop("runtime.powerState", "poweredOff") + prop("config.guestFullName", "Example guest OS") + \
+            prop("guest.guestFullName", "Debian GNU/Linux 12 (64-bit)") + \
             prop("config.hardware.device", device_xml, 'xsi:type="ArrayOfVirtualDevice"') + \
             prop("customValue", '<CustomFieldStringValue><key>7</key><value>Example owner</value></CustomFieldStringValue>', 'xsi:type="ArrayOfCustomFieldValue"') + \
             '</objects></returnval>'
@@ -649,6 +668,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((host["hardware"]["model"], host["hardware"]["cpu_sockets"]), ("Server 750", 2))
         self.assertEqual(vm["hardware"]["nics"], [{"type": "VMXNET3", "mac": "00:50:56:12:34:56"}])
         self.assertEqual(vm["power_state"], "POWERED_OFF")
+        self.assertEqual((vm["guest_os"], vm["guest_os_source"]), ("Debian GNU/Linux 12 (64-bit)", "guest"))
         self.assertEqual(vm["ips"], [])
         self.assertEqual(vm["cpu_count"], 2)
         self.assertEqual(vm["memory_size_mib"], 4096)
@@ -664,6 +684,7 @@ class VsphereTests(unittest.IsolatedAsyncioTestCase):
         reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 1))
         self.assertEqual(self.db.query(Device).count(), 1)
         self.assertEqual(self.db.query(VsphereInventoryObject).filter_by(kind="vm").one().instance_uuid, uid)
+        self.assertIsNone(self.db.query(Device).one().os_info)
         vm["endpoint_uuid"] = "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"
         result = reconcile_inventory(self.db, 1, objects, datetime(2026, 11, 30, 2))
         self.assertEqual(result["ambiguous"], 1)

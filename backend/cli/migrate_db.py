@@ -506,6 +506,11 @@ def migrate():
             conn.commit()
             print("Migration: added idoit_device_sync.patch_logbook_state")
 
+        if _table_exists(conn, "idoit_device_sync") and not _column_exists(conn, "idoit_device_sync", "vmware_os_assignment"):
+            conn.execute(text("ALTER TABLE idoit_device_sync ADD COLUMN vmware_os_assignment TEXT"))
+            conn.commit()
+            print("Migration: added idoit_device_sync.vmware_os_assignment")
+
         if IS_SQLITE and not _table_exists(conn, "idoit_sync_logs"):
             conn.execute(text(
                 "CREATE TABLE idoit_sync_logs ("

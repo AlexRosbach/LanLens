@@ -12,7 +12,7 @@ from backend.database import Base
 from backend.models import DeepScanFinding, DeepScanRun, Device, IdoitDeviceSync, VsphereConnection, VsphereInventoryObject
 from backend.services.idoit import (
     IdoitClient, VMWARE_CPU_TITLE, _category_payloads, _coalesce_application_assignments,
-    _container_entries, device_payload, get_config, sync_all_registered_devices_to_idoit,
+    _container_entries, _resolve_operating_system_entry, device_payload, get_config, sync_all_registered_devices_to_idoit,
     sync_device_to_idoit, update_config,
 )
 
@@ -87,6 +87,72 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         self.db.add(DeepScanFinding(device_id=self.device.id, run_id=run.id, finding_type=finding_type,
                                    key=key, value_json=json.dumps(value), source="lanlens_linux_agent"))
         self.db.commit()
+
+    async def test_vmware_os_promoted_in_place_by_deep_scan_without_repeat_writes(self):
+        update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",
+                                "idoit_api_key": "synthetic"})
+        self.device.idoit_sync_enabled = True
+        state = IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42", idoit_sysid="SYS-42")
+        self.db.add_all([state, VsphereConnection(id=1, enabled=True),
+                         VsphereInventoryObject(connection_id=1, device_id=self.device.id, kind="vm",
+                                                external_id="vm-42", name="review-vm", match_status="existing",
+                                                metadata_json=json.dumps({"guest_os": "Debian GNU/Linux 12 (64-bit)",
+                                                                          "guest_os_source": "guest"}))])
+        self.db.commit()
+        self.client.object["title"] = "review-vm"
+        self.client.applications = [{"id": str(i), "title": title, "type_const": "C__OBJTYPE__OPERATING_SYSTEM", "status": "2"}
+                                    for i, title in enumerate(("Debian GNU/Linux 12", "Ubuntu 24.04 LTS"), 150)]
+        category = "C__CATG__OPERATING_SYSTEM"
+        unrelated = {"id": "5", "application": 149, "status": "2", "description": "Manual"}
+        self.client.rows[category] = [unrelated.copy()]
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), \
+                patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            first = await sync_device_to_idoit(self.db, self.device)
+            self.assertTrue(first["upstream_write_performed"], first)
+            rows = self.client.rows[category]
+            self.assertEqual(len(rows), 2, first)
+            self.assertEqual((rows[1]["application"], rows[1]["assigned_version"]), (150, "12"))
+            self.assertEqual(json.loads(state.vmware_os_assignment)["entry_id"], rows[1]["id"])
+            self.client.writes.clear()
+            await sync_device_to_idoit(self.db, self.device)
+            self.assertEqual(self.client.writes, [])
+
+            self.finding("os", "release", 'PRETTY_NAME="Ubuntu 24.04 LTS"')
+            changed = await sync_device_to_idoit(self.db, self.device)
+            self.assertEqual(len(rows), 2, changed)
+            self.assertEqual(rows[0], unrelated)
+            self.assertEqual((rows[1]["application"], rows[1]["assigned_version"]), (151, "24.04"))
+            self.assertEqual([w["entry"] for w in self.client.writes if w["category"] == category], [6])
+            self.assertIsNone(state.vmware_os_assignment)
+            self.client.writes.clear()
+            await sync_device_to_idoit(self.db, self.device)
+            self.assertEqual(self.client.writes, [])
+
+    async def test_vmware_fallback_never_redirects_modified_or_licensed_os(self):
+        category = "C__CATG__OPERATING_SYSTEM"
+        previous = {"entry_id": "17", "data": {"application": 101, "assigned_version": "12"}}
+        for change in ({"description": "Operator note"}, {"assigned_license": {"ref_id": 88}},
+                       {"installDate": "2026-01-01"}, {"application": 103}):
+            with self.subTest(change=change):
+                client = SnapshotClient(self.config)
+                manual = {"id": "17", "status": "2", **previous["data"], **change}
+                client.rows[category] = [manual.copy()]
+                await client.reconcile_category("42", category, [{"application": 102}], vmware_os_assignment=previous)
+                self.assertEqual(client.rows[category][0], manual)
+
+    async def test_non_windows_os_respects_creation_policy_and_cache(self):
+        self.client.create_object = AsyncMock(return_value="150")
+        run = {}
+        os = {"title": "Debian GNU/Linux 12", "assigned_version": "12"}
+        entry, _, warnings = await _resolve_operating_system_entry(self.client, os, False, run)
+        self.assertIsNone(entry)
+        self.assertTrue(warnings)
+        self.client.create_object.assert_not_awaited()
+        for _ in range(2):
+            entry, _, warnings = await _resolve_operating_system_entry(self.client, os, True, run)
+            self.assertEqual(entry, {"application": 150, "assigned_version": "12"})
+            self.assertEqual(warnings, [])
+        self.client.create_object.assert_awaited_once_with(os["title"], "C__OBJTYPE__OPERATING_SYSTEM")
 
     async def test_repeat_sync_does_not_write_and_real_changes_are_sent_once(self):
         update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",

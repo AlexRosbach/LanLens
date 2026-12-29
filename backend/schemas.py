@@ -706,6 +706,8 @@ class DeviceResponse(BaseModel):
     responsible: Optional[str]
     password_location: Optional[str]
     os_info: Optional[str]
+    effective_os_info: Optional[str] = None
+    os_info_source: Optional[Literal["deep_scan", "device", "vmware"]] = None
     kernel_version: Optional[str] = None
     # An estimate with its probability and evidence; device_class stays the documented value.
     device_type_estimate: Optional[dict] = None

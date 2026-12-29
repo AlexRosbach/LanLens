@@ -43,6 +43,14 @@ vCenter 7 and 8 name the RAM and guest OS fields `memory_size_MiB` and `guest_OS
 
 For a linked host without its own agent or scan data, the standard i-doit export contains manufacturer, model, serial number, processor (cores per processor; number of processors and total cores in the description), RAM, local disks and ESXi version. Data from an agent or scan on the host is more detailed and takes precedence there. Additional mapping sources for VMs are guest OS, CPU topology, network adapters, storage controllers, firmware, VM hardware version and VMware Tools version; they are not mapped by default.
 
+## Guest operating system
+
+A successful Deep Scan (WinRM, SSH or agent) takes priority over VMware, even when VMware runs later. LanLens uses the most recent usable OS name across those scans. Empty responses and kernel-only reports do not replace it. The next choice is the OS documented on the device, followed by a specific guest report from VMware.
+
+For VMware, enable **Guest OS** and run discovery again after upgrading. Older inventory lacks the distinction between the configured VM type and the reported OS. Only a single current link to a VM on an enabled connection can supply the fallback. LanLens reads `guest.guestFullName` via SOAP or the guest identity endpoint on a running vCenter VM. The configured type, generic names like “Other Linux”, guest IDs and ambiguous version ranges cannot supply the standard OS assignment. The VMware tab can still show the configured type.
+
+Device details expose the chosen name as `effective_os_info` and its source as `os_info_source`. The editable `os_info` remains separate. Discovery no longer initializes that field with a VM type. Existing documentation is preserved.
+
 ## Disks and hardware source priority
 
 REST VM details provide disk labels, capacities and backing paths. vCenter 8.0 Update 1+ can enrich them with backing UUIDs through VI/JSON. Where VI/JSON is unavailable, the SOAP PropertyCollector supplies disk metadata and UUIDs when permissions allow. Standalone ESXi uses SOAP directly. If enrichment cannot be read, REST disk data remains available and discovery reports a warning. A missing UUID stays unknown.

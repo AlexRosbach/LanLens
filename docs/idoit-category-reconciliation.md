@@ -42,6 +42,12 @@ The device page shows translated status labels with a short explanation. Policy 
 
 No live i-doit data is included in the regression fixtures.
 
+### Guest operating system
+
+The CSV export, dry run and live sync use the latest usable OS from a successful WinRM, SSH or agent scan. If none is available, LanLens checks the documented device OS, then a [verified VMware guest name](vsphere-discovery.md#guest-operating-system). For example, `Debian GNU/Linux 12 (64-bit)` yields version `12`. The normal match-only or create-missing policy applies to the OS object.
+
+When LanLens creates a VMware fallback assignment, it records the target, entry ID and assigned values locally. A later guest scan can update that row in place if its contents still match. An existing match for the new OS takes precedence. LanLens never redirects an unrelated row or moves a license to another product. Manual edits, an installation date or a license protect the old assignment from redirection. In those cases the new OS can appear alongside the old one. Repeated comparisons of identical values skip the write.
+
 ### Windows operating-system editions
 
 Recognized Windows Server and Windows desktop editions (including **Standard**) are split from the product name. The canonical OS object (for example `Windows Server 2019`) is resolved first; the detected edition is resolved in `C__CATS__APPLICATION_VARIANT` on that object and linked by ID via `C__CATG__OPERATING_SYSTEM.assigned_variant`. Catalogs without a canonical object that model each edition as its own OS object (for example `Windows Server 2019 Standard`) are matched exactly by the detected edition instead; the edition is then part of the object, so no variant is added. The existing OS-object creation policy remains in effect; missing variant entries on a resolved object are created only after an unambiguous read. Existing uniquely identified edition-specific assignments without a linked license are updated in place when possible; ambiguous matches are not rewritten. Other operating-system names retain the existing behavior. No legacy OS objects are deleted or renamed.

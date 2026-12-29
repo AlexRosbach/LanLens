@@ -78,6 +78,7 @@ function DevicePage({ device, onDevice }: { device: Device; onDevice: (device: D
   }
 
   const labels = { overview: t('dv_tab_overview'), hardware: t('dv_tab_hardware'), software: t('dv_tab_software'), patches: t('dv_tab_patches'), certificates: t('ce_tab_list'), network: t('dv_tab_network'), history: t('dv_tab_history'), sources: t('dv_tab_sources') }
+  const os = 'effective_os_info' in device ? device.effective_os_info : device.os_info
   const viaVmwareOnly = device.is_online && device.reachability_sources?.includes('vmware') && !device.reachability_sources.includes('network')
   return (
     <div className="mx-auto max-w-[1280px] space-y-5">
@@ -93,7 +94,7 @@ function DevicePage({ device, onDevice }: { device: Device; onDevice: (device: D
                 {device.is_archived && <Badge>{t('device_archived')}</Badge>}
                 {device.is_dhcp && <Badge variant="primary">{t('badge_dhcp')}</Badge>}
               </div>
-              <p className="mt-1 break-words text-sm text-text-muted">{[device.device_class, device.os_info, device.ip_address ?? t('no_ip'), device.segment_name].filter(Boolean).join(' · ')}</p>
+              <p className="mt-1 break-words text-sm text-text-muted">{[device.device_class, os, device.ip_address ?? t('no_ip'), device.segment_name].filter(Boolean).join(' · ')}</p>
               {viaVmwareOnly && <p className="mt-0.5 text-[13px] text-text-muted">{t('online_via_vmware')}</p>}
             </div>
           </div>

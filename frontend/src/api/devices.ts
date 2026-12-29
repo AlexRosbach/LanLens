@@ -116,6 +116,8 @@ export interface Device {
   responsible: string | null
   password_location: string | null
   os_info: string | null
+  effective_os_info?: string | null
+  os_info_source?: 'deep_scan' | 'device' | 'vmware' | null
   kernel_version: string | null
   device_type_estimate?: DeviceTypeEstimate | null
   inferred_os_family?: 'Linux' | 'Windows' | 'Unknown' | null

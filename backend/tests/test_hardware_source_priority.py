@@ -13,7 +13,7 @@ from backend.database import Base
 from backend.models import DeepScanFinding, DeepScanRun, Device, Setting, User, VsphereConnection, VsphereInventoryObject
 from backend.routers.devices import get_device, list_devices
 from backend.services.hardware_inventory import latest_hardware_by_device
-from backend.services.idoit import IdoitClient, device_payload, get_config
+from backend.services.idoit import IdoitClient, build_export_rows, device_payload, get_config
 from backend.services.vsphere import vmware_dashboard_inventory, vmware_hardware_inventory
 
 
@@ -59,6 +59,80 @@ class HardwareSourcePriorityTests(unittest.TestCase):
         self.assertEqual(get_device(self.device.id, db=self.db, current_user=self.user).hardware_summary, expected)
         response = list_devices(db=self.db, current_user=self.user)
         self.assertEqual(response.items[0].hardware_summary, expected)
+
+    def os_finding(self, hours, key, value, source, status="done"):
+        run = DeepScanRun(device_id=self.device.id, profile="os_services", status=status)
+        self.db.add(run)
+        self.db.flush()
+        self.db.add(DeepScanFinding(device_id=self.device.id, run_id=run.id, finding_type="os", key=key,
+                                    value_json=json.dumps(value), source=source,
+                                    observed_at=self.now + timedelta(hours=hours)))
+        self.db.commit()
+
+    def assert_effective_os(self, expected, source, version=None):
+        raw = self.device.os_info
+        detail = get_device(self.device.id, db=self.db, current_user=self.user)
+        listed = list_devices(db=self.db, current_user=self.user).items[0]
+        for item in (detail, listed):
+            self.assertEqual((item.effective_os_info, item.os_info_source), (expected, source))
+            self.assertEqual(item.os_info, raw)
+        config = get_config(self.db)
+        self.assertEqual(build_export_rows(self.db, [self.device], config)[0]["os_info"], expected or "")
+        assignment = device_payload(self.device, config, self.db).get("operatingSystem")
+        if expected is None:
+            self.assertIsNone(assignment)
+        else:
+            self.assertEqual(assignment.get("detected_title", assignment["title"]), expected)
+            self.assertEqual(assignment.get("assigned_version"), version)
+        self.assertEqual(self.device.os_info, raw)
+
+    def test_guest_scan_beats_vmware_in_both_orders_and_survives_empty_reports(self):
+        # Older releases seeded the editable OS from VMware at device creation.
+        self.device.os_info = "Debian GNU/Linux 12 (64-bit)"
+        self.vm.metadata_json = json.dumps({"guest_os": self.device.os_info, "guest_os_source": "guest"})
+        self.os_finding(-1, "release", 'NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 24.04 LTS"', "cat")
+        self.assert_effective_os("Ubuntu 24.04 LTS", "deep_scan", "24.04")
+        # WinRM stores a JSON string inside the finding's JSON column.
+        winrm = json.dumps({"Caption": "Microsoft Windows 11 Pro", "Version": "10.0.26100"})
+        self.os_finding(1, "operating_system", winrm, "winrm/ps")
+        self.assert_effective_os("Microsoft Windows 11 Pro 10.0.26100", "deep_scan", "10.0.26100")
+        self.os_finding(2, "operating_system", {"name": "Fedora Linux 42"}, "lanlens_linux_agent")
+        self.os_finding(3, "release", 'PRETTY_NAME="Failed OS"', "cat", status="error")
+        self.os_finding(4, "operating_system", {"name": None, "kernel": "6.14"}, "lanlens_linux_agent")
+        self.os_finding(5, "release", "  ", "cat")
+        self.assert_effective_os("Fedora Linux 42", "deep_scan", "42")
+        self.os_finding(6, "release", 'PRETTY_NAME="Debian GNU/Linux 13"', "cat")
+        self.assert_effective_os("Debian GNU/Linux 13", "deep_scan", "13")
+        self.assertEqual(self.device.os_info, "Debian GNU/Linux 12 (64-bit)")
+
+    def test_documented_os_then_vmware_when_no_usable_guest_scan(self):
+        self.vm.metadata_json = json.dumps({"guest_os": "Debian GNU/Linux 12 (64-bit)", "guest_os_source": "guest"})
+        self.device.os_info = "Rocky Linux 9"
+        self.os_finding(1, "operating_system", {"name": None, "kernel": "6.1"}, "lanlens_linux_agent")
+        self.os_finding(2, "kernel", "6.1", "uname")
+        self.os_finding(3, "release", 'PRETTY_NAME="Failed OS"', "cat", status="error")
+        self.assert_effective_os("Rocky Linux 9", "device", "9")
+        self.device.os_info = None
+        self.db.commit()
+        self.assert_effective_os("Debian GNU/Linux 12", "vmware", "12")
+
+    def test_vmware_os_needs_a_current_unique_visible_guest_report(self):
+        self.device.os_info = None
+        for state in ("configured", "unknown", "legacy", "stale", "disabled", "hidden", "ambiguous"):
+            with self.subTest(state=state):
+                metadata = {"guest_os": "Debian GNU/Linux 12 (64-bit)"}
+                if state != "legacy":
+                    metadata["guest_os_source"] = state if state in ("configured", "unknown") else "guest"
+                self.vm.metadata_json = json.dumps(metadata)
+                self.vm.match_status = "stale" if state == "stale" else "existing"
+                self.connection.enabled = state != "disabled"
+                self.connection.visible_fields_json = '["hardware"]' if state == "hidden" else None
+                if state == "ambiguous":
+                    self.db.add(VsphereInventoryObject(connection_id=1, device_id=self.device.id, kind="vm",
+                                                       external_id="vm-2", name="conflict", match_status="existing",
+                                                       metadata_json=self.vm.metadata_json))
+                self.db.commit()
+                self.assert_effective_os(None, None)
 
     def test_vmware_wins_before_and_after_guest_reports_without_rewriting_findings(self):
         for observed_at, source in ((self.now - timedelta(hours=1), "lanlens_windows_agent"),

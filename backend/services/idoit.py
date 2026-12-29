@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting, WindowsAgent
 from .mac_vendor import normalize_mac
-from .idoit_application_status import APPLICATION_MATCHING_REVISION
+from .idoit_application_status import APPLICATION_MATCHING_REVISION, source_fingerprint
 from .certificate_inventory import CONFIG_KEYS as CERTIFICATE_CONFIG_KEYS, FEATURE as CERTIFICATE_FEATURE, collect_certificates
 from .settings_helpers import get_setting_value, is_advanced_feature_enabled
 from .idoit_certificates import description_thumbprint, matching_certificates, same_date
@@ -40,6 +40,7 @@ from .snmp import bulk_identities_for_devices, identity_for_device
 from .dns_names import device_display_name
 from .vsphere import IDOIT_VSPHERE_FIELDS, idoit_vsphere_values, writeback_idoit_sysid, vmware_hardware_inventory
 from .hardware_inventory import hardware_summary
+from .operating_system import effective_os, latest_guest_os_by_device, os_title
 from .software_inventory import parse_software
 from .patch_history import (
     IDOIT_PATCH_FIELDS,
@@ -603,6 +604,7 @@ def build_export_row(
     findings: Optional[dict[str, dict[str, Any]]] = None,
     open_ports_summary: Optional[str] = None,
     passive_discovery: Optional[dict[str, str]] = None,
+    os_by_device: Optional[dict[int, str]] = None,
 ) -> dict[str, Any]:
     """Build one editable i-doit CSV export row for a LanLens device."""
     findings = findings if findings is not None else _latest_findings(db, device)
@@ -617,11 +619,9 @@ def build_export_row(
         [("hardware", "serial"), ("hardware", "bios")],
         limit=255,
     )
-    os_info = device.os_info or _first_finding_text(
-        findings,
-        [("os", "release"), ("os", "system"), ("hardware", "os")],
-        limit=255,
-    )
+    if os_by_device is None:
+        os_by_device = _export_operating_systems(db, [device])
+    os_info = os_by_device.get(device.id)
     open_ports_summary = open_ports_summary if open_ports_summary is not None else _latest_open_ports(db, device)
     passive_discovery = passive_discovery if passive_discovery is not None else _passive_discovery_summaries(db, device)
     notes_parts = [part for part in [device.notes, device.description, open_ports_summary] if part]
@@ -653,10 +653,18 @@ def build_export_row(
     }
 
 
+def _export_operating_systems(db, devices):
+    ids = [device.id for device in devices]
+    guest_os = latest_guest_os_by_device(db, ids)
+    vmware = vmware_hardware_inventory(db, ids)[1]
+    return {d.id: effective_os(d, guest_os.get(d.id), vmware.get(d.id, {}))[0] or "" for d in devices}
+
+
 def build_export_rows(db: Session, devices: list[Device], config: IdoitConfig) -> list[dict[str, Any]]:
     """Return editable i-doit CSV export rows for the selected devices."""
     identities = bulk_identities_for_devices(db, devices)
     findings_by_device = _bulk_latest_findings(db, devices)
+    os_by_device = _export_operating_systems(db, devices)
     open_ports_by_device = _bulk_latest_open_ports(db, devices)
     passive_discovery_by_device = _bulk_passive_discovery_summaries(db, devices)
     return [
@@ -668,6 +676,7 @@ def build_export_rows(db: Session, devices: list[Device], config: IdoitConfig) -
             findings_by_device.get(device.id, {}),
             open_ports_by_device.get(device.id),
             passive_discovery_by_device.get(device.id, {}),
+            os_by_device,
         )
         for device in devices
     ]
@@ -851,18 +860,6 @@ def _first_finding_text(findings: dict[str, dict[str, Any]], candidates: list[tu
         text = _finding_text(findings, finding_type, key, limit)
         if text:
             return text
-    return None
-
-
-def _first_documented_os_value(findings: dict[str, dict[str, Any]]) -> Any:
-    """Return an untruncated OS identity from deep-scan output, never a kernel."""
-    for finding_type, key in (("os", "release"), ("os", "operating_system")):
-        entry = findings.get(finding_type, {}).get(key)
-        if not isinstance(entry, dict):
-            continue
-        value = entry.get("value")
-        if _os_assigned_version(value):
-            return value
     return None
 
 
@@ -1299,22 +1296,6 @@ def _drive_match_id(entries: list[dict[str, Any]], data: dict[str, Any]) -> Opti
     return None
 
 
-def _os_assigned_version(raw: Any) -> Optional[str]:
-    decoded = _decode_finding_value(raw)
-    if isinstance(decoded, dict):
-        for key in ("Caption", "caption", "PRETTY_NAME", "pretty_name", "Name", "name"):
-            if decoded.get(key):
-                version = decoded.get("Version") or decoded.get("version")
-                return f"{decoded[key]} {version}"[:255] if version else str(decoded[key])[:255]
-    text = str(raw or "").strip()
-    if not text:
-        return None
-    for line in text.splitlines():
-        if line.startswith("PRETTY_NAME="):
-            return line.split("=", 1)[1].strip().strip('"')[:255]
-    return text.splitlines()[0][:255]
-
-
 # Editions are extracted only from positively identified Windows product names.
 # Do not strip words such as "Enterprise" from arbitrary Linux distribution names.
 _WINDOWS_PRODUCT_EDITION = re.compile(
@@ -1353,7 +1334,7 @@ def _operating_system_assignment(raw: Any, kernel_version: Optional[str] = None)
     Extract Windows editions into the OS assignment's variant field; other
     operating-system names retain their existing matching behavior.
     """
-    title = _os_assigned_version(raw)
+    title = os_title(raw)
     if not title:
         return None
     title = re.sub(r"\s+", " ", title).strip()[:255]
@@ -2061,6 +2042,8 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     hw = _latest_hardware_findings(db, device)
     findings = _latest_findings(db, device)
     vmware = vmware_hardware_inventory(db, [device.id])[1].get(device.id, {}) if db is not None and device.id else {}
+    guest_os = latest_guest_os_by_device(db, [device.id]).get(device.id) if db is not None and device.id else None
+    os_info, os_source = effective_os(device, guest_os, vmware)
     # An ESXi host is a physical machine that vCenter describes; everything
     # below that depends on ``vmware`` applies to virtual machines.
     esxi = vmware.get("host") or {}
@@ -2070,10 +2053,6 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     model = _hardware_field_text(hw.get("computer_system"), ("Model", "model")) or hw.get("model") or _first_finding_text(findings, [("hardware", "model")], 500)
     serial = _hardware_field_text(hw.get("bios"), ("SerialNumber", "serial", "Serial")) or hw.get("serial") or _first_finding_text(findings, [("hardware", "serial")], 500)
     vendor = device.vendor_override or _hardware_field_text(hw.get("computer_system"), ("Manufacturer", "manufacturer"), 255) or hw.get("vendor") or _first_finding_text(findings, [("hardware", "vendor")], 255) or device.effective_vendor
-    # An OS assignment must use a documented operating-system value. A kernel
-    # release is supplementary metadata, not an OS object title, and JSON must
-    # remain intact until _os_assigned_version extracts its display fields.
-    os_info = device.os_info or _first_documented_os_value(findings) or esxi.get("hardware", {}).get("os_version")
     cpu_raw = hw.get("cpu") or hw.get("processor") or _first_finding_text(findings, [("hardware", "cpu"), ("hardware", "processor")], 1500)
     cpu_details = _cpu_details(cpu_raw)
     if cpu_details and (sockets := esxi.get("hardware", {}).get("cpu_sockets")):
@@ -2146,7 +2125,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "description": device.description,
         "notes": device.notes,
         "password_location": device.password_location,
-        "os_info": _os_assigned_version(os_info),
+        "os_info": os_info,
         "cpu": cpu_details.get("title"),
         "memory": memory_modules or _memory_entries(memory),
         "model": model,
@@ -2221,6 +2200,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         payload["virtualMachine"] = True
     if operating_system := _operating_system_assignment(os_info, device.kernel_version):
         payload["operatingSystem"] = operating_system
+        payload["operatingSystemSource"] = os_source
     if applications := _software_assignments(findings):
         payload["applications"] = applications
     if config.patch_logbook_enabled:
@@ -3796,7 +3776,8 @@ class IdoitClient:
             params["entry"] = _object_id_as_int(entry_id)
         return await self._write("cmdb.category.save", params)
 
-    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False, legacy_os_title=None, overwrite_existing=False) -> list[dict[str, Any]]:
+    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False,
+                                 legacy_os_title=None, overwrite_existing=False, vmware_os_assignment=None) -> list[dict[str, Any]]:
         """One read, preflight all identities, then write only changed rows."""
         try:
             raw = await self.read_category(object_id, category)
@@ -3857,6 +3838,15 @@ class IdoitClient:
                         # software object. Do not move such assignments blindly.
                         if any(_object_reference_id(matches[0].get(k)) for k in ("assigned_license", "assigned_license_key")):
                             raise IdoitConnectionError("Legacy OS assignment has a license; manual migration required", stage="category_match")
+                if category == "C__CATG__OPERATING_SYSTEM" and not matches and vmware_os_assignment:
+                    # Only redirect a fallback that this installation created.
+                    # Protect unrelated, licensed and manually edited rows.
+                    previous = vmware_os_assignment["data"]
+                    matches = [row for row in rows
+                               if _category_entry_id(row) == vmware_os_assignment["entry_id"]
+                               and _unchanged_vmware_assignment(row, previous)]
+                    if len(matches) == 1:
+                        data = {**{field: None for field in previous}, **data}
             except IdoitConnectionError:
                 planned.append((data, None, {"status": "ambiguous", "reason": "ambiguous_existing_identity"}))
                 continue
@@ -4136,6 +4126,31 @@ def _category_value_equal(field, current, expected):
     return False
 
 
+_OS_ASSIGNMENT_FIELDS = ("application", "assigned_version", "assigned_variant", "description")
+
+
+def _previous_vmware_assignment(state, config, object_id):
+    try:
+        saved = json.loads(state.vmware_os_assignment or "null")
+    except (ValueError, TypeError):
+        return None
+    if (isinstance(saved, dict) and saved.get("object_id") == str(object_id)
+            and saved.get("source") == source_fingerprint(config)
+            and _object_reference_id(saved.get("entry_id"))
+            and isinstance(saved.get("data"), dict)
+            and _object_reference_id(saved["data"].get("application"))
+            and set(saved["data"]).issubset(_OS_ASSIGNMENT_FIELDS)):
+        return saved
+    return None
+
+
+def _unchanged_vmware_assignment(row, previous):
+    if any(_object_reference_id(row.get(k)) for k in ("assigned_license", "assigned_license_key")):
+        return False
+    return all(_category_value_equal(k, row.get(k), previous.get(k))
+               for k in (*_OS_ASSIGNMENT_FIELDS, "installDate"))
+
+
 def _merge_application_descriptions(left: Any, right: Any) -> Optional[str]:
     """Combine generated evidence only; conflicting operator text stays ambiguous."""
     lines = {line.strip() for text in (left, right) for line in str(text).splitlines() if line.strip()}
@@ -4320,10 +4335,11 @@ async def _resolve_operating_system_entry(client, operating_system: dict[str, An
     # edition-specific object. Some i-doit catalogs have only e.g. "Windows
     # Server 2019 Standard"; creating the base object first would duplicate
     # that catalog even though a safe existing match is available.
-    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, False)
+    allow_create = create_missing and not variant
+    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, allow_create)
     if os_key not in os_cache:
         resolver = client.resolve_canonical_operating_system if variant else client.resolve_operating_system
-        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=False)
+        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=allow_create)
     os_resolution = os_cache[os_key]
     edition_specific = False
     # A number of established i-doit catalogs model each Windows edition as
@@ -4541,7 +4557,9 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         sync_warnings: list[str] = []
         log_only_warnings: list[str] = []
         operating_system = payload.get("operatingSystem") if isinstance(payload.get("operatingSystem"), dict) else None
+        os_entry = None
         if operating_system and operating_system.get("title"):
+            details["operating_system_source"] = payload.get("operatingSystemSource")
             os_entry, os_details, os_warnings = await _resolve_operating_system_entry(
                 client, operating_system, config.create_policy == "create_missing", application_run,
             )
@@ -4666,10 +4684,29 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             entries = data if isinstance(data, list) else [data]
             valid_entries = [entry for entry in entries if isinstance(entry, dict) and entry]
             if hasattr(client, "reconcile_category"):
-                category_kwargs = {"legacy_os_title": operating_system.get("detected_title")} if category == "C__CATG__OPERATING_SYSTEM" and operating_system and operating_system.get("assigned_variant") else {}
+                category_kwargs = {}
+                previous_os = None
+                if category == "C__CATG__OPERATING_SYSTEM" and os_entry:
+                    if operating_system.get("assigned_variant"):
+                        category_kwargs["legacy_os_title"] = operating_system.get("detected_title")
+                    previous_os = _previous_vmware_assignment(state, config, object_id)
+                    if previous_os:
+                        category_kwargs["vmware_os_assignment"] = previous_os
                 category_results = await client.reconcile_category(object_id, category, valid_entries,
                     clean_global=category == "C__CATG__GLOBAL" and global_category.get("description") is None,
                     overwrite_existing=config.overwrite_existing, **category_kwargs)
+                if category == "C__CATG__OPERATING_SYSTEM" and os_entry and len(category_results) == 1:
+                    result = category_results[0]
+                    entry_id = result.get("entry_id")
+                    if entry_id and result.get("status") in {"created", "updated", "unchanged"}:
+                        owns_row = result["status"] == "created" or (previous_os and previous_os["entry_id"] == entry_id)
+                        if owns_row and payload.get("virtualMachine") and payload.get("operatingSystemSource") == "vmware":
+                            state.vmware_os_assignment = json.dumps({
+                                "source": source_fingerprint(config), "object_id": str(object_id),
+                                "entry_id": entry_id, "data": os_entry,
+                            })
+                        else:
+                            state.vmware_os_assignment = None
             else:
                 category_results = [await client.save_category_best_effort(object_id, category, entry) for entry in valid_entries]
             if category == "C__CATG__APPLICATION":

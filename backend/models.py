@@ -554,6 +554,7 @@ class IdoitDeviceSync(Base):
     # JSON {"object_id", "cursor": [installed_at, entry_id]} of the newest patch
     # history entry written to this object's i-doit logbook.
     patch_logbook_state = Column(Text, nullable=True)
+    vmware_os_assignment = Column(Text, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     device = relationship("Device", back_populates="idoit_sync")
