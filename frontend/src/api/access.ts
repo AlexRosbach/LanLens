@@ -81,14 +81,21 @@ export interface EntraConfig {
   default_role: '' | Role
 }
 
+export interface EntraTestDraft extends EntraConfig {
+  draft_id: string
+  client_secret_configured: boolean
+  last_test: ProviderTestState
+}
+
 export interface EntraConfigResponse extends EntraConfig {
+  draft?: EntraTestDraft | null
   client_secret_configured: boolean
   active: boolean
   callback_path: string
   last_test: ProviderTestState
 }
 
-export type EntraConfigUpdate = EntraConfig & { client_secret?: string }
+export type EntraConfigUpdate = EntraConfig & { client_secret?: string; draft_id?: string }
 
 export interface AuthAuditEvent {
   id: number
@@ -122,6 +129,10 @@ export const authProvidersApi = {
   testLdap: (data: LdapConfigUpdate & { test_username?: string; test_password?: string }) =>
     apiClient.post<LdapTestResult>('/auth-providers/ldap/test', data).then((r) => r.data),
   getEntra: () => apiClient.get<EntraConfigResponse>('/auth-providers/entra').then((r) => r.data),
+  stageEntraTest: (data: EntraConfigUpdate) =>
+    apiClient.post<{ draft_id: string }>('/auth-providers/entra/draft', data).then((r) => r.data),
+  discardEntraTest: (draftId: string) =>
+    apiClient.delete<EntraConfigResponse>(`/auth-providers/entra/draft/${encodeURIComponent(draftId)}`).then((r) => r.data),
   updateEntra: (data: EntraConfigUpdate) =>
     apiClient.put<EntraConfigResponse>('/auth-providers/entra', data).then((r) => r.data),
   audit: (limit = 200) =>

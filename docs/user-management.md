@@ -66,10 +66,22 @@ re-evaluated from the groups at every sign-in; passwords are managed in the dire
    use app roles or a default role in that case.
 4. In LanLens enable **Microsoft Entra ID** in Features, then enter the tenant ID
    (or verified domain), application (client) ID, client secret, redirect URI and
-   the group object ID / app role value → role mapping. Save.
-5. Click **Test sign-in with Microsoft**. The test signs you in at Microsoft,
+   the group object ID / app role value → role mapping or a default role.
+5. Click **Test sign-in with Microsoft**. The test uses the values in the form,
    validates the ID token and shows the mapped role without creating an account.
-6. Switch **Sign-in enabled** on and save.
+6. Check the role, switch **Sign-in enabled** on and save.
+
+To change an active mapping, leave sign-in enabled, edit the mapping and test
+again. Normal sign-ins continue using the saved settings while you test.
+A successful test only applies to the exact settings tested, including the
+default role and client secret. Changing the activation switch alone does
+not invalidate it. Save to apply the tested settings. If the test fails or
+you cancel at Microsoft, you can retry or choose **Discard draft**.
+
+Each administrator has one encrypted test draft. It expires after 15 minutes
+and is invalidated if the saved configuration changes. Starting a new draft
+replaces that administrator’s previous draft. The browser receives only the
+draft ID and non-secret settings.
 
 LanLens uses the authorization code flow with PKCE, a nonce and a short-lived
 signed state cookie, and validates the ID token signature, issuer, audience,

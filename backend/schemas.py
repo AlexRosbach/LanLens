@@ -165,9 +165,17 @@ class EntraConfigBase(BaseModel):
 
 class EntraConfigUpdate(EntraConfigBase):
     client_secret: Optional[str] = Field(default=None, max_length=1024)
+    draft_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+
+class EntraTestDraft(EntraConfigBase):
+    draft_id: str
+    client_secret_configured: bool
+    last_test: ProviderTestState
 
 
 class EntraConfigResponse(EntraConfigBase):
+    draft: Optional[EntraTestDraft] = None
     client_secret_configured: bool = False
     active: bool = False
     callback_path: str = "/api/auth/entra/callback"

@@ -16,6 +16,7 @@ from ..schemas import (
     AuthAuditEventResponse,
     EntraConfigResponse,
     EntraConfigUpdate,
+    EntraTestDraft,
     LdapConfigResponse,
     LdapConfigUpdate,
     LdapTestRequest,
@@ -125,11 +126,20 @@ def test_ldap(data: LdapTestRequest, request: Request, db: Session = Depends(get
 
 # ── Microsoft Entra ID ──────────────────────────────────────────────────────
 
-def _entra_response(db: Session) -> EntraConfigResponse:
+def _entra_response(db: Session, actor: User) -> EntraConfigResponse:
     config = entra_auth.load_config(db)
-    fingerprint = entra_auth.config_fingerprint(config, entra_auth.load_client_secret(db))
+    secret = entra_auth.load_client_secret(db)
+    fingerprint = entra_auth.config_fingerprint(config, secret)
+    draft = entra_auth.load_draft(db, actor.id)
+    view = None
+    if draft:
+        draft_secret = draft["secret_input"] or secret
+        view = EntraTestDraft(
+            **draft["config"], draft_id=draft["draft_id"], client_secret_configured=bool(draft_secret),
+            last_test=_last_test_view(draft.get("last_test", {}), entra_auth.config_fingerprint(draft["config"], draft_secret)),
+        )
     return EntraConfigResponse(
-        **config,
+        **config, draft=view,
         client_secret_configured=entra_auth.client_secret_configured(db),
         active=entra_auth.entra_sign_in_active(db),
         callback_path=entra_auth.CALLBACK_PATH,
@@ -138,34 +148,69 @@ def _entra_response(db: Session) -> EntraConfigResponse:
 
 
 @router.get("/entra", response_model=EntraConfigResponse, dependencies=[Depends(_entra_gate)])
-def get_entra(db: Session = Depends(get_db), _: User = Depends(get_session_user)):
-    return _entra_response(db)
+def get_entra(db: Session = Depends(get_db), actor: User = Depends(get_session_user)):
+    return _entra_response(db, actor)
+
+
+def _entra_input(data: EntraConfigUpdate, db: Session, actor: User, *, testing=False):
+    draft = None
+    secret_input = _secret_input(data.client_secret)
+    if data.draft_id is not None:
+        draft = entra_auth.load_draft(db, actor.id, data.draft_id)
+        if draft is None:
+            raise HTTPException(409, "Test draft expired or changed. Reload the Entra settings and test again.")
+        if secret_input is None:
+            secret_input = draft["secret_input"]
+    try:
+        # Even when sign-in is off, a draft needs all fields required to sign in.
+        raw = data.model_dump(exclude={"client_secret", "draft_id"})
+        config = entra_auth.validate_config({**raw, "enabled": testing or data.enabled})
+        config["enabled"] = data.enabled
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    secret = entra_auth.load_client_secret(db) if secret_input is None else secret_input
+    if (testing or config["enabled"]) and not secret:
+        raise HTTPException(400, "A client secret is required")
+    return config, secret_input, secret, draft
+
+
+@router.post("/entra/draft", dependencies=[Depends(_entra_gate)])
+def stage_entra_test(data: EntraConfigUpdate, db: Session = Depends(get_db),
+                     actor: User = Depends(get_session_user)):
+    config, secret_input, _, _ = _entra_input(data, db, actor, testing=True)
+    draft_id = entra_auth.create_draft(db, actor.id, config, secret_input)
+    db.commit()
+    return {"draft_id": draft_id}
+
+
+@router.delete("/entra/draft/{draft_id}", response_model=EntraConfigResponse, dependencies=[Depends(_entra_gate)])
+def discard_entra_test(draft_id: str, db: Session = Depends(get_db), actor: User = Depends(get_session_user)):
+    if entra_auth.load_draft(db, actor.id, draft_id):
+        entra_auth.discard_draft(db, actor.id)
+        db.commit()
+    return _entra_response(db, actor)
 
 
 @router.put("/entra", response_model=EntraConfigResponse, dependencies=[Depends(_entra_gate)])
 def update_entra(data: EntraConfigUpdate, request: Request, db: Session = Depends(get_db),
                  actor: User = Depends(get_session_user)):
     before = entra_auth.load_config(db)
-    secret_input = _secret_input(data.client_secret)
-    try:
-        config = entra_auth.validate_config(data.model_dump(exclude={"client_secret"}))
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    secret = entra_auth.load_client_secret(db) if secret_input is None else secret_input
+    config, secret_input, secret, draft = _entra_input(data, db, actor)
     if config["enabled"]:
-        if not secret:
-            raise HTTPException(400, "A client secret is required")
-        last_test = entra_auth.load_last_test(db)
+        last_test = draft.get("last_test", {}) if draft else entra_auth.load_last_test(db)
         if not last_test.get("ok") or last_test.get("fingerprint") != entra_auth.config_fingerprint(config, secret):
             raise HTTPException(409, TEST_REQUIRED)
     entra_auth.save_config(db, config, secret_input)
+    if draft:
+        entra_auth.promote_draft_test(db, draft)
+    entra_auth.discard_draft(db, actor.id)
     details = {"changed": changed_fields(before, config), "client_secret": secret_input is not None}
     if before.get("enabled") != config["enabled"]:
         audit(db, "entra.sign_in_enabled" if config["enabled"] else "entra.sign_in_disabled", actor=actor,
               target_type="provider", target="entra", request=request)
     audit(db, "entra.config_updated", actor=actor, target_type="provider", target="entra", details=details, request=request)
     db.commit()
-    return _entra_response(db)
+    return _entra_response(db, actor)
 
 
 # ── Audit log ───────────────────────────────────────────────────────────────
