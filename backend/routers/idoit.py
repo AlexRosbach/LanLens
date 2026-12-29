@@ -13,6 +13,9 @@ from ..models import Device, IdoitSyncLog, User
 from ..services.pagination import paged
 from ..services.idoit import (
     IdoitConfig,
+    IdoitSyncCondition,
+    IdoitSyncMatch,
+    IdoitSyncScope,
     idoit_sync_lock,
     IdoitClient,
     IdoitConnectionError,
@@ -66,7 +69,9 @@ class IdoitConfigPayload(BaseModel):
     idoit_verify_tls: Optional[bool] = None
     idoit_default_object_type: Optional[str] = None
     idoit_auto_sync_enabled: Optional[bool] = None
-    idoit_sync_scope: Optional[str] = None
+    idoit_sync_scope: IdoitSyncScope = "all"
+    idoit_sync_conditions: list[IdoitSyncCondition] = Field(default_factory=list, max_length=3)
+    idoit_sync_match: IdoitSyncMatch = "all"
     idoit_create_policy: Optional[str] = None
     idoit_overwrite_existing: Optional[bool] = None
     idoit_sync_interval_minutes: Optional[int] = None
@@ -123,6 +128,8 @@ def _config_response(db: Session) -> dict[str, Any]:
         "idoit_default_object_type": cfg.default_object_type,
         "idoit_auto_sync_enabled": cfg.auto_sync_enabled,
         "idoit_sync_scope": cfg.sync_scope,
+        "idoit_sync_conditions": cfg.sync_conditions,
+        "idoit_sync_match": cfg.sync_match,
         "idoit_create_policy": cfg.create_policy,
         "idoit_overwrite_existing": cfg.overwrite_existing,
         "idoit_sync_interval_minutes": cfg.sync_interval_minutes,
@@ -141,7 +148,17 @@ def _config_response(db: Session) -> dict[str, Any]:
     }
 
 
+def _validate_sync_selection(cfg: IdoitConfig, data: dict[str, Any]) -> None:
+    # Config updates may be partial, so check the resulting selection.
+    conditions = data.get("idoit_sync_conditions", cfg.sync_conditions)
+    if data.get("idoit_sync_scope", cfg.sync_scope) == "custom" and not conditions:
+        raise HTTPException(status_code=422, detail="Choose at least one i-doit sync condition")
+    if len(set(conditions)) != len(conditions):
+        raise HTTPException(status_code=422, detail="Duplicate i-doit sync conditions")
+
+
 def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfig:
+    _validate_sync_selection(cfg, data)
     api_key = data.get("idoit_api_key", cfg.api_key)
     if api_key == "••••••••":
         api_key = cfg.api_key
@@ -172,7 +189,9 @@ def _config_with_overrides(cfg: IdoitConfig, data: dict[str, Any]) -> IdoitConfi
         verify_tls=bool(data.get("idoit_verify_tls", cfg.verify_tls)),
         default_object_type=_normalized_default_object_type(data.get("idoit_default_object_type", cfg.default_object_type)),
         auto_sync_enabled=bool(data.get("idoit_auto_sync_enabled", cfg.auto_sync_enabled)),
-        sync_scope=data.get("idoit_sync_scope", cfg.sync_scope) if data.get("idoit_sync_scope", cfg.sync_scope) in {"all", "manual", "known_sysid"} else "all",
+        sync_scope=data.get("idoit_sync_scope", cfg.sync_scope),
+        sync_conditions=data.get("idoit_sync_conditions", cfg.sync_conditions),
+        sync_match=data.get("idoit_sync_match", cfg.sync_match),
         create_policy="create_missing" if data.get("idoit_create_policy", cfg.create_policy) == "create_missing" else "match_only",
         overwrite_existing=bool(data.get("idoit_overwrite_existing", cfg.overwrite_existing)),
         sync_interval_minutes=sync_interval,
@@ -207,11 +226,10 @@ async def save_config(payload: IdoitConfigPayload, db: Session = Depends(get_db)
         data["idoit_portal_url"] = (data.get("idoit_portal_url") or "").strip()
     if "idoit_jsonrpc_path" in data:
         data["idoit_jsonrpc_path"] = (data.get("idoit_jsonrpc_path") or "").strip() or "/src/jsonrpc.php"
-    if "idoit_sync_scope" in data:
-        data["idoit_sync_scope"] = data["idoit_sync_scope"] if data["idoit_sync_scope"] in {"all", "manual", "known_sysid"} else "all"
     if "idoit_create_policy" in data:
         data["idoit_create_policy"] = "create_missing" if data.get("idoit_create_policy") == "create_missing" else "match_only"
     current = get_config(db)
+    _validate_sync_selection(current, data)
     if base_url := data.get("idoit_base_url", current.base_url):
         try:
             validate_idoit_https_url(base_url)
@@ -447,7 +465,9 @@ def _sync_job_outcome(result: dict[str, Any], bulk: bool) -> tuple[str, Optional
         return "partial", None
     if result.get("status") == "synced_with_warnings" or result.get("warnings"):
         return "partial", None
-    if result.get("status") == "synced" and result.get("upstream_write_performed"):
+    if result.get("status") == "synced" and (
+        result.get("upstream_write_performed") or result.get("action") in {"unchanged", "link_existing"}
+    ):
         return "completed", None
     return "failed", {"message": "i-doit sync did not complete successfully; see sync logs", "stage": "sync"}
 

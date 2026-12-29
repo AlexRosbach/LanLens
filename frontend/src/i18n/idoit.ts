@@ -1,7 +1,21 @@
 import { byLanguage, type TextRows } from './rows'
 
-// Texts of the cleanup for certificate copies in i-doit.
 const rows = {
+  idoit_sync_scope_custom: ['Custom conditions', 'Eigene Bedingungen', 'Condizioni personalizzate', '自定义条件'],
+  idoit_sync_conditions: ['Conditions for registered devices', 'Bedingungen für registrierte Geräte', 'Condizioni per i dispositivi registrati', '已注册设备的条件'],
+  idoit_sync_match: ['Match conditions', 'Verknüpfung', 'Combina le condizioni', '条件组合'],
+  idoit_sync_match_all: ['All selected conditions (AND)', 'Alle ausgewählten Bedingungen (UND)', 'Tutte le condizioni selezionate (E)', '满足所有选定条件（且）'],
+  idoit_sync_match_any: ['Any selected condition (OR)', 'Mindestens eine Bedingung (ODER)', 'Almeno una condizione (O)', '满足任一选定条件（或）'],
+  idoit_condition_known_sysid: ['Known i-doit SYSID', 'Bekannte i-doit-SYSID', 'SYSID i-doit noto', '已知 i-doit SYSID'],
+  idoit_condition_agent_installed: ['LanLens agent installed', 'LanLens-Agent installiert', 'Agente LanLens installato', '已安装 LanLens 代理'],
+  idoit_agent_hint: ['The agent must be linked to the device and not revoked. It can be offline.', 'Der Agent muss dem Gerät zugeordnet sein und darf nicht widerrufen sein. Er kann offline sein.', 'L’agente deve essere associato al dispositivo e non revocato. Può essere offline.', '代理必须关联到该设备且未被吊销，可以离线。'],
+  idoit_condition_manual: ['Sync enabled on the device', 'Sync am Gerät freigegeben', 'Sincronizzazione abilitata sul dispositivo', '设备已启用同步'],
+  idoit_custom_scope_hint: ['These conditions apply to bulk sync. Scheduled sync also requires sync to be enabled on the device. You can always sync a single device manually.', 'Die Bedingungen gelten für Sammelläufe. Für den Zeitplan muss der Sync zusätzlich am Gerät freigegeben sein. Ein einzelnes Gerät kannst du immer manuell synchronisieren.', 'Le condizioni valgono per la sincronizzazione in blocco. Quella pianificata richiede anche l’abilitazione sul dispositivo. Puoi sempre sincronizzare un singolo dispositivo manualmente.', '这些条件适用于批量同步。定时同步还要求设备启用同步。始终可以手动同步单台设备。'],
+  idoit_conditions_required: ['Select at least one condition.', 'Wähle mindestens eine Bedingung aus.', 'Seleziona almeno una condizione.', '请至少选择一个条件。'],
+  idoit_sync_save_first: ['Save the device sync policy before starting a bulk sync.', 'Speichere die Geräte-Sync-Regel vor dem Sammellauf.', 'Salva il criterio prima di avviare la sincronizzazione in blocco.', '开始批量同步前，请保存设备同步策略。'],
+  idoit_sync_unchanged: ['Already up to date. No changes were sent to i-doit.', 'Bereits aktuell. Es wurden keine Änderungen an i-doit gesendet.', 'Già aggiornato. Nessuna modifica inviata a i-doit.', '已是最新状态。未向 i-doit 发送任何更改。'],
+
+  // Cleanup for certificate copies in i-doit.
   ic_title: ['Duplicate certificates in i-doit', 'Doppelte Zertifikate in i-doit', 'Certificati duplicati in i-doit', 'i-doit 中的重复证书'],
   ic_hint: ['Earlier versions could create the same certificate several times. LanLens finds these copies and archives them if you want. Archived entries can be restored in i-doit.', 'Frühere Versionen konnten dasselbe Zertifikat mehrfach anlegen. LanLens findet diese Kopien und archiviert sie auf Wunsch. Archivierte Einträge lassen sich in i-doit wiederherstellen.', 'Le versioni precedenti potevano creare più volte lo stesso certificato. LanLens trova queste copie e, se vuoi, le archivia. Le voci archiviate possono essere ripristinate in i-doit.', '早期版本可能多次创建同一证书。LanLens 会找到这些副本并按需归档。已归档的条目可在 i-doit 中恢复。'],
   ic_search: ['Search for duplicates', 'Nach Doppelten suchen', 'Cerca duplicati', '搜索重复项'],

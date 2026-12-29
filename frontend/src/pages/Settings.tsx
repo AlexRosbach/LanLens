@@ -7,7 +7,7 @@ import Input from '../components/ui/Input'
 import Modal from '../components/ui/Modal'
 import Spinner from '../components/ui/Spinner'
 import { settingsApi, type AllSettings } from '../api/settings'
-import { idoitApi, type IdoitConfig, type IdoitExportRow, type IdoitSyncLogEntry } from '../api/idoit'
+import { idoitApi, type IdoitConfig, type IdoitExportRow, type IdoitSyncLogEntry, type IdoitSyncPolicy } from '../api/idoit'
 import { debugApi, type DebugLogEntry } from '../api/debug'
 import { scanNodesApi, type ScanNode, type ScanNodeProvisioning } from '../api/scanNodes'
 import { snmpApi, type SnmpCustomQuery, type SnmpCustomQueryCreate, type SnmpCustomResult, type SnmpEndpoint, type SnmpProfile, type SnmpProfileCreate, type SnmpSwitch } from '../api/snmp'
@@ -18,12 +18,20 @@ import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
 import CertificateCleanup from '../components/settings/CertificateCleanup'
+import IdoitSyncPolicyFields from '../components/settings/IdoitSyncPolicyFields'
 import AccessManagement from '../components/settings/AccessManagement'
 import { SortTh, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
 import { featureFlags, OPTIONAL_FEATURES, useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
 import { dedupePassiveObservations } from '../utils/passiveDiscovery'
+
+function idoitSyncPolicy(config: IdoitConfig): IdoitSyncPolicy {
+  const { idoit_sync_scope, idoit_sync_match = 'all', idoit_sync_conditions = [] } = config
+  return idoit_sync_scope === 'custom'
+    ? { idoit_sync_scope, idoit_sync_match, idoit_sync_conditions: [...idoit_sync_conditions].sort() }
+    : { idoit_sync_scope }
+}
 
 interface IdoitErrorDetails {
   message: string
@@ -429,6 +437,10 @@ export default function Settings() {
   const [httpsCaChain, setHttpsCaChain] = useState<File | null>(null)
   const [telegramTokenDirty, setTelegramTokenDirty] = useState(false)
   const [idoitConfig, setIdoitConfig] = useState<IdoitConfig | null>(null)
+  // Sync all runs against saved settings. Never run the old (possibly broader) policy from an edited form.
+  const [savedIdoitPolicy, setSavedIdoitPolicy] = useState('')
+  const policyChanged = idoitConfig !== null && JSON.stringify(idoitSyncPolicy(idoitConfig)) !== savedIdoitPolicy
+  const policyEmpty = idoitConfig?.idoit_sync_scope === 'custom' && !idoitConfig.idoit_sync_conditions?.length
   const [idoitLoadError, setIdoitLoadError] = useState(false)
   const [idoitApiKey, setIdoitApiKey] = useState('')
   const [idoitBasicPassword, setIdoitBasicPassword] = useState('')
@@ -711,6 +723,7 @@ export default function Settings() {
     try {
       const data = await idoitApi.getConfig()
       setIdoitConfig(data)
+      setSavedIdoitPolicy(JSON.stringify(idoitSyncPolicy(data)))
       setIdoitApiKey('')
       setIdoitBasicPassword('')
       loadIdoitLogs().catch(() => {})
@@ -1495,7 +1508,7 @@ export default function Settings() {
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
-        idoit_sync_scope: idoitConfig.idoit_sync_scope,
+        ...idoitSyncPolicy(idoitConfig),
         idoit_create_policy: idoitConfig.idoit_create_policy,
         idoit_overwrite_existing: idoitConfig.idoit_overwrite_existing,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
@@ -1510,6 +1523,7 @@ export default function Settings() {
       }
       const updated = await idoitApi.updateConfig(payload)
       setIdoitConfig(updated)
+      setSavedIdoitPolicy(JSON.stringify(idoitSyncPolicy(updated)))
       setIdoitApiKey('')
       setIdoitBasicPassword('')
       setIdoitTestError(null)
@@ -1537,7 +1551,7 @@ export default function Settings() {
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
-        idoit_sync_scope: idoitConfig.idoit_sync_scope,
+        ...idoitSyncPolicy(idoitConfig),
         idoit_create_policy: idoitConfig.idoit_create_policy,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
@@ -3764,19 +3778,11 @@ export default function Settings() {
                     />
                     {t('enable_idoit_auto_sync')}
                   </label>
-                  <div className="max-w-md">
-                    <label className="block text-sm text-text-subtle mb-1">{t('idoit_sync_scope')}</label>
-                    <select
-                      className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base"
-                      value={idoitConfig.idoit_sync_scope || 'all'}
-                      onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_sync_scope: e.target.value === 'manual' ? 'manual' : e.target.value === 'known_sysid' ? 'known_sysid' : 'all' })}
-                    >
-                      <option value="all">{t('idoit_sync_scope_all')}</option>
-                      <option value="manual">{t('idoit_sync_scope_manual')}</option>
-                      <option value="known_sysid">{t('idoit_sync_scope_known_sysid')}</option>
-                    </select>
-                    <p className="mt-1 text-xs text-text-subtle">{t('idoit_sync_scope_hint')}</p>
-                  </div>
+                  <IdoitSyncPolicyFields
+                    policy={idoitConfig}
+                    disabled={saving || idoitSyncingAll}
+                    onChange={changes => setIdoitConfig({ ...idoitConfig, ...changes })}
+                  />
                   <div className="max-w-md">
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_create_policy')}</label>
                     <select
@@ -4002,18 +4008,19 @@ export default function Settings() {
                 )}
 
                 <div className="mt-4 flex flex-wrap gap-3">
-                  <Button onClick={saveIdoit} loading={saving}>{t('save_changes')}</Button>
-                  <Button onClick={testIdoitConnection} loading={idoitTesting} variant="outline">{t('test_connection')}</Button>
+                  <Button onClick={saveIdoit} disabled={policyEmpty} loading={saving}>{t('save_changes')}</Button>
+                  <Button onClick={testIdoitConnection} disabled={policyEmpty} loading={idoitTesting} variant="outline">{t('test_connection')}</Button>
                   <Button onClick={testIdoitMapping} loading={idoitTesting} variant="outline">{t('test_mapping')}</Button>
                   <Button onClick={enableIdoitSyncForAllDevices} loading={idoitEnablingAll} variant="outline">
                     {t('idoit_enable_sync_all')}
                   </Button>
-                  <Button onClick={syncAllIdoitDevices} loading={idoitSyncingAll} variant="outline">
+                  <Button onClick={syncAllIdoitDevices} disabled={policyChanged || policyEmpty} loading={idoitSyncingAll} variant="outline">
                     {idoitSyncProgress
                       ? t('idoit_sync_progress', { current: String(idoitSyncProgress.current), total: String(idoitSyncProgress.total) })
                       : t('idoit_sync_all_now')}
                   </Button>
                 </div>
+                {policyChanged && !policyEmpty && <p className="mt-2 text-sm text-text-subtle">{t('idoit_sync_save_first')}</p>}
                 {idoitSyncProgress && (
                   <div className="mt-3 rounded-lg border border-primary/30 bg-primary-dim/30 p-3 text-sm text-text-muted">
                     <div className="flex items-center justify-between gap-3 mb-2">

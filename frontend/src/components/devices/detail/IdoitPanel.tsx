@@ -26,7 +26,9 @@ export default function IdoitPanel({ device, onDevice }: { device: Device; onDev
           ? 'idoit_sync_match_required' : 'idoit_sync_skipped'), { icon: 'ℹ️' })
       } else if (result.status === 'synced_with_warnings' || result.warnings?.length) {
         toast(t('idoit_sync_warnings'), { icon: '⚠️' })
-      } else if (result.status === 'synced' && result.upstream_write_performed) {
+      } else if (result.status === 'synced' && result.action === 'unchanged' && result.upstream_write_performed === false) {
+        toast(t('idoit_sync_unchanged'), { icon: 'ℹ️' })
+      } else if (result.status === 'synced' && (result.upstream_write_performed || result.action === 'link_existing')) {
         toast.success(t('idoit_sync_started'))
       } else {
         toast.error(t('idoit_sync_failed'))

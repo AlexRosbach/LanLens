@@ -20,15 +20,15 @@ import ssl
 import unicodedata
 from collections import Counter
 from urllib.parse import urlsplit
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional, get_args
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
+from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting, WindowsAgent
 from .mac_vendor import normalize_mac
 from .idoit_application_status import APPLICATION_MATCHING_REVISION
 from .certificate_inventory import CONFIG_KEYS as CERTIFICATE_CONFIG_KEYS, FEATURE as CERTIFICATE_FEATURE, collect_certificates
@@ -152,6 +152,8 @@ SETTING_DEFAULTS = {
     "idoit_default_object_type": "C__OBJTYPE__CLIENT",
     "idoit_auto_sync_enabled": "false",
     "idoit_sync_scope": "all",
+    "idoit_sync_conditions": "[]",
+    "idoit_sync_match": "all",
     "idoit_create_policy": "match_only",
     "idoit_overwrite_existing": "false",
     "idoit_sync_interval_minutes": "60",
@@ -192,6 +194,11 @@ class IdoitConnectionError(RuntimeError):
         }
 
 
+IdoitSyncScope = Literal["all", "manual", "known_sysid", "custom"]
+IdoitSyncCondition = Literal["manual", "known_sysid", "agent_installed"]
+IdoitSyncMatch = Literal["all", "any"]
+
+
 @dataclass
 class IdoitConfig:
     enabled: bool
@@ -205,7 +212,7 @@ class IdoitConfig:
     verify_tls: bool
     default_object_type: str
     auto_sync_enabled: bool
-    sync_scope: str
+    sync_scope: IdoitSyncScope
     create_policy: str
     overwrite_existing: bool
     sync_interval_minutes: int
@@ -215,10 +222,26 @@ class IdoitConfig:
     mapping_error: Optional[str] = None
     mapping_raw: str = ""
     patch_logbook_enabled: bool = False
+    sync_conditions: list[IdoitSyncCondition] = field(default_factory=list)
+    sync_match: IdoitSyncMatch = "all"
 
 
-def _normalized_sync_scope(value: Any) -> str:
-    return value if value in {"all", "manual", "known_sysid"} else "all"
+def _sync_selection(settings: dict[str, str]) -> tuple[IdoitSyncScope, list[IdoitSyncCondition], IdoitSyncMatch]:
+    scope = settings["idoit_sync_scope"]
+    match = settings["idoit_sync_match"]
+    try:
+        conditions = json.loads(settings["idoit_sync_conditions"])
+    except ValueError:
+        conditions = []
+    # Never turn a corrupt selection into an unrestricted sync, or silently
+    # drop an unknown condition from an AND expression.
+    if scope not in get_args(IdoitSyncScope):
+        return "custom", [], "all"
+    if (match not in get_args(IdoitSyncMatch) or not isinstance(conditions, list)
+            or any(item not in get_args(IdoitSyncCondition) for item in conditions)
+            or len(set(conditions)) != len(conditions)):
+        return scope, [], "all"
+    return scope, conditions, match
 
 
 def build_jsonrpc_endpoint(base_url: str, jsonrpc_path: str = "/src/jsonrpc.php") -> str:
@@ -309,6 +332,7 @@ def get_config(db: Session) -> IdoitConfig:
         offline_retire_days = max(1, min(3650, int(setting("idoit_offline_retire_days") or "7")))
     except ValueError:
         offline_retire_days = 7
+    scope, conditions, match = _sync_selection(settings)
     return IdoitConfig(
         enabled=setting("idoit_enabled") == "true",
         base_url=(setting("idoit_base_url") or "").strip().rstrip("/"),
@@ -321,7 +345,9 @@ def get_config(db: Session) -> IdoitConfig:
         verify_tls=setting("idoit_verify_tls") != "false",
         default_object_type=_normalized_default_object_type(setting("idoit_default_object_type")),
         auto_sync_enabled=setting("idoit_auto_sync_enabled") == "true",
-        sync_scope=_normalized_sync_scope(setting("idoit_sync_scope")),
+        sync_scope=scope,
+        sync_conditions=conditions,
+        sync_match=match,
         create_policy="create_missing" if setting("idoit_create_policy") == "create_missing" else "match_only",
         overwrite_existing=setting("idoit_overwrite_existing") == "true",
         sync_interval_minutes=sync_interval,
@@ -401,6 +427,8 @@ def update_config(db: Session, payload: dict[str, Any]) -> IdoitConfig:
         value = payload[key]
         if key == "idoit_mapping_json" and isinstance(value, dict):
             value = json.dumps(value, indent=2)
+        elif key == "idoit_sync_conditions":
+            value = json.dumps(value)
         elif isinstance(value, bool):
             value = "true" if value else "false"
         elif value is None:
@@ -1243,8 +1271,7 @@ def _drive_match_id(entries: list[dict[str, Any]], data: dict[str, Any]) -> Opti
     explicit_title = " [lanlens disk: " in title
     serial_matches, location_matches = set(), set()
     for entry in entries:
-        status = str(_plain_category_value(entry.get("status")) or "")
-        if status and status not in ("2", "C__RECORD_STATUS__NORMAL"):
+        if not _category_row_active(entry):
             continue
         entry_serial = _drive_serial(entry.get("serial")).casefold()
         if serial and entry_serial and serial != entry_serial:
@@ -2287,7 +2314,7 @@ def _safe_log_details(details: dict[str, Any]) -> str:
         "sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
     }
     if isinstance(details, dict):
-        for key in ("errors", "warnings", "upstream_write_performed"):
+        for key in ("errors", "warnings", "upstream_write_performed", "action", "object_title"):
             if key in details:
                 summary[key] = details[key]
         for key in ("identity_match", "match_debug", "match_required", "create_policy"):
@@ -2808,6 +2835,16 @@ class IdoitClient:
         self.application_lookup_debug: dict[str, Any] = {}
         self.category_snapshot = None
         self.application_title_cache = {}
+        self.write_count = 0
+
+    async def _write(self, method: str, params: dict[str, Any]) -> Any:
+        """Count acknowledged mutations, including catalog and patch writes."""
+        result = await self.call(method, params)
+        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
+            raise IdoitConnectionError(f"i-doit rejected {method}", stage="jsonrpc_error",
+                                       endpoint=self.endpoint, jsonrpc_error=result)
+        self.write_count += 1
+        return result
 
     async def call(self, method: str, params: Optional[dict[str, Any]] = None) -> Any:
         try:
@@ -2908,7 +2945,7 @@ class IdoitClient:
             self._session_id = None
 
     async def create_object(self, title: str, object_type: str) -> str:
-        result = await self.call("cmdb.object.create", {"type": object_type, "title": title})
+        result = await self._write("cmdb.object.create", {"type": object_type, "title": title})
         if isinstance(result, dict):
             object_id = result.get("id") or result.get("object_id") or result.get("objID")
             if object_id:
@@ -2918,7 +2955,7 @@ class IdoitClient:
         raise IdoitConnectionError("i-doit did not return an object id after create", stage="jsonrpc_error", endpoint=self.endpoint, jsonrpc_error=result)
 
     async def update_object_title(self, object_id: str, title: str) -> Any:
-        return await self.call("cmdb.object.update", {"id": _object_id_as_int(object_id), "title": title})
+        return await self._write("cmdb.object.update", {"id": _object_id_as_int(object_id), "title": title})
 
     async def read_object(self, object_id: str) -> Any:
         return await self.call("cmdb.object.read", {"id": _object_id_as_int(object_id)})
@@ -3705,12 +3742,8 @@ class IdoitClient:
     async def archive_category_entry(self, object_id: str, category: str, entry_id: str) -> Any:
         """Archive one entry. i-doit keeps it and can restore it."""
         entry = _object_id_as_int(entry_id)
-        result = await self.call("cmdb.category.delete", {
+        return await self._write("cmdb.category.delete", {
             "objID": _object_id_as_int(object_id), "category": category, "cateID": entry})
-        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
-            raise IdoitConnectionError("i-doit rejected archiving the category entry", stage="jsonrpc_error",
-                                       endpoint=self.endpoint, jsonrpc_error=result)
-        return result
 
     async def archive_virtual_memory_modules(self, object_id: str, include_unmarked: bool = False) -> dict[str, Any]:
         """Archive module entries LanLens wrote for a virtual machine.
@@ -3761,11 +3794,7 @@ class IdoitClient:
         params: dict[str, Any] = {"object": object_int, "objID": object_int, "category": category, "data": data}
         if entry_id:
             params["entry"] = _object_id_as_int(entry_id)
-        result = await self.call("cmdb.category.save", params)
-        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
-            raise IdoitConnectionError("i-doit rejected the category save", stage="jsonrpc_error",
-                                       endpoint=self.endpoint, jsonrpc_error=result)
-        return result
+        return await self._write("cmdb.category.save", params)
 
     async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False, legacy_os_title=None, overwrite_existing=False) -> list[dict[str, Any]]:
         """One read, preflight all identities, then write only changed rows."""
@@ -3941,7 +3970,7 @@ class IdoitClient:
                                    comment: str = "LanLens patch history") -> Any:
         # Source as constant and alert level as integer: i-doit's API rejects
         # an integer source and ignores a string alert level.
-        return await self.call("cmdb.logbook.create", {
+        return await self._write("cmdb.logbook.create", {
             "object_id": _object_id_as_int(object_id),
             "message": message,
             "description": description,
@@ -4088,9 +4117,9 @@ def _category_value_equal(field, current, expected):
     def scalar(value):
         if value is None:
             return ""
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return str(float(value))
-        return str(value).strip()
+        # IDs (including CMDB status) may arrive as "10" for integer 10.
+        # Keep serials and version strings exact. Amounts are compared below.
+        return str(value).strip().replace("\r\n", "\n").replace("\r", "\n")
     choices = [current] if not isinstance(current, dict) else [current.get(k) for k in ("ref_title", "value", "title", "name", "const", "ref_id", "id") if current.get(k) is not None]
     want = scalar(_plain_category_value(expected))
     for value in choices:
@@ -4380,6 +4409,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
     db.commit()
 
     client = IdoitClient(config)
+    writes_before = getattr(client, "write_count", 0)
     application_run = _application_run if _application_run is not None else {}
     if hasattr(client, "reconcile_category"):
         client.category_snapshot = application_run.setdefault("category_snapshot", {})
@@ -4397,7 +4427,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         action = "update" if object_id else "create"
         if object_id:
             try:
-                await client.read_object(object_id)
+                snapshot = await client.read_object(object_id)
             except IdoitConnectionError as exc:
                 if not _is_missing_object_error(exc):
                     raise
@@ -4421,7 +4451,11 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             db.commit()
             return {"device_id": device.id, "status": state.status, "idoit_object_id": object_id, "payload_hash": digest, "upstream_write_performed": False, "skipped": True}
         if object_id:
-            current_type_title = await client.object_type_title(object_id)
+            # cmdb.object.update can create a logbook entry even for an
+            # identical title. Compare the same snapshot used to check the link.
+            rows = _category_entries(snapshot)
+            current = rows[0] if len(rows) == 1 and _object_entry_id(rows[0]) in (None, str(object_id)) else {}
+            current_type_title = str(current.get("type_title") or current.get("objecttype_title") or "")
             desired_type = payload["objectType"]
             if desired_type != "C__OBJTYPE__SERVER" and "server" in current_type_title.lower():
                 # Never create another i-doit object just because the current
@@ -4434,9 +4468,19 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     "desired_type": desired_type,
                     "resolution": "Kept existing linked i-doit object to avoid duplicates; change/relink the object type manually if required.",
                 }
-                await client.update_object_title(object_id, payload["title"])
+            current_title = _object_entry_title(current)
+            desired_title = payload["title"].strip()
+            # A custom Global.title mapping is authoritative. Let category
+            # reconciliation handle it once, without renaming back and forth.
+            if payload["fields"].get("C__CATG__GLOBAL.title"):
+                details["object_title"] = "mapped"
+            elif not current_title or not desired_title:
+                details["object_title"] = "unavailable"
+            elif current_title == desired_title:
+                details["object_title"] = "unchanged"
             else:
-                await client.update_object_title(object_id, payload["title"])
+                await client.update_object_title(object_id, desired_title)
+                details["object_title"] = "updated"
         else:
             match = await client.find_existing_object(payload)
             details["identity_match"] = getattr(client, "last_identity_match_debug", {"result": match})
@@ -4713,7 +4757,10 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         state.last_sync_at = now
         state.last_success_at = now
         state.last_error = None
-        details["upstream_write_performed"] = True
+        wrote = getattr(client, "write_count", 0) > writes_before
+        if not wrote and action in {"update", "update_type_mismatch"}:
+            action = "unchanged" if state.status == "synced" else "checked_with_warnings"
+        details["upstream_write_performed"] = wrote
         details["action"] = action
         if application_failures:
             details["application_failures"] = application_failures
@@ -4721,13 +4768,14 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             details["warnings"] = [*sync_warnings, *log_only_warnings]
         if sync_warnings:
             state.last_error = "; ".join(sync_warnings)
-        log_sync(db, device.id, mode, "success", f"i-doit {action} completed", details, object_id)
+        message = f"i-doit {action} completed" if wrote else "i-doit sync completed without upstream writes"
+        log_sync(db, device.id, mode, "success", message, details, object_id)
         db.commit()
         if application_failures:
             queue_diagnostic(db, "idoit_incomplete", "application_sync", application_failure_message(device.id, device_display_name(device), mode, object_id, application_failures, len(applications)), device.id)
         if sync_warnings:
             queue_diagnostic(db, "system_error", "idoit_category_sync", f"i-doit category sync warnings\nDevice ID: {device.id}\nMode: {mode}\nObject: {object_id}\nBuild: {BUILD_COMMIT}\n" + "\n".join(sorted(set(w.split(";")[0] for w in sync_warnings))), device.id)
-        return {"device_id": device.id, "status": state.status, "action": action, "idoit_object_id": object_id, "idoit_sysid": state.idoit_sysid, "payload_hash": digest, "upstream_write_performed": True, "warnings": sync_warnings}
+        return {"device_id": device.id, "status": state.status, "action": action, "idoit_object_id": object_id, "idoit_sysid": state.idoit_sysid, "payload_hash": digest, "upstream_write_performed": wrote, "warnings": sync_warnings}
     except IdoitConnectionError as exc:
         if _is_missing_object_error(exc) and not _stale_retry:
             stale_object_id = state.idoit_object_id
@@ -4771,12 +4819,20 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
 async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual", skip_unchanged: bool = False, on_progress=None) -> dict[str, Any]:
     query = db.query(Device).filter(Device.is_registered == True)  # noqa: E712
     config = get_config(db)
-    if config.sync_scope == "manual":
-        query = query.filter(Device.idoit_sync_enabled == True)  # noqa: E712
-    elif config.sync_scope == "known_sysid":
-        query = query.join(IdoitDeviceSync, IdoitDeviceSync.device_id == Device.id).filter(
-            IdoitDeviceSync.idoit_sysid.is_not(None), func.length(func.trim(IdoitDeviceSync.idoit_sysid)) > 0,
-        )
+    if config.sync_scope != "all":
+        # EXISTS preserves agent-only matches without a sync record in OR mode.
+        # Scheduled runs still enforce the device opt-in in sync_device_to_idoit.
+        sysid = IdoitDeviceSync.idoit_sysid
+        for space in ("\t", "\r", "\n"):
+            sysid = func.replace(sysid, space, "")
+        predicates = {
+            "manual": Device.idoit_sync_enabled.is_(True),
+            "known_sysid": Device.idoit_sync.has(func.length(func.trim(sysid)) > 0),
+            "agent_installed": Device.inventory_agent.has(WindowsAgent.revoked_at.is_(None)),
+        }
+        selected = config.sync_conditions if config.sync_scope == "custom" else [config.sync_scope]
+        combine = and_ if config.sync_match == "all" else or_
+        query = query.filter(combine(*(predicates[key] for key in selected)) if selected else False)
     devices = query.all()
     summary: dict[str, Any] = {
         "total": len(devices),
@@ -4794,7 +4850,8 @@ async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual"
             result = await sync_device_to_idoit(db, device, mode=mode, skip_unchanged=skip_unchanged, _application_run=application_run)
             if result.get("skipped"):
                 summary["skipped"] += 1
-            elif result.get("upstream_write_performed"):
+            elif result.get("status") in {"synced", "synced_with_warnings"}:
+                # A completed comparison with no changes is also successful.
                 summary["success"] += 1
                 if result.get("status") == "synced_with_warnings" or result.get("warnings"):
                     summary["warnings"] += 1

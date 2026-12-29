@@ -12,7 +12,8 @@ from backend.database import Base
 from backend.models import DeepScanFinding, DeepScanRun, Device, IdoitDeviceSync, VsphereConnection, VsphereInventoryObject
 from backend.services.idoit import (
     IdoitClient, VMWARE_CPU_TITLE, _category_payloads, _coalesce_application_assignments,
-    _container_entries, device_payload, get_config, sync_device_to_idoit, update_config,
+    _container_entries, device_payload, get_config, sync_all_registered_devices_to_idoit,
+    sync_device_to_idoit, update_config,
 )
 
 
@@ -22,16 +23,22 @@ class SnapshotClient(IdoitClient):
         self.rows = {}
         self.reads = Counter()
         self.writes = []
+        self.object = {"id": "42", "type_title": "Client", "sysid": "SYS-42"}
+        self.title_updates = []
         self.applications = [{"id": "101", "title": "Example Runtime", "type_const": "C__OBJTYPE__APPLICATION", "status": "2"}]
 
     async def call(self, method, params=None):
         params = params or {}
         if method == "idoit.login":
             return {"session-id": "synthetic-session"}
-        if method == "idoit.logout" or method == "cmdb.object.update":
+        if method == "idoit.logout":
+            return True
+        if method == "cmdb.object.update":
+            self.title_updates.append(params["title"])
+            self.object["title"] = params["title"]
             return True
         if method == "cmdb.object.read":
-            return {"id": "42", "type_title": "Client", "sysid": "SYS-42"}
+            return copy.deepcopy(self.object)
         if method == "cmdb.objects.read":
             title = params.get("filter", {}).get("title")
             return copy.deepcopy([row for row in self.applications if not title or title == row["title"]])
@@ -80,6 +87,78 @@ class IdoitReconciliationRegressions(unittest.IsolatedAsyncioTestCase):
         self.db.add(DeepScanFinding(device_id=self.device.id, run_id=run.id, finding_type=finding_type,
                                    key=key, value_json=json.dumps(value), source="lanlens_linux_agent"))
         self.db.commit()
+
+    async def test_repeat_sync_does_not_write_and_real_changes_are_sent_once(self):
+        update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",
+                                "idoit_api_key": "synthetic", "idoit_patch_logbook_enabled": True})
+        self.device.idoit_sync_enabled = True
+        self.db.add(IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42", idoit_sysid="SYS-42"))
+        self.db.commit()
+        self.client.object["title"] = " review-vm "
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), \
+                patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            first = await sync_device_to_idoit(self.db, self.device)
+            self.assertTrue(first["upstream_write_performed"])  # first category inserts
+            self.assertEqual(self.client.title_updates, [])
+            self.client.writes.clear()
+
+            # Full, manual comparisons and the scheduled fast path are all read-only.
+            for type_title in ("Client", "Server"):
+                self.client.object["type_title"] = type_title
+                bulk = await sync_all_registered_devices_to_idoit(self.db)
+                self.assertEqual((bulk["success"], bulk["failure"], bulk["skipped"]), (1, 0, 0))
+                self.assertEqual(bulk["results"][0]["action"], "unchanged")
+                self.assertFalse(bulk["results"][0]["upstream_write_performed"])
+            auto = await sync_device_to_idoit(self.db, self.device, mode="auto", skip_unchanged=True)
+            self.assertTrue(auto["skipped"])
+            self.assertEqual(self.client.title_updates, [])
+            self.assertEqual(self.client.writes, [])
+
+            # A label change affects the title only, even when the object type differs.
+            self.device.label = "Review-VM"
+            self.db.commit()
+            renamed = await sync_device_to_idoit(self.db, self.device, mode="auto", skip_unchanged=True)
+            self.assertTrue(renamed["upstream_write_performed"])
+            self.assertEqual(self.client.title_updates, ["Review-VM"])
+            self.assertEqual(self.client.writes, [])
+
+            self.device.purpose = "Test lab"
+            self.db.commit()
+            changed = await sync_device_to_idoit(self.db, self.device)
+            self.assertTrue(changed["upstream_write_performed"])
+            again = await sync_device_to_idoit(self.db, self.device)
+            self.assertFalse(again["upstream_write_performed"])
+            self.assertEqual(self.client.title_updates, ["Review-VM"])
+            self.assertEqual([call["data"] for call in self.client.writes], [{"purpose": "Test lab"}])
+
+    async def test_explicit_global_title_mapping_does_not_fight_device_label(self):
+        update_config(self.db, {"idoit_enabled": True, "idoit_base_url": "https://idoit.example.test",
+                                "idoit_api_key": "synthetic",
+                                "idoit_mapping_json": {"fields": {"hostname": "C__CATG__GLOBAL.title"}}})
+        self.device.label = "Different display name"
+        self.db.add(IdoitDeviceSync(device_id=self.device.id, idoit_object_id="42"))
+        self.db.commit()
+        self.client.object["title"] = self.device.hostname
+        self.client.rows["C__CATG__GLOBAL"] = [{"id": "7", "title": self.device.hostname}]
+        with patch("backend.services.idoit.IdoitClient", return_value=self.client), \
+                patch("backend.services.idoit.writeback_idoit_sysid", new=AsyncMock(return_value=None)):
+            result = await sync_device_to_idoit(self.db, self.device)
+        self.assertEqual(result["action"], "unchanged")
+        self.assertEqual(self.client.title_updates, [])
+        self.assertEqual(self.client.writes, [])
+
+    async def test_dialog_ids_and_line_endings_do_not_trigger_writes(self):
+        global_category, drive = "C__CATG__GLOBAL", "C__CATG__DRIVE"
+        self.client.rows[global_category] = [{"id": "7", "cmdb_status": {"id": "10", "title": "Out of operation"},
+                                              "description": "First\r\nSecond"}]
+        self.client.rows[drive] = [{"id": "8", "status": {"id": "2", "title": "Normal"}, "serial": "AB123"}]
+        for category, data in ((global_category, {"cmdb_status": 10, "description": "First\nSecond"}),
+                               (drive, {"serial": "AB123"})):
+            result = await self.client.reconcile_category("42", category, [data])
+            self.assertEqual(result[0]["status"], "unchanged")
+        self.assertEqual(self.client.writes, [])
+        await self.client.reconcile_category("42", global_category, [{"cmdb_status": 6}])
+        self.assertEqual([call["data"] for call in self.client.writes], [{"cmdb_status": 6}])
 
     async def test_vmware_resize_and_later_guest_model_keep_one_cpu_identity(self):
         category = "C__CATG__CPU"

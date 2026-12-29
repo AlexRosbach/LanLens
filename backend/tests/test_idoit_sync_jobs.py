@@ -153,6 +153,9 @@ class IdoitSyncJobHttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_success_and_empty_selection_finish_without_a_false_failure(self):
         single = await self.run_job({"status": "synced", "upstream_write_performed": True})
         self.assertEqual(single["status"], "completed")
+        for action in ("unchanged", "link_existing"):
+            checked = await self.run_job({"status": "synced", "action": action, "upstream_write_performed": False})
+            self.assertEqual(checked["status"], "completed")
         for total in (0, 2):
             job = await self.run_job({"total": total, "success": total, "failure": 0, "skipped": 0,
                                       "results": [{"status": "synced"}] * total}, bulk=True)
