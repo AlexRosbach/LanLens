@@ -1,10 +1,11 @@
 """Selection and persistence of bulk i-doit sync conditions."""
 import os
+import secrets
 import unittest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
-os.environ.setdefault("SECRET_KEY", "idoit-conditions-tests-secret-key-1234567890")
+os.environ.setdefault("SECRET_KEY", secrets.token_hex(32))
 
 from fastapi import HTTPException
 from pydantic import ValidationError
