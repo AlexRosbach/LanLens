@@ -1265,7 +1265,10 @@ def migrate():
             print("Migration: added services.tls_details_json")
 
         if _table_exists(conn, "tls_endpoints") and not _column_exists(conn, "tls_endpoints", "last_success_at"):
-            conn.execute(text(f"ALTER TABLE tls_endpoints ADD COLUMN last_success_at {_timestamp_type()}"))
+            if engine.dialect.name == "postgresql":
+                conn.execute(text("ALTER TABLE tls_endpoints ADD COLUMN last_success_at TIMESTAMP"))
+            else:
+                conn.execute(text("ALTER TABLE tls_endpoints ADD COLUMN last_success_at DATETIME"))
             # Failed checks overwrote the last good timestamp in earlier development builds.
             conn.execute(text("UPDATE tls_endpoints SET last_success_at = checked_at WHERE status = 'ok'"))
             print("Migration: added tls_endpoints.last_success_at")

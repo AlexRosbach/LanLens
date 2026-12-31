@@ -83,22 +83,29 @@ def retain_unreadable(db: Session, device_id: int, report: dict[str, Any]) -> No
     if previous is None:
         return
     entries = report["certificates"]
-    known = {entry["sha256"] for entry in entries}
+    known = {entry["sha256"]: entry for entry in entries}
     for old in certificate_entries(_json(previous.value_json)):
-        if old["sha256"] in known:
-            continue
-        stores = old.get("stores") or []
-        if not incomplete:
-            stores = [path for path in stores if any(path == root or path.startswith(root + "/") for root in unreadable)]
-            if not stores:
+        current = known.get(old["sha256"])
+        observed = current["stores"] if current else []
+        # The same certificate can be readable in one store but inaccessible in another.
+        # Keep each missing copy's own timestamp across successive partial reports.
+        prior_dates = old.get("retained_stores") or {}
+        retained = {}
+        for path in old.get("stores") or []:
+            if path in observed:
                 continue
-        # Bound repeated partial reports, and never advance the observation time on a retry.
-        if len(entries) >= MAX_CERTIFICATES:
-            report["omitted"] += 1
+            if incomplete or any(path == root or path.startswith(root + "/") for root in unreadable):
+                retained[path] = prior_dates.get(path) or old.get("retained_at") or previous.observed_at.isoformat() + "Z"
+        if not retained:
             continue
-        last_seen = old.get("retained_at") or previous.observed_at.isoformat() + "Z"
-        entries.append({**old, "stores": stores, "retained_at": last_seen})
-        known.add(old["sha256"])
+        if current:
+            current["stores"] = sorted([*observed, *retained])
+            current["retained_stores"] = retained
+        elif len(entries) < MAX_CERTIFICATES:
+            entries.append({**old, "stores": sorted(retained), "retained_stores": retained,
+                            "retained_at": max(retained.values(), key=parse_time)})
+        else:
+            report["omitted"] += 1
 
 
 def endpoint_observations(db: Session, device_ids: Optional[Iterable[int]] = None) -> list[dict[str, Any]]:

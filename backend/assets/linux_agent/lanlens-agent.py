@@ -428,7 +428,13 @@ def certificates():
             lines.append("#unreadable:" + error.filename)
 
     for root in CERTIFICATE_PATHS:
-        if not os.path.isdir(root):
+        try:
+            if not stat.S_ISDIR(os.stat(root).st_mode):
+                continue
+        except FileNotFoundError:
+            continue
+        except OSError:
+            lines.append("#unreadable:" + root)
             continue
         if not os.access(root, os.R_OK | os.X_OK):
             lines.append("#unreadable:" + root)
@@ -447,7 +453,8 @@ def certificates():
                     lines.append("#limited")
                     return "\n".join(lines)
                 try:
-                    if not os.path.isfile(path) or os.path.getsize(path) > 65536:
+                    info = os.stat(path)
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
                         continue
                     with open(path, encoding="ascii", errors="ignore") as source:
                         blocks = CERTIFICATE_PATTERN.findall(source.read())

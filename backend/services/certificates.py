@@ -52,7 +52,9 @@ LINUX_CERTIFICATE_PATHS = (
 LINUX_CERTIFICATE_COMMAND = (
     "command -v find >/dev/null 2>&1 && command -v awk >/dev/null 2>&1 || exit 0; "
     f"echo '{LINUX_MARKER}'; "
-    f"for d in {' '.join(LINUX_CERTIFICATE_PATHS)}; do [ -e \"$d\" ] || continue; "
+    f"for d in {' '.join(LINUX_CERTIFICATE_PATHS)}; do "
+    "if [ ! -e \"$d\" ]; then p=$d; while [ -n \"$p\" ] && [ ! -e \"$p\" ]; do p=${p%/*}; done; "
+    "if [ -n \"$p\" ] && [ ! -x \"$p\" ]; then echo \"#unreadable:$d\"; fi; continue; fi; "
     "if [ ! -r \"$d\" ] || [ ! -x \"$d\" ]; then echo \"#unreadable:$d\"; continue; fi; "
     "find -L \"$d\" -maxdepth 4 -type f -size -129 \\( -name '*.pem' -o -name '*.crt' -o -name '*.cer' -o -name '*.cert' \\) 2>/dev/null || echo \"#unreadable:$d\"; "
     "done | awk '/^#/ || !/^\\/etc\\/ssl\\/certs\\//' | awk 'NR > 400 {print \"#limited\"; exit} {print}' | while IFS= read -r f; do "
@@ -151,13 +153,15 @@ def _der(text: Any) -> bytes:
         raise ValueError("Invalid certificate encoding") from exc
 
 
-def _windows_items(value: dict[str, Any]) -> list[dict[str, Any]]:
+def _windows_items(value: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
     items = value.get("Certificates")
     if isinstance(items, dict):
         # PowerShell 5 can wrap an array, or drop it around a single entry.
-        items = items.get("value") if isinstance(items.get("value"), list) else [items] if items.get("Der") else []
+        items = [items] if "Der" in items else items.get("value")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return None
     return [{"der": item.get("Der"), "store": _clean(item.get("Store"), 64), "friendly_name": _clean(item.get("Name"), 255),
-             "private_key": bool(item.get("PrivateKey"))} for item in items or [] if isinstance(item, dict)]
+             "private_key": bool(item.get("PrivateKey"))} for item in items]
 
 
 def _linux_items(text: str) -> tuple[list[dict[str, Any]], list[str]]:
@@ -191,12 +195,11 @@ def normalize_certificates(value: Any) -> Optional[dict[str, Any]]:
         if "\n#limited" in value or len(value.encode("utf-8")) >= 140000:
             omitted = 1  # At least one record was cut off.
     elif isinstance(value, dict) and value.get("Format") == "lanlens-certificates":
-        raw = value.get("Certificates")
-        if not (isinstance(raw, list) or isinstance(raw, dict) and ("Der" in raw or isinstance(raw.get("value"), list))):
+        items = _windows_items(value)
+        if items is None:
             return None
         if isinstance(value.get("Unreadable"), list):
             unreadable = [_clean(store, 64) for store in value["Unreadable"] if isinstance(store, str)]
-        items = _windows_items(value)
         omitted = value.get("Omitted") if isinstance(value.get("Omitted"), int) else 0
     else:
         return None

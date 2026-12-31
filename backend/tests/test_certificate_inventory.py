@@ -68,6 +68,24 @@ def test_partial_ssh_report_keeps_only_unreadable_paths_and_their_original_dates
         assert certificate_inventory.collect_certificates(db) == []
 
 
+def test_unreadable_copy_survives_when_another_copy_is_later_removed(insights):
+    _, sessions = insights
+    cert, _ = make_certificate()
+    with sessions() as db:
+        device = add_device(db, 1, "srv")
+        first = datetime.utcnow() - timedelta(days=2)
+        original = normalize_certificates(f"#lanlens-certificates\n#file:/one/cert.pem\n{pem(cert)}\n#file:/two/cert.pem\n{pem(cert)}")
+        add_finding(db, device, "certificate", "local_certificates", original, first, source="ssh")
+        for day, extra in enumerate((f"\n#file:/two/cert.pem\n{pem(cert)}", ""), 1):
+            partial = normalize_certificates("#lanlens-certificates\n#unreadable:/one" + extra)
+            certificate_inventory.retain_unreadable(db, device.id, partial)
+            when = first + timedelta(days=day)
+            add_finding(db, device, "certificate", "local_certificates", partial, when, source="ssh")
+            row, = certificate_inventory.collect_certificates(db)
+            assert row["stores"] == (["/one/cert.pem", "/two/cert.pem"] if extra else ["/one/cert.pem"])
+            assert row["observed_at"] == (when if extra else first)
+
+
 def serve(certificate, key, tmp_path):
     """A TLS server for a few handshakes on the loopback address."""
     path = tmp_path / "server.pem"

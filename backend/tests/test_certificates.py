@@ -40,6 +40,8 @@ def test_powershell_5_array_shapes_and_unusable_input():
 
 def test_incomplete_collectors_report_errors_instead_of_an_empty_success():
     assert certs.normalize_certificates({"Format": "lanlens-certificates"}) is None
+    assert certs.normalize_certificates({**windows_payload(), "Certificates": [None]}) is None
+    assert certs.normalize_certificates({**windows_payload(), "Certificates": {"Der": ""}})["invalid"] == 1
     windows = certs.normalize_certificates({**windows_payload(), "Unreadable": ["My"]})
     assert windows["unreadable"] == ["My"]
     partial = certs.normalize_certificates("#lanlens-certificates\n#file:/srv/certs/web.pem\n-----BEGIN CERTIFICATE-----\n#limited")
@@ -78,6 +80,15 @@ def test_linux_agent_sends_only_the_first_public_block(tmp_path, monkeypatch):
     check_linux_result(agent.certificates())
     monkeypatch.setattr(agent, "CERTIFICATE_PATHS", (str(tmp_path / "missing"),))
     assert certs.normalize_certificates(agent.certificates())["certificates"] == []
+    real_stat = agent.os.stat
+
+    def inaccessible(path, *args, **kwargs):
+        if path == agent.CERTIFICATE_PATHS[0]:
+            raise PermissionError
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(agent.os, "stat", inaccessible)
+    assert certs.normalize_certificates(agent.certificates())["unreadable"] == [str(tmp_path / "missing")]
 
 
 def test_ssh_command_matches_the_agent(tmp_path):
