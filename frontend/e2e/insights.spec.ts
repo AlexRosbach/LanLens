@@ -22,7 +22,7 @@ async function setup(page: Page, role = 'admin', flags: Partial<typeof FLAGS> = 
   await page.route(/\/api\/notifications\/unread-count$/, route => route.fulfill({ json: { count: 0 } }))
   await page.route(/\/api\/client-errors$/, route => route.fulfill({ json: { ok: true } }))
   await reply(/\/api\/certificates(\?|$)/, { total: 2, devices: 1, summary: { total: 2, expired: 1, critical: 0, expiring: 0, valid: 1, not_yet_valid: 0 }, items: [
-    certificate('a', 'old.example.test', 'expired', '2026-12-01T00:00:00Z'), certificate('b', 'new.example.test', 'valid', '2027-12-01T00:00:00Z')] })
+    certificate('a', 'old.example.test', 'expired', '2026-12-01T00:00:00Z', { unavailable_endpoints: ['192.0.2.21:443'], retained_at: now }), certificate('b', 'new.example.test', 'valid', '2027-12-01T00:00:00Z')] })
   await reply(/\/api\/certificates\/config$/, { endpoint_scan_enabled: false, expiry_notifications_enabled: false, idoit_sync_enabled: false, last_endpoint_scan_at: null })
   await reply(/\/api\/certificates\/cbom(\?|$)/, { total: 1, summary: { assets: 1, devices: 2, complete: 1, not_scanned: 1, weak: 1, weak_devices: 1, quantum_vulnerable: 1, quantum_vulnerable_devices: 1 },
     items: [{ kind: 'key', name: 'RSA-1024', issues: ['weak_key'], quantum_safe: false, device_count: 1, occurrences: 1, devices: [{ id: 7, name: 'srv-web01' }] }] })
@@ -53,9 +53,13 @@ test('certificates list, details and encryption', async ({ page }, testInfo) => 
   const navigation = page.getByRole('complementary')
   for (const name of ['Certificates', 'Traffic', 'AI analysis', 'Device types']) await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible()
   await expect(page.getByRole('row', { name: /old\.example\.test/ })).toContainText('Expired')
+  await expect(page.getByRole('row', { name: /old\.example\.test/ })).toContainText('TLS check failed')
+  await expect(page.getByRole('row', { name: /old\.example\.test/ })).toContainText('Last successful read')
   await page.screenshot({ path: testInfo.outputPath('certificates.png'), fullPage: true })
   await page.getByRole('button', { name: /old\.example\.test/ }).click()
   await expect(page.getByRole('dialog')).toContainText('Example Issuing CA')
+  await expect(page.getByRole('dialog')).toContainText('TLS check failed')
+  await expect(page.getByRole('dialog')).not.toContainText('Offered by')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /^Valid until/ }).click()
   await expect.poll(() => requests.some(item => item.url.searchParams.get('sort') === 'not_after')).toBe(true)

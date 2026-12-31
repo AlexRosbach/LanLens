@@ -33,6 +33,7 @@ from ..models import (
 )
 from .crypto import decrypt_secret
 from .inventory_timeline import record_inventory_changes
+from .certificate_inventory import retain_unreadable
 from .certificates import (
     CERTIFICATE_FINDING_KEY, CERTIFICATE_FINDING_TYPE, LINUX_CERTIFICATE_COMMAND, WINDOWS_CERTIFICATE_COMMAND, normalize_certificates,
 )
@@ -727,10 +728,9 @@ def _save_finding(
     source: Optional[str] = None,
 ) -> None:
     """Persist a single finding; value is JSON-encoded."""
-    if isinstance(value, str):
-        value_json = json.dumps(value)
-    else:
-        value_json = json.dumps(value)
+    if finding_type == CERTIFICATE_FINDING_TYPE and key == CERTIFICATE_FINDING_KEY:
+        retain_unreadable(db, device_id, value)
+    value_json = json.dumps(value)
 
     finding = DeepScanFinding(
         device_id=device_id,

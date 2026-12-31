@@ -1603,7 +1603,7 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
         service for service in list(device.services or [])
         if service.tls_status or service.tls_expires_at or service.tls_issuer or service.tls_subject or service.tls_sans or service.tls_error
     ]
-    for service in sorted(services, key=lambda item: (item.sort_order or 0, item.name or ""))[:80]:
+    for service in sorted(services, key=lambda item: (item.sort_order or 0, item.name or "")):
         endpoint = service.url or (f"{service.protocol or 'tcp'}://{device.ip_address}:{service.port}" if service.port and device.ip_address else "")
         subject = service.tls_subject or ""
         common_name = subject
@@ -1682,7 +1682,7 @@ def _certificate_entries(device: Device, db: Optional[Session]) -> list[dict[str
                for entry in entries if not description_thumbprint(entry.get("description"))}
     rows = collect_certificates(db, [device.id])
     rows.sort(key=lambda row: (row["not_after"] or "", row["sha256"]), reverse=True)
-    for row in rows[:200]:
+    for row in rows:
         if not row["common_name"] or not row["not_after"] or not row["thumbprint"]:
             continue
         lines = [line for line in (

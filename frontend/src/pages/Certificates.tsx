@@ -10,6 +10,7 @@ import Drawer from '../components/ui/Drawer'
 import { buttonLink, Cell, CheckField, Empty, errorDetail, Heading, Icon, linkClass, LoadError, Pager, SearchField, SelectField, Table, Two } from '../components/ui/kit'
 import { sortParams, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
+import { formatDayTime } from '../utils/formatters'
 
 const PAGE_SIZE = 25
 const KINDS: AssetKind[] = ['key', 'signature', 'protocol', 'cipher', 'library']
@@ -114,7 +115,11 @@ function CertificateTable() {
               <Cell className="max-w-60 break-words">{row.self_signed ? t('ce_self_signed') : /(?:^|,)CN=([^,]+)/.exec(row.issuer)?.[1] ?? row.issuer}</Cell>
               <Cell>{keyText(row)}</Cell>
               <Cell className="whitespace-nowrap">{formatDay(row.not_after, lang)}</Cell>
-              <Cell><CertificateBadge status={row.status} notAfter={row.not_after} /></Cell>
+              <Cell>
+                <CertificateBadge status={row.status} notAfter={row.not_after} />
+                {!!row.unavailable_endpoints?.length && <p className="mt-1 text-xs text-warning">{t('ce_unavailable_ports')}</p>}
+                {row.retained_at && <p className="mt-1 text-xs text-warning">{t('ce_last_read', { date: formatDayTime(row.retained_at, lang) })}</p>}
+              </Cell>
             </tr>
           ))}
         </Table>

@@ -25,6 +25,7 @@ from ..auth.dependencies import get_current_user, get_session_user
 from ..database import get_db
 from ..models import AgentEnrollmentToken, DeepScanFinding, DeepScanRun, Device, DeviceChangeEvent, DeviceHostRelationship, Segment, User, WindowsAgent
 from ..schemas import AgentEnrollmentTokenCreate, AgentEnrollmentTokenCreated, AgentEnrollmentTokenResponse
+from ..services.certificate_inventory import retain_unreadable
 from ..services.certificates import CERTIFICATE_FINDING_KEY, CERTIFICATE_FINDING_TYPE, normalize_certificates
 from ..services.inventory_timeline import record_inventory_changes
 from ..services.agent_management import AgentSchedule, apply_schedule, revoke_agents, selected_agents
@@ -814,6 +815,7 @@ def report_agent_inventory(
             value = normalize_certificates(value) if finding.key == CERTIFICATE_FINDING_KEY else None
             if value is None:
                 continue
+            retain_unreadable(db, device.id, value)
         seen.add(identity)
         findings.append(DeepScanFinding(
             device_id=device.id, run_id=run.id, finding_type=finding.finding_type,

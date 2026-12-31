@@ -38,6 +38,14 @@ def test_powershell_5_array_shapes_and_unusable_input():
         assert certs.normalize_certificates(value) is None
 
 
+def test_incomplete_collectors_report_errors_instead_of_an_empty_success():
+    assert certs.normalize_certificates({"Format": "lanlens-certificates"}) is None
+    windows = certs.normalize_certificates({**windows_payload(), "Unreadable": ["My"]})
+    assert windows["unreadable"] == ["My"]
+    partial = certs.normalize_certificates("#lanlens-certificates\n#file:/srv/certs/web.pem\n-----BEGIN CERTIFICATE-----\n#limited")
+    assert partial["unreadable"] == ["/srv/certs/web.pem"] and partial["omitted"] == 1
+
+
 def linux_tree(tmp_path):
     folder = tmp_path / "etc" / "nginx" / "ssl"
     bundle = tmp_path / "etc" / "ssl" / "certs"

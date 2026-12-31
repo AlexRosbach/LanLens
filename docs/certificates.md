@@ -16,13 +16,18 @@ where they are used and which algorithms are in use. Turn it on under
   key exists. On Linux, only public certificate blocks leave the device.
 - Agents report certificates from version 1.8.1 on. Update them under
   **Deep Scan → Agents**.
-- If reading fails, the previous list stays. Directories that could not be read
-  are named on the device page.
+- When a directory or store cannot be read, its last known certificates keep
+  their original observation dates and expiry reminders. The device page names
+  the affected locations. A complete empty report clears the local inventory.
 - TLS ports are taken from the latest port scan. Services that switch to TLS
   later (STARTTLS, for example SMTP on port 25) are not checked.
 
 **Certificates → Check TLS ports** starts a check. It can also run once a day
-(**Settings** on the same page).
+(**Settings** on the same page). Each run processes all eligible ports in
+batches of 256. If a port stops answering, the last known certificate remains
+visible with a warning. A failed check never advances the last successful
+observation date. For older failed checks without a reliable date it stays
+unknown until the next successful handshake.
 
 A certificate that a device stores and also offers on a port is one row. The
 device page has its own **Certificates** tab, which works without the overview.
@@ -36,7 +41,8 @@ Off by default. LanLens sends one notification per certificate 30 days before,
 
 Certificates of checked services are transferred as before. Turn on **Transfer
 all certificates to i-doit** on the Certificates page to add those found on the
-device. Existing entries are recognized by thumbprint, or by name and date if
+device. The export includes all eligible records, including those from older
+service checks. Existing entries are recognized by thumbprint, or by name and date if
 they were written by an older version. A renewed certificate is a new entry.
 
 ## Encryption (CBOM)

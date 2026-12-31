@@ -422,13 +422,18 @@ def certificates():
     private key in the same file. Bundles of trusted authorities are skipped.
     """
     lines, size, files = ["#lanlens-certificates"], 0, 0
+
+    def unreadable(error):
+        if error.filename and "\n" not in error.filename:
+            lines.append("#unreadable:" + error.filename)
+
     for root in CERTIFICATE_PATHS:
         if not os.path.isdir(root):
             continue
         if not os.access(root, os.R_OK | os.X_OK):
             lines.append("#unreadable:" + root)
             continue
-        for folder, names, entries in os.walk(root, followlinks=True):
+        for folder, names, entries in os.walk(root, followlinks=True, onerror=unreadable):
             if folder[len(root):].count(os.sep) >= 3:
                 names[:] = []
             names[:] = sorted(name for name in names if os.path.join(folder, name) != "/etc/ssl/certs")
@@ -439,6 +444,7 @@ def certificates():
                 files += 1
                 if files > 400:
                     LOGGER.warning("Certificate collection limit reached")
+                    lines.append("#limited")
                     return "\n".join(lines)
                 try:
                     if not os.path.isfile(path) or os.path.getsize(path) > 65536:
@@ -446,12 +452,14 @@ def certificates():
                     with open(path, encoding="ascii", errors="ignore") as source:
                         blocks = CERTIFICATE_PATTERN.findall(source.read())
                 except OSError:
+                    lines.append("#unreadable:" + path)
                     continue
                 if not 1 <= len(blocks) <= 8:
                     continue
                 size += len(blocks[0]) + len(path) + 8
                 if size > CERTIFICATE_BYTES:
                     LOGGER.warning("Certificate collection limit reached")
+                    lines.append("#limited")
                     return "\n".join(lines)
                 lines.extend(("#file:" + path, blocks[0]))
     return "\n".join(lines)

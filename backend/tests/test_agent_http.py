@@ -83,6 +83,31 @@ def test_report_acknowledgement_survives_http_response_validation(agent_api, pla
     assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 409
 
 
+def test_unreadable_store_preserves_agent_inventory_until_a_complete_report(agent_api):
+    from backend.services.certificate_inventory import collect_certificates
+    from backend.tests.certificate_fixtures import make_certificate, windows_payload
+
+    client, sessions = agent_api
+    _, headers = enroll(client, sessions)
+    cert, _ = make_certificate()
+    reports = [windows_payload(cert), {**windows_payload(), "Unreadable": ["My"]}, windows_payload()]
+    for sequence, value in enumerate(reports, 1):
+        payload = {"hostname": "fixture", "primary_mac": "02:00:00:00:00:01", "sequence": sequence,
+                   "findings": [{"finding_type": "certificate", "key": "local_certificates", "value": value}]}
+        assert client.post("/api/agents/report", headers=headers, json=payload).status_code == 200
+        with sessions() as db:
+            rows = collect_certificates(db)
+            if sequence == 1:
+                first_seen = rows[0]["observed_at"]
+            elif sequence == 2:
+                assert len(rows) == 1 and rows[0]["observed_at"] == first_seen
+                assert rows[0]["retained_at"] and rows[0]["stores"] == ["My"]
+            else:
+                assert not rows
+            db.query(WindowsAgent).one().last_seen_at = datetime.utcnow() - timedelta(minutes=1)
+            db.commit()
+
+
 def test_linux_report_reconciles_supported_guests_without_creating_devices(agent_api):
     client, sessions = agent_api
     identity, headers = enroll(client, sessions, "linux")

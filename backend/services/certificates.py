@@ -29,13 +29,15 @@ CRITICAL_DAYS = 7
 # intermediate stores are left out: they list hundreds of foreign authorities.
 # Identical in LanLensAgent.cs (CertificateCommand); it must not contain ".
 WINDOWS_CERTIFICATE_COMMAND = (
-    "$ProgressPreference='SilentlyContinue'; $r=New-Object System.Collections.ArrayList; $n=0; $omitted=0; "
+    "$ProgressPreference='SilentlyContinue'; $r=New-Object System.Collections.ArrayList; $n=0; $omitted=0; $unreadable=@(); "
     "foreach ($s in @('My','WebHosting','Remote Desktop')) { "
-    "foreach ($c in @(Get-ChildItem -LiteralPath ('Cert:\\LocalMachine\\'+$s) -ErrorAction SilentlyContinue)) { "
+    "try { $items=@(Get-ChildItem -LiteralPath ('Cert:\\LocalMachine\\'+$s) -ErrorAction Stop) } "
+    "catch [System.Management.Automation.ItemNotFoundException] { continue } "
+    "catch { $unreadable+=$s; continue }; foreach ($c in $items) { "
     "if ($c.RawData -eq $null) { continue }; $b=[Convert]::ToBase64String($c.RawData); "
     "if ($n+$b.Length -gt 100000) { $omitted++; continue }; $n+=$b.Length+200; "
     "[void]$r.Add([pscustomobject]@{Store=$s; Name=[string]$c.FriendlyName; PrivateKey=[bool]$c.HasPrivateKey; Der=$b}) } }; "
-    "[pscustomobject]@{Format='lanlens-certificates'; Omitted=$omitted; Certificates=@($r.ToArray())} | ConvertTo-Json -Compress -Depth 4"
+    "[pscustomobject]@{Format='lanlens-certificates'; Omitted=$omitted; Unreadable=$unreadable; Certificates=@($r.ToArray())} | ConvertTo-Json -Compress -Depth 4"
 )
 
 LINUX_MARKER = "#lanlens-certificates"
@@ -52,10 +54,11 @@ LINUX_CERTIFICATE_COMMAND = (
     f"echo '{LINUX_MARKER}'; "
     f"for d in {' '.join(LINUX_CERTIFICATE_PATHS)}; do [ -e \"$d\" ] || continue; "
     "if [ ! -r \"$d\" ] || [ ! -x \"$d\" ]; then echo \"#unreadable:$d\"; continue; fi; "
-    "find -L \"$d\" -maxdepth 4 -type f -size -129 \\( -name '*.pem' -o -name '*.crt' -o -name '*.cer' -o -name '*.cert' \\) 2>/dev/null; "
-    "done | awk '/^#/ || !/^\\/etc\\/ssl\\/certs\\//' | head -n 400 | while IFS= read -r f; do "
+    "find -L \"$d\" -maxdepth 4 -type f -size -129 \\( -name '*.pem' -o -name '*.crt' -o -name '*.cer' -o -name '*.cert' \\) 2>/dev/null || echo \"#unreadable:$d\"; "
+    "done | awk '/^#/ || !/^\\/etc\\/ssl\\/certs\\//' | awk 'NR > 400 {print \"#limited\"; exit} {print}' | while IFS= read -r f; do "
     "case \"$f\" in '#'*) echo \"$f\"; continue;; esac; "
     "c=$(grep -c -- '-----BEGIN CERTIFICATE-----' \"$f\" 2>/dev/null); "
+    "if [ $? -gt 1 ]; then echo \"#unreadable:$f\"; continue; fi; "
     "[ \"${c:-0}\" -ge 1 ] && [ \"$c\" -le 8 ] || continue; echo \"#file:$f\"; "
     "awk '/-----BEGIN CERTIFICATE-----/{p=1} p{print} /-----END CERTIFICATE-----/{if(p) exit}' \"$f\" 2>/dev/null; "
     "done | head -c 140000"
@@ -163,9 +166,11 @@ def _linux_items(text: str) -> tuple[list[dict[str, Any]], list[str]]:
         kind, _, rest = block.partition(":")
         path, _, body = rest.partition("\n")
         if kind == "#unreadable":
-            unreadable.append(_clean(path, 255))
+            unreadable.append(_clean(path, 400))
         elif kind == "#file" and (match := _PEM.search(body)):
             items.append({"der": match.group(1), "store": _clean(path, 400), "friendly_name": "", "private_key": None})
+        elif kind == "#file":
+            unreadable.append(_clean(path, 400))
     return items, unreadable
 
 
@@ -183,7 +188,14 @@ def normalize_certificates(value: Any) -> Optional[dict[str, Any]]:
             return None
     if isinstance(value, str) and value.startswith(LINUX_MARKER):
         items, unreadable = _linux_items(value)
+        if "\n#limited" in value or len(value.encode("utf-8")) >= 140000:
+            omitted = 1  # At least one record was cut off.
     elif isinstance(value, dict) and value.get("Format") == "lanlens-certificates":
+        raw = value.get("Certificates")
+        if not (isinstance(raw, list) or isinstance(raw, dict) and ("Der" in raw or isinstance(raw.get("value"), list))):
+            return None
+        if isinstance(value.get("Unreadable"), list):
+            unreadable = [_clean(store, 64) for store in value["Unreadable"] if isinstance(store, str)]
         items = _windows_items(value)
         omitted = value.get("Omitted") if isinstance(value.get("Omitted"), int) else 0
     else:
@@ -210,7 +222,7 @@ def normalize_certificates(value: Any) -> Optional[dict[str, Any]]:
     entries = sorted(found.values(), key=lambda entry: (entry["not_after"], entry["sha256"]))
     for entry in entries:
         entry["stores"].sort()
-    return {"certificates": entries, "omitted": max(0, omitted), "invalid": invalid, "unreadable": sorted(set(unreadable))}
+    return {"certificates": entries, "omitted": max(0, omitted), "invalid": invalid, "unreadable": sorted(set(unreadable) - {""})}
 
 
 def certificate_entries(value: Any) -> list[dict[str, Any]]:

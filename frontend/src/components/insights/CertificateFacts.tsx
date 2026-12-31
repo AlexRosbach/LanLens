@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { CertificateFacts as Facts_, CertificateStatus } from '../../api/insights'
 import { useI18n } from '../../i18n'
+import { formatDayTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
 import { Facts } from '../ui/kit'
 import { formatDay } from './shared'
@@ -42,8 +43,14 @@ export default function CertificateDetails({ certificate, endpoints = [] }: { ce
   ]
   if (certificate.sans.length) items.push([t('ce_names'), lines(certificate.sans)])
   if (certificate.purposes.length) items.push([t('ce_purposes'), certificate.purposes.map((value) => value.replace(/_/g, ' ')).join(', ')])
-  if (certificate.stores.length) items.push([t('ce_stores'), lines(certificate.stores)])
-  if (endpoints.length) items.push([t('ce_endpoints'), lines(endpoints)])
+  if (certificate.stores.length) items.push([t('ce_stores'), <>
+    {lines(certificate.stores)}
+    {certificate.retained_at && <span className="text-warning">{t('ce_last_read', { date: formatDayTime(certificate.retained_at, lang) })}</span>}
+  </>])
+  const unavailable = certificate.unavailable_endpoints ?? []
+  const active = endpoints.filter((value) => !unavailable.includes(value))
+  if (active.length) items.push([t('ce_endpoints'), lines(active)])
+  if (unavailable.length) items.push([t('ce_unavailable_ports'), lines(unavailable)])
   if (certificate.has_private_key !== null && certificate.has_private_key !== undefined) items.push([t('ce_private_key'), t(certificate.has_private_key ? 'in_yes' : 'in_no')])
   items.push([t('ce_serial'), <span key="serial" className="break-all font-mono text-xs">{certificate.serial}</span>], [t('ce_thumbprint'), <span key="thumbprint" className="break-all font-mono text-xs">{certificate.thumbprint}</span>])
   return <Facts items={items} />

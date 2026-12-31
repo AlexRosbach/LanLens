@@ -1047,6 +1047,7 @@ class TlsEndpoint(Base):
     details_json = Column(Text, nullable=True)
     error = Column(String(500), nullable=True)
     checked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_success_at = Column(DateTime, nullable=True)
 
 
 class DeviceTypeInference(Base):

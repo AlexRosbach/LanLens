@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..models import DeepScanFinding, DeepScanRun, Device, Notification, Segment, Service, Setting, TlsEndpoint
 from .agent_queue import Locations
 from .certificates import (
-    CERTIFICATE_FINDING_KEY, CERTIFICATE_FINDING_TYPE, STATUSES, certificate_entries, certificate_status, parse_time,
+    CERTIFICATE_FINDING_KEY, CERTIFICATE_FINDING_TYPE, MAX_CERTIFICATES, STATUSES, certificate_entries, certificate_status, parse_time,
 )
 from .settings_helpers import get_setting_value, is_advanced_feature_enabled
 from .sorting import sort_rows
@@ -69,6 +69,38 @@ def _json(raw: Optional[str]) -> Any:
         return None
 
 
+def retain_unreadable(db: Session, device_id: int, report: dict[str, Any]) -> None:
+    """Merge a partial collector result with the last known facts for inaccessible stores."""
+    unreadable = set(report.get("unreadable") or [])
+    incomplete = report.get("invalid") or report.get("omitted")
+    if not unreadable and not incomplete:
+        return  # An explicitly empty, complete report really does clear the inventory.
+    previous = (db.query(DeepScanFinding)
+                .join(DeepScanRun, DeepScanRun.id == DeepScanFinding.run_id)
+                .filter(DeepScanFinding.device_id == device_id, DeepScanRun.status == "done",
+                        DeepScanFinding.finding_type == CERTIFICATE_FINDING_TYPE, DeepScanFinding.key == CERTIFICATE_FINDING_KEY)
+                .order_by(DeepScanFinding.observed_at.desc(), DeepScanFinding.id.desc()).first())
+    if previous is None:
+        return
+    entries = report["certificates"]
+    known = {entry["sha256"] for entry in entries}
+    for old in certificate_entries(_json(previous.value_json)):
+        if old["sha256"] in known:
+            continue
+        stores = old.get("stores") or []
+        if not incomplete:
+            stores = [path for path in stores if any(path == root or path.startswith(root + "/") for root in unreadable)]
+            if not stores:
+                continue
+        # Bound repeated partial reports, and never advance the observation time on a retry.
+        if len(entries) >= MAX_CERTIFICATES:
+            report["omitted"] += 1
+            continue
+        last_seen = old.get("retained_at") or previous.observed_at.isoformat() + "Z"
+        entries.append({**old, "stores": stores, "retained_at": last_seen})
+        known.add(old["sha256"])
+
+
 def endpoint_observations(db: Session, device_ids: Optional[Iterable[int]] = None) -> list[dict[str, Any]]:
     """TLS ports and checked services with the protocol, cipher and certificate they offered."""
     result = []
@@ -81,14 +113,15 @@ def endpoint_observations(db: Session, device_ids: Optional[Iterable[int]] = Non
         for row, device in query:
             if source == "port":
                 certificate, protocol, cipher = _json(row.details_json), row.protocol, row.cipher
-                location, checked = f"{device.ip_address or '-'}:{row.port}", row.checked_at
+                location, checked = f"{device.ip_address or '-'}:{row.port}", row.last_success_at
             else:
                 details = _json(row.tls_details_json) or {}
                 certificate, protocol, cipher = details.get("certificate"), details.get("protocol"), details.get("cipher")
                 location, checked = row.url or f"{row.name}:{row.port or 443}", row.tls_checked_at
             if isinstance(certificate, dict) and certificate.get("sha256"):
                 result.append({"device": device, "location": location, "protocol": protocol, "cipher": cipher,
-                               "certificate": certificate, "observed_at": checked})
+                               "certificate": certificate, "observed_at": checked,
+                               "unavailable": source == "port" and row.status == "unavailable"})
     return result
 
 
@@ -99,7 +132,7 @@ def collect_certificates(db: Session, device_ids: Optional[Iterable[int]] = None
     locations = Locations(db.query(Segment).all())
     rows: dict[tuple[int, str], dict[str, Any]] = {}
 
-    def add(device: Device, certificate: dict[str, Any], source: str, places: list[str], observed_at: Optional[datetime]) -> None:
+    def add(device: Device, certificate: dict[str, Any], source: str, places: list[str], observed_at: Optional[datetime]) -> dict[str, Any]:
         key = (device.id, certificate["sha256"])
         row = rows.get(key)
         if row is None:
@@ -113,7 +146,7 @@ def collect_certificates(db: Session, device_ids: Optional[Iterable[int]] = None
                 "device_id": device.id, "device_name": device.label or device.hostname or device.ip_address or f"Device #{device.id}",
                 "ip_address": device.ip_address, "device_class": device.device_class,
                 "segment_name": locations.names[locations.find([device.ip_address])],
-                "sources": [], "stores": [], "endpoints": [], "observed_at": observed_at,
+                "sources": [], "stores": [], "endpoints": [], "unavailable_endpoints": [], "observed_at": observed_at,
             }
         if source not in row["sources"]:
             row["sources"].append(source)
@@ -124,12 +157,18 @@ def collect_certificates(db: Session, device_ids: Optional[Iterable[int]] = None
             row["has_private_key"] = bool(row["has_private_key"] or certificate["has_private_key"])
         if observed_at and (row["observed_at"] is None or observed_at > row["observed_at"]):
             row["observed_at"] = observed_at
+        return row
 
     for finding, device in latest_findings(db, device_ids):
         for entry in certificate_entries(_json(finding.value_json)):
-            add(device, entry, "device", list(entry.get("stores") or []), finding.observed_at)
+            retained_at = parse_time(entry["retained_at"]) if entry.get("retained_at") else None
+            row = add(device, entry, "device", list(entry.get("stores") or []), retained_at or finding.observed_at)
+            if retained_at:
+                row["retained_at"] = entry["retained_at"]
     for item in endpoint_observations(db, device_ids):
-        add(item["device"], item["certificate"], "endpoint", [item["location"]], item["observed_at"])
+        row = add(item["device"], item["certificate"], "endpoint", [item["location"]], item["observed_at"])
+        if item["unavailable"]:
+            row["unavailable_endpoints"].append(item["location"])
     return list(rows.values())
 
 

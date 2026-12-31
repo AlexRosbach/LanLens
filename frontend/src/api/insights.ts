@@ -29,6 +29,8 @@ export interface CertificateFacts {
   stores: string[]
   friendly_name: string | null
   has_private_key: boolean | null
+  retained_at?: string
+  unavailable_endpoints?: string[]
 }
 export interface CertificateRow extends CertificateFacts {
   id: string

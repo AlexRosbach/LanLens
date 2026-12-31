@@ -12,8 +12,10 @@ import ssl
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Iterable, Optional
+from itertools import islice
+from typing import Any, Iterable, Iterator, Optional
 
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import Session
 
 from ..models import Device, PortScan, TlsEndpoint
@@ -27,7 +29,8 @@ TLS_PORTS = frozenset({
     8443, 8883, 8920, 9090, 9443, 10250, 10443, 16993,
 })
 TLS_SERVICES = ("https", "ssl", "tls", "ldaps", "imaps", "pop3s", "smtps", "ftps", "wsmans")
-MAX_ENDPOINTS = 2000
+# A lookup by (device_id, port) stays below SQLite's older 999-parameter limit.
+BATCH_SIZE = 256
 
 
 def probe_context() -> ssl.SSLContext:
@@ -73,17 +76,31 @@ def tls_ports(open_ports: Any) -> list[int]:
     return sorted(found)
 
 
-def endpoint_targets(db: Session, device_id: Optional[int] = None) -> list[tuple[int, str, Optional[str], int]]:
+def endpoint_targets(db: Session, device_id: Optional[int] = None) -> Iterator[tuple[int, str, Optional[str], int]]:
     """TLS ports of the latest port scan of every active device."""
-    devices = db.query(Device).filter(Device.is_archived.is_(False), Device.ignored.is_(False), Device.ip_address.isnot(None))
+    devices = (db.query(Device.id, Device.ip_address, Device.hostname)
+               .filter(Device.is_archived.is_(False), Device.ignored.is_(False), Device.ip_address.isnot(None)))
     if device_id is not None:
         devices = devices.filter(Device.id == device_id)
-    names = {device.id: (device.ip_address, device.hostname) for device in devices}
-    latest: dict[int, PortScan] = {}
-    for scan in db.query(PortScan).filter(PortScan.device_id.in_(names)).order_by(PortScan.scanned_at, PortScan.id):
-        latest[scan.device_id] = scan
-    targets = [(key, *names[key], port) for key, scan in sorted(latest.items()) for port in tls_ports(scan.open_ports)]
-    return targets[:MAX_ENDPOINTS]
+    # Page by ID so no database cursor has to stay open during the handshakes.
+    last_id = None
+    while True:
+        page = devices if last_id is None else devices.filter(Device.id > last_id)
+        rows = page.order_by(Device.id).limit(BATCH_SIZE).all()
+        if not rows:
+            return
+        names = {key: (address, hostname) for key, address, hostname in rows}
+        ranked = (db.query(PortScan.id.label("scan_id"), func.row_number().over(
+                      partition_by=PortScan.device_id, order_by=(PortScan.scanned_at.desc(), PortScan.id.desc())).label("position"))
+                  .filter(PortScan.device_id.in_(list(names))).subquery())
+        latest = (db.query(PortScan.device_id, PortScan.open_ports).join(ranked, ranked.c.scan_id == PortScan.id)
+                  .filter(ranked.c.position == 1).order_by(PortScan.device_id).all())
+        for key, open_ports in latest:
+            for port in tls_ports(open_ports):
+                yield key, *names[key], port
+        if len(rows) < BATCH_SIZE:
+            return
+        last_id = rows[-1].id
 
 
 def _check(target: tuple[int, str, Optional[str], int]) -> tuple[tuple, Optional[dict[str, Any]], Optional[str]]:
@@ -100,14 +117,25 @@ def _check(target: tuple[int, str, Optional[str], int]) -> tuple[tuple, Optional
 
 def scan_endpoints(db: Session, targets: Iterable[tuple[int, str, Optional[str], int]], workers: int = 16) -> dict[str, int]:
     """Probe and store. An unreachable port keeps its last certificate."""
-    targets = list(targets)
-    # Do not hold a read transaction while the network is slow.
-    db.commit()
+    counts = {"checked": 0, "found": 0, "unavailable": 0}
+    pending = iter(targets)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(_check, targets))
-    stored = {(row.device_id, row.port): row for row in db.query(TlsEndpoint).filter(TlsEndpoint.device_id.in_({item[0] for item in targets}))}
-    existing = {row[0] for row in db.query(Device.id).filter(Device.id.in_({item[0] for item in targets}))}
-    now, counts = datetime.utcnow(), {"checked": 0, "found": 0, "unavailable": 0}
+        while True:
+            batch = list(islice(pending, BATCH_SIZE))
+            # Release the read transaction before network I/O, even on an empty scan.
+            db.commit()
+            if not batch:
+                return counts
+            _store_batch(db, list(pool.map(_check, batch)), counts)
+            db.commit()
+
+
+def _store_batch(db: Session, results: list[tuple], counts: dict[str, int]) -> None:
+    keys = {(target[0], target[3]) for target, _, _ in results}
+    stored = {(row.device_id, row.port): row for row in db.query(TlsEndpoint)
+              .filter(tuple_(TlsEndpoint.device_id, TlsEndpoint.port).in_(keys))}
+    existing = {row[0] for row in db.query(Device.id).filter(Device.id.in_({key[0] for key in keys}))}
+    now = datetime.utcnow()
     for (device_id, _, _, port), result, error in results:
         if device_id not in existing:
             continue
@@ -119,7 +147,6 @@ def scan_endpoints(db: Session, targets: Iterable[tuple[int, str, Optional[str],
         counts["checked"] += 1
         counts["found" if result else "unavailable"] += 1
         if result:
+            row.last_success_at = now
             row.protocol, row.cipher = result["protocol"], result["cipher"]
             row.details_json = json.dumps(result["certificate"])
-    db.commit()
-    return counts

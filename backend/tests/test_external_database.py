@@ -91,6 +91,21 @@ def test_upgrade_adds_every_column_of_the_migrations(empty_engine, monkeypatch, 
         db.commit()
 
 
+def test_tls_upgrade_only_backfills_confirmed_observation_times(empty_engine, monkeypatch):
+    Base.metadata.create_all(empty_engine)
+    with empty_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tls_endpoints DROP COLUMN last_success_at"))
+        conn.execute(text("INSERT INTO devices (id, mac_address) VALUES (41, '02:00:00:00:00:41')"))
+        conn.execute(text("INSERT INTO tls_endpoints (device_id, port, status, checked_at) VALUES "
+                          "(41, 443, 'ok', '2026-12-01 12:00:00'), (41, 8443, 'unavailable', '2026-12-02 12:00:00')"))
+    migrate(empty_engine, monkeypatch)
+    migrate(empty_engine, monkeypatch)
+    with empty_engine.connect() as conn:
+        ok, failed = conn.execute(text("SELECT checked_at, last_success_at FROM tls_endpoints ORDER BY port")).all()
+        assert ok.last_success_at == ok.checked_at
+        assert failed.last_success_at is None
+
+
 def test_password_reset_restores_the_local_administrator(empty_engine, capsys):
     from backend.auth.password import verify_password
     Base.metadata.create_all(empty_engine)

@@ -10,7 +10,7 @@ import { Cell, Empty, Heading, Table, Two } from '../../ui/kit'
 import { useSort } from '../../ui/sorting'
 import { SOURCE_LABELS, sourceOf, type DeviceScan } from './useDeviceScan'
 
-interface Stored { certificates: CertificateFacts[]; omitted?: number; unreadable?: string[] }
+interface Stored { certificates: CertificateFacts[]; omitted?: number; invalid?: number; unreadable?: string[] }
 
 function stored(raw: unknown): Stored | null {
   const value = normalizeStructuredValue(raw)
@@ -37,11 +37,15 @@ export default function CertificatesTab({ scan }: { scan: DeviceScan }) {
               <Cell className="max-w-60 break-words">{row.self_signed ? t('ce_self_signed') : /(?:^|,)CN=([^,]+)/.exec(row.issuer)?.[1] ?? row.issuer}</Cell>
               <Cell>{keyText(row)}</Cell>
               <Cell className="whitespace-nowrap">{formatDay(row.not_after, lang)}</Cell>
-              <Cell><CertificateBadge status={certificateStatus(row)} notAfter={row.not_after} /></Cell>
+              <Cell>
+                <CertificateBadge status={certificateStatus(row)} notAfter={row.not_after} />
+                {row.retained_at && <p className="mt-1 text-xs text-warning">{t('ce_last_read', { date: formatDayTime(row.retained_at, lang) })}</p>}
+              </Cell>
             </tr>
           ))}
         </Table>
       )}
+      {Boolean(data.invalid) && <p className="text-sm text-warning">{t('ce_invalid_records', { count: data.invalid ?? 0 })}</p>}
       {Boolean(data.omitted) && <p className="text-sm text-warning">{t('ce_omitted', { count: data.omitted ?? 0 })}</p>}
       {data.unreadable && data.unreadable.length > 0 && <p className="break-words text-sm text-text-muted">{t('ce_unreadable', { paths: data.unreadable.join(', ') })}</p>}
       {selected && <Drawer title={selected.common_name} onClose={() => setSelected(null)}><CertificateDetails certificate={selected} /></Drawer>}

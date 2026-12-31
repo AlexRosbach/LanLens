@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from backend.models import DeviceChangeEvent, Notification, Service, TlsEndpoint
+from backend.models import DeepScanRun, DeviceChangeEvent, Notification, Service, TlsEndpoint
 from backend.services import certificate_inventory, idoit
 from backend.services.certificates import normalize_certificates
 from backend.services.inventory_timeline import record_inventory_changes
@@ -38,6 +38,34 @@ def test_only_the_latest_report_counts_and_renewals_are_named(insights):
     assert (data["total"], data["summary"]["valid"], data["devices"]) == (1, 1, 1)
     assert data["items"][0]["common_name"] == "intranet.example.test" and data["items"][0]["has_private_key"] is True
     assert "PRIVATE KEY" not in json.dumps(data)
+
+
+def test_partial_ssh_report_keeps_only_unreadable_paths_and_their_original_dates(insights):
+    from backend.services.deep_scanner import _save_finding
+
+    _, sessions = insights
+    old, _ = make_certificate("retained.example.test", days=5)
+    new, _ = make_certificate("new.example.test")
+    with sessions() as db:
+        device = add_device(db, 1, "srv")
+        first = datetime.utcnow() - timedelta(days=1)
+        full = normalize_certificates(f"#lanlens-certificates\n#file:/etc/nginx/site.pem\n{pem(old)}")
+        add_finding(db, device, "certificate", "local_certificates", full, first, source="ssh")
+        for extra in ("", f"\n#file:/etc/other.pem\n{pem(new)}"):
+            run = DeepScanRun(device_id=device.id, profile="full", status="done")
+            db.add(run)
+            db.flush()
+            partial = normalize_certificates(f"#lanlens-certificates\n#unreadable:/etc/nginx{extra}")
+            _save_finding(db, device.id, run.id, "certificate", "local_certificates", partial, source="ssh")
+            db.commit()
+            rows = {r["common_name"]: r for r in certificate_inventory.collect_certificates(db)}
+            assert rows["retained.example.test"]["observed_at"] == first
+            assert ("new.example.test" in rows) == bool(extra)
+        assert certificate_inventory.notify_expiring(db) == 1
+        assert certificate_inventory.notify_expiring(db) == 0
+        # A complete empty scan is authoritative.
+        add_finding(db, device, "certificate", "local_certificates", normalize_certificates("#lanlens-certificates"), source="ssh")
+        assert certificate_inventory.collect_certificates(db) == []
 
 
 def serve(certificate, key, tmp_path):
@@ -88,9 +116,24 @@ def test_tls_ports_are_checked_and_merged_with_the_device_report(insights, tmp_p
     assert (sorted(row[0]["sources"]), row[0]["endpoints"], row[0]["stores"]) == (["device", "endpoint"], [f"127.0.0.1:{port}"], ["My"])
     # A port that no longer answers keeps the last certificate.
     with sessions() as db:
-        certificate_inventory.run_endpoint_scan(db)
         endpoint = db.query(TlsEndpoint).one()
+        first_success = endpoint.checked_at
+        assert endpoint.last_success_at == first_success
+        certificate_inventory.run_endpoint_scan(db)
+        db.refresh(endpoint)
         assert endpoint.status == "unavailable" and endpoint.error and json.loads(endpoint.details_json)["common_name"] == "mail.example.test"
+        assert endpoint.checked_at > first_success == endpoint.last_success_at
+        observation, = certificate_inventory.endpoint_observations(db)
+        assert observation["observed_at"] == first_success and observation["unavailable"]
+        row, = certificate_inventory.collect_certificates(db)
+        assert row["unavailable_endpoints"] == [f"127.0.0.1:{port}"]
+        assert row["observed_at"] == first_success
+        # A later success refreshes the observation and clears the stale flag.
+        restored = {"protocol": endpoint.protocol, "cipher": endpoint.cipher, "certificate": json.loads(endpoint.details_json)}
+        monkeypatch.setattr("backend.services.tls_probe.probe", lambda *_: restored)
+        certificate_inventory.run_endpoint_scan(db)
+        row, = certificate_inventory.collect_certificates(db)
+        assert row["observed_at"] > first_success and row["unavailable_endpoints"] == []
     crypto = client.get("/api/certificates/cbom").json()
     assert {"key", "protocol", "cipher"} <= {item["kind"] for item in crypto["items"]}
     exported = client.get("/api/certificates/cbom/export")
