@@ -11,10 +11,26 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable, Optional
 
 from .patch_history import PATCH_CATEGORIES, patch_entries, summarize_patch_history
+from .sorting import sort_rows
 from .text_repair import repair_text, repair_value
 
 PATCH_RESULTS = ("succeeded", "succeeded_with_errors", "failed", "aborted", "in_progress", "not_started", "unknown")
 FAILED_RESULTS = {"failed", "aborted"}
+PATCH_COLUMNS = {
+    "name": lambda row: row["name"],
+    "platform": lambda row: row["platform"],
+    "category": lambda row: row["category"],
+    "installed_on": lambda row: len(row["succeeded"]),
+    "last_installed_at": lambda row: row["last_installed_at"],
+    "state": lambda row: len(row["devices"]) - len(row["succeeded"]),
+}
+DEVICE_COLUMNS = {
+    "name": lambda row: row["name"],
+    "segment_name": lambda row: row["segment_name"],
+    "last_installed_at": lambda row: row["last_installed_at"],
+    "patch_count": lambda row: len(row["patches"]),
+    "state": lambda row: (row["unresolved_count"], row["reboot_required"] is True),
+}
 _PACKAGE_UPGRADE = re.compile(r"^(\S+) (\S+) → (\S+)$")
 _PACKAGE_VERSION = re.compile(r"^(\S+) (\S+)$")
 
@@ -86,7 +102,7 @@ def _outcome(rows: Iterable[dict[str, Any]]) -> tuple[set[str], set[str]]:
 def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="", patch="", version="",
                   device_class="", source="", category="", result="", platform="", days=0,
                   group_by="patch", selected_patch_id=None, selected_device_id=None,
-                  offset=0, limit=25, now: Optional[datetime] = None) -> dict[str, Any]:
+                  offset=0, limit=25, sort="", direction="asc", now: Optional[datetime] = None) -> dict[str, Any]:
     """Filter and group observations ``{device fields, "source", "value"}``."""
     terms = {key: repair_text(value.strip()).casefold() for key, value in
              {"search": search, "device": device, "patch": patch, "version": version,
@@ -184,11 +200,13 @@ def group_patches(observations: Iterable[dict[str, Any]], *, search="", device="
     if group_by == "device":
         rows = sorted(devices.values(), key=lambda row: (
             not row["unresolved_count"], row["reboot_required"] is not True, row["name"].casefold(), row["id"]))
+        rows = sort_rows(rows, sort, direction, DEVICE_COLUMNS)
         return {**common, "total": len(rows), "devices": [
             {**{key: value for key, value in row.items() if key != "patches"}, "patch_count": len(row["patches"])}
             for row in rows[page]]}
     ordered = sorted(patches.values(), key=lambda row: (row["name"].casefold(), row["id"]))
     ordered.sort(key=lambda row: row["last_installed_at"], reverse=True)
+    ordered = sort_rows(ordered, sort, direction, PATCH_COLUMNS)
     return {**common, "total": len(ordered), "patches": [
         {**{key: value for key, value in row.items() if key not in ("devices", "succeeded")},
          "versions": sorted(row["versions"]), "device_count": len(row["devices"]),

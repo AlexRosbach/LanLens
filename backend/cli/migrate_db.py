@@ -506,6 +506,11 @@ def migrate():
             conn.commit()
             print("Migration: added idoit_device_sync.patch_logbook_state")
 
+        if _table_exists(conn, "idoit_device_sync") and not _column_exists(conn, "idoit_device_sync", "vmware_os_assignment"):
+            conn.execute(text("ALTER TABLE idoit_device_sync ADD COLUMN vmware_os_assignment TEXT"))
+            conn.commit()
+            print("Migration: added idoit_device_sync.vmware_os_assignment")
+
         if IS_SQLITE and not _table_exists(conn, "idoit_sync_logs"):
             conn.execute(text(
                 "CREATE TABLE idoit_sync_logs ("
@@ -1254,11 +1259,27 @@ def migrate():
             conn.execute(text("ALTER TABLE segments ADD COLUMN agent_report_limit INTEGER"))
             print("Migration: added segments.agent_report_limit")
 
+        # ── #191 ── certificate details of a service check ────────────────
+        if _table_exists(conn, "services") and not _column_exists(conn, "services", "tls_details_json"):
+            conn.execute(text("ALTER TABLE services ADD COLUMN tls_details_json TEXT"))
+            print("Migration: added services.tls_details_json")
+
+        if _table_exists(conn, "tls_endpoints") and not _column_exists(conn, "tls_endpoints", "last_success_at"):
+            if engine.dialect.name == "postgresql":
+                conn.execute(text("ALTER TABLE tls_endpoints ADD COLUMN last_success_at TIMESTAMP"))
+            else:
+                conn.execute(text("ALTER TABLE tls_endpoints ADD COLUMN last_success_at DATETIME"))
+            # Failed checks overwrote the last good timestamp in earlier development builds.
+            conn.execute(text("UPDATE tls_endpoints SET last_success_at = checked_at WHERE status = 'ok'"))
+            print("Migration: added tls_endpoints.last_success_at")
+
         conn.commit()
 
     # References windows_agents, therefore created after that table is upgraded.
-    from backend.models import AgentReportSlot
-    AgentReportSlot.__table__.create(bind=engine, checkfirst=True)
+    from backend import models
+    for model in (models.AgentReportSlot, models.TlsEndpoint, models.DeviceTypeInference, models.DeviceTypeReview,
+                  models.FlowExporter, models.FlowRelation, models.FlowBucket, models.AiAnalysis):
+        model.__table__.create(bind=engine, checkfirst=True)
     if engine.dialect.name in {"mysql", "mariadb"}:
         with engine.begin() as conn:
             column = next(item for item in sa_inspect(conn).get_columns("deep_scan_findings") if item["name"] == "value_json")

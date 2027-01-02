@@ -1,4 +1,4 @@
-FROM node:25-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app/mcp
 COPY mcp/package.json mcp/package-lock.json ./
@@ -7,14 +7,14 @@ COPY mcp/tsconfig.json ./
 COPY mcp/src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:25-alpine
+FROM node:26-alpine
 
 # Apply current Alpine security fixes before removing the builder-only npm tree.
 # The Node image tag may otherwise retain a vulnerable base-package revision.
 RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm \
     /usr/local/bin/npm /usr/local/bin/npx
 
-ARG LANLENS_APP_VERSION=1.8.0
+ARG LANLENS_APP_VERSION=1.8.1
 ARG LANLENS_BUILD_CODE=dev
 ARG LANLENS_BUILD_COMMIT=unknown
 ARG LANLENS_BUILD_BRANCH=unknown

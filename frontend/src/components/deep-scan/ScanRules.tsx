@@ -10,6 +10,7 @@ import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import Drawer from '../ui/Drawer'
 import { buttonLink, Cell, deepScanLink, Empty, errorDetail, IntervalField, SelectField, Table, TextField, Toggle, Two, useIntervalText } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 import { PROFILES, profileData, profileLabel } from './ScanProfiles'
 
 const DEVICE_CLASSES = [
@@ -48,12 +49,16 @@ export default function ScanRules({ rules, credentials, overview, adding, onAddi
   const intervalText = useIntervalText()
   const [editing, setEditing] = useState<AutoScanRule | null>(null)
   const [busy, setBusy] = useState(false)
+  const sort = useSort()
   const close = () => { setEditing(null); onAdding(false) }
 
   async function toggle(rule: AutoScanRule, enabled: boolean) {
     setBusy(true)
     try { await autoScanRulesApi.update(rule.id, { enabled }); await onChanged() } catch { toast.error(t('deep_scan_rule_update_failed')) } finally { setBusy(false) }
   }
+
+  const resultOf = (rule: AutoScanRule) => overview?.rules.find((item) => item.rule_id === rule.id)
+  const credentialName = (rule: AutoScanRule) => credentials.find((item) => item.id === rule.credential_id)?.name ?? `#${rule.credential_id}`
 
   return (
     <div className="space-y-4">
@@ -64,14 +69,20 @@ export default function ScanRules({ rules, credentials, overview, adding, onAddi
             : <Link className={buttonLink.primary} to={deepScanLink({ tab: 'scans', view: 'credentials' })}>{t('ds_cr_add')}</Link>}
         </Empty>
       ) : (
-        <Table minWidth={960} testId="scan-rules" columns={[{ label: t('ds_ru_rule') }, { label: t('ds_col_devices') }, { label: t('ds_cr_tab') }, { label: t('ds_ru_scope') }, { label: t('ds_ru_runs') }, { label: t('ds_col_last_run') }, { label: t('edit'), hidden: true }]}>
-          {rules.map((rule) => {
-            const result = overview?.rules.find((item) => item.rule_id === rule.id)
+        <Table sort={sort} minWidth={960} testId="scan-rules" columns={[{ sortKey: 'name', label: t('ds_ru_rule') }, { sortKey: 'devices', label: t('ds_col_devices') }, { sortKey: 'credential', label: t('ds_cr_tab') }, { sortKey: 'profile', label: t('ds_ru_scope') }, { sortKey: 'runs', label: t('ds_ru_runs') }, { sortKey: 'last_run_at', label: t('ds_col_last_run') }, { label: t('edit'), hidden: true }]}>
+          {sort.apply(rules, {
+            devices: (rule) => resultOf(rule)?.devices,
+            credential: credentialName,
+            profile: (rule) => t(profileLabel(rule.scan_profile)),
+            runs: (rule) => rule.enabled ? rule.interval_minutes : null,
+            last_run_at: (rule) => resultOf(rule)?.last_run_at,
+          }).map((rule) => {
+            const result = resultOf(rule)
             return (
               <tr key={rule.id}>
                 <Cell><div className="flex items-center gap-3"><Toggle label={t('ds_ru_active', { name: rule.name })} checked={rule.enabled} disabled={busy} onChange={(enabled) => void toggle(rule, enabled)} /><span className="font-semibold">{rule.name}</span></div></Cell>
                 <Cell><Two title={result ? result.devices === 1 ? t('ds_one_device') : t('ds_devices_count', { count: result.devices.toLocaleString(lang) }) : '–'} sub={rule.device_class ?? t('deep_scan_all_device_classes')} /></Cell>
-                <Cell>{credentials.find((item) => item.id === rule.credential_id)?.name ?? `#${rule.credential_id}`}</Cell>
+                <Cell>{credentialName(rule)}</Cell>
                 <Cell>{t(profileLabel(rule.scan_profile))}</Cell>
                 <Cell>{rule.enabled ? intervalText(rule.interval_minutes) : <span className="text-text-muted">{t('ds_ru_paused')}</span>}</Cell>
                 <Cell><ResultBadge result={result} unused={t('ds_never')} muted={!rule.enabled} /></Cell>

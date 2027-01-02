@@ -44,6 +44,8 @@ services:
     # Comment out network_mode and cap_add above, then uncomment:
     # ports:
     #   - "8080:8080"
+    #   - "2055:2055/udp"  # only for traffic analysis: NetFlow and IPFIX
+    #   - "6343:6343/udp"  # only for traffic analysis: sFlow
     # and set LANLENS_PORT=8080 above so nginx listens on the same port.
 
     healthcheck:
@@ -54,7 +56,7 @@ services:
       start_period: 20s
 
   lanlens-mcp:
-    image: alexrosbach/lanlens:1.8.0-mcp-dev
+    image: alexrosbach/lanlens:1.8.1-mcp-dev
     profiles: ["mcp"]
     container_name: lanlens-mcp
     restart: unless-stopped

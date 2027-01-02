@@ -7,7 +7,7 @@ import Input from '../components/ui/Input'
 import Modal from '../components/ui/Modal'
 import Spinner from '../components/ui/Spinner'
 import { settingsApi, type AllSettings } from '../api/settings'
-import { idoitApi, type IdoitConfig, type IdoitExportRow, type IdoitSyncLogEntry } from '../api/idoit'
+import { idoitApi, type IdoitConfig, type IdoitExportRow, type IdoitSyncLogEntry, type IdoitSyncPolicy } from '../api/idoit'
 import { debugApi, type DebugLogEntry } from '../api/debug'
 import { scanNodesApi, type ScanNode, type ScanNodeProvisioning } from '../api/scanNodes'
 import { snmpApi, type SnmpCustomQuery, type SnmpCustomQueryCreate, type SnmpCustomResult, type SnmpEndpoint, type SnmpProfile, type SnmpProfileCreate, type SnmpSwitch } from '../api/snmp'
@@ -18,11 +18,20 @@ import ToggleSwitch from '../components/ui/ToggleSwitch'
 import DnsNamesSettingsCard from '../components/settings/DnsNamesSettingsCard'
 import ApiTokensCard from '../components/settings/ApiTokensCard'
 import CertificateCleanup from '../components/settings/CertificateCleanup'
+import IdoitSyncPolicyFields from '../components/settings/IdoitSyncPolicyFields'
 import AccessManagement from '../components/settings/AccessManagement'
+import { SortTh, useSort } from '../components/ui/sorting'
 import { useI18n } from '../i18n'
-import { useUiSettingsStore } from '../store/uiSettingsStore'
+import { featureFlags, OPTIONAL_FEATURES, useUiSettingsStore } from '../store/uiSettingsStore'
 import { formatDateTime } from '../utils/formatters'
 import { dedupePassiveObservations } from '../utils/passiveDiscovery'
+
+function idoitSyncPolicy(config: IdoitConfig): IdoitSyncPolicy {
+  const { idoit_sync_scope, idoit_sync_match = 'all', idoit_sync_conditions = [] } = config
+  return idoit_sync_scope === 'custom'
+    ? { idoit_sync_scope, idoit_sync_match, idoit_sync_conditions: [...idoit_sync_conditions].sort() }
+    : { idoit_sync_scope }
+}
 
 interface IdoitErrorDetails {
   message: string
@@ -419,6 +428,8 @@ function IdoitExportReviewPanel() {
 export default function Settings() {
   const { t, lang, setLang } = useI18n()
   const [settings, setSettings] = useState<AllSettings | null>(null)
+  const debugSort = useSort(), syncLogSort = useSort(), haSort = useSort(), observationSort = useSort(), nodeSort = useSort()
+  const profileSort = useSort(), switchSort = useSort(), querySort = useSort(), resultSort = useSort(), endpointSort = useSort()
   const [saving, setSaving] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [httpsCertificate, setHttpsCertificate] = useState<File | null>(null)
@@ -426,6 +437,10 @@ export default function Settings() {
   const [httpsCaChain, setHttpsCaChain] = useState<File | null>(null)
   const [telegramTokenDirty, setTelegramTokenDirty] = useState(false)
   const [idoitConfig, setIdoitConfig] = useState<IdoitConfig | null>(null)
+  // Sync all runs against saved settings. Never run the old (possibly broader) policy from an edited form.
+  const [savedIdoitPolicy, setSavedIdoitPolicy] = useState('')
+  const policyChanged = idoitConfig !== null && JSON.stringify(idoitSyncPolicy(idoitConfig)) !== savedIdoitPolicy
+  const policyEmpty = idoitConfig?.idoit_sync_scope === 'custom' && !idoitConfig.idoit_sync_conditions?.length
   const [idoitLoadError, setIdoitLoadError] = useState(false)
   const [idoitApiKey, setIdoitApiKey] = useState('')
   const [idoitBasicPassword, setIdoitBasicPassword] = useState('')
@@ -505,6 +520,7 @@ export default function Settings() {
   const setShowServicesNav = useUiSettingsStore((state) => state.setShowServicesNav)
   const setShowApplicationsNav = useUiSettingsStore((state) => state.setShowApplicationsNav)
   const setShowPatchesNav = useUiSettingsStore((state) => state.setShowPatchesNav)
+  const setFeatures = useUiSettingsStore((state) => state.setFeatures)
   const setShowDhcpMonitorNav = useUiSettingsStore((state) => state.setShowDhcpMonitorNav)
   const setShowNetworkTopologyNav = useUiSettingsStore((state) => state.setShowNetworkTopologyNav)
   const setShowPluginApi = useUiSettingsStore((state) => state.setShowPluginApi)
@@ -532,6 +548,7 @@ export default function Settings() {
       setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
       setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
       setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
+      setFeatures(featureFlags(data, data.advanced_view_enabled))
       setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
       setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -706,6 +723,7 @@ export default function Settings() {
     try {
       const data = await idoitApi.getConfig()
       setIdoitConfig(data)
+      setSavedIdoitPolicy(JSON.stringify(idoitSyncPolicy(data)))
       setIdoitApiKey('')
       setIdoitBasicPassword('')
       loadIdoitLogs().catch(() => {})
@@ -1447,6 +1465,7 @@ export default function Settings() {
         setShowServicesNav(data.advanced_view_enabled && data.show_services_nav)
         setShowApplicationsNav(data.advanced_view_enabled && data.show_applications_nav)
       setShowPatchesNav(data.advanced_view_enabled && data.show_patches_nav)
+      setFeatures(featureFlags(data, data.advanced_view_enabled))
         setShowDhcpMonitorNav(data.advanced_view_enabled && data.show_dhcp_monitor_nav)
         setShowNetworkTopologyNav(data.advanced_view_enabled && data.show_network_topology_nav)
         setShowPluginApi(data.advanced_view_enabled && data.show_plugin_api)
@@ -1489,7 +1508,7 @@ export default function Settings() {
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
-        idoit_sync_scope: idoitConfig.idoit_sync_scope,
+        ...idoitSyncPolicy(idoitConfig),
         idoit_create_policy: idoitConfig.idoit_create_policy,
         idoit_overwrite_existing: idoitConfig.idoit_overwrite_existing,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
@@ -1504,6 +1523,7 @@ export default function Settings() {
       }
       const updated = await idoitApi.updateConfig(payload)
       setIdoitConfig(updated)
+      setSavedIdoitPolicy(JSON.stringify(idoitSyncPolicy(updated)))
       setIdoitApiKey('')
       setIdoitBasicPassword('')
       setIdoitTestError(null)
@@ -1531,7 +1551,7 @@ export default function Settings() {
         idoit_basic_username: idoitConfig.idoit_basic_username,
         idoit_default_object_type: idoitConfig.idoit_default_object_type,
         idoit_auto_sync_enabled: idoitConfig.idoit_auto_sync_enabled,
-        idoit_sync_scope: idoitConfig.idoit_sync_scope,
+        ...idoitSyncPolicy(idoitConfig),
         idoit_create_policy: idoitConfig.idoit_create_policy,
         idoit_sync_interval_minutes: idoitConfig.idoit_sync_interval_minutes,
         idoit_offline_retire_days: idoitConfig.idoit_offline_retire_days,
@@ -1682,6 +1702,7 @@ export default function Settings() {
           entra_enabled: current.entra_enabled,
         },
         current.show_patches_nav,
+        featureFlags(current),
       )
       rememberAccess(current)
       setAdvancedViewEnabled(current.advanced_view_enabled)
@@ -1689,6 +1710,7 @@ export default function Settings() {
       setShowServicesNav(current.advanced_view_enabled && current.show_services_nav)
       setShowApplicationsNav(current.advanced_view_enabled && current.show_applications_nav)
       setShowPatchesNav(current.advanced_view_enabled && current.show_patches_nav)
+      setFeatures(featureFlags(current, current.advanced_view_enabled))
       setShowDhcpMonitorNav(current.advanced_view_enabled && current.show_dhcp_monitor_nav)
       setShowNetworkTopologyNav(current.advanced_view_enabled && current.show_network_topology_nav)
       setShowPluginApi(current.advanced_view_enabled && current.show_plugin_api)
@@ -1779,6 +1801,7 @@ export default function Settings() {
             show_services_nav: checked ? current.show_services_nav : false,
             show_applications_nav: checked ? current.show_applications_nav : false,
                 show_patches_nav: checked ? current.show_patches_nav : false,
+                ...featureFlags(current, checked),
             show_vsphere: checked ? current.show_vsphere : false,
             show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
             show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -1977,6 +2000,14 @@ export default function Settings() {
           description: t('show_patches_nav_hint'),
           onChange: (checked: boolean) => setSettings({ ...current, show_patches_nav: checked }),
         },
+        ...OPTIONAL_FEATURES.map((name) => ({
+          key: name,
+          checked: current[name],
+          disabled: !current.advanced_view_enabled,
+          label: t(name),
+          description: t(`${name}_hint`),
+          onChange: (checked: boolean) => setSettings({ ...current, [name]: checked }),
+        })),
         {
           key: 'services',
           checked: current.show_services_nav,
@@ -2183,6 +2214,7 @@ export default function Settings() {
                 show_services_nav: checked ? current.show_services_nav : false,
                 show_applications_nav: checked ? current.show_applications_nav : false,
                 show_patches_nav: checked ? current.show_patches_nav : false,
+                ...featureFlags(current, checked),
                 show_vsphere: checked ? current.show_vsphere : false,
                 show_dhcp_monitor_nav: checked ? current.show_dhcp_monitor_nav : false,
                 show_network_topology_nav: checked ? current.show_network_topology_nav : false,
@@ -2299,15 +2331,15 @@ export default function Settings() {
                 <table className="min-w-full text-left text-xs">
                   <thead className="sticky top-0 bg-surface text-text-subtle">
                     <tr>
-                      <th className="px-3 py-2 font-medium">{t('time')}</th>
-                      <th className="px-3 py-2 font-medium">{t('debug_level')}</th>
-                      <th className="px-3 py-2 font-medium">{t('debug_topic')}</th>
-                      <th className="px-3 py-2 font-medium">{t('col_device')}</th>
-                      <th className="px-3 py-2 font-medium">{t('message')}</th>
+                      <SortTh sort={debugSort} sortKey="created_at" className="px-3 py-2 font-medium">{t('time')}</SortTh>
+                      <SortTh sort={debugSort} sortKey="level" className="px-3 py-2 font-medium">{t('debug_level')}</SortTh>
+                      <SortTh sort={debugSort} sortKey="source" className="px-3 py-2 font-medium">{t('debug_topic')}</SortTh>
+                      <SortTh sort={debugSort} sortKey="device_name" className="px-3 py-2 font-medium">{t('col_device')}</SortTh>
+                      <SortTh sort={debugSort} sortKey="message" className="px-3 py-2 font-medium">{t('message')}</SortTh>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {debugLogs.map((entry) => (
+                    {debugSort.apply(debugLogs).map((entry) => (
                       <tr key={entry.id} className="align-top">
                         <td className="whitespace-nowrap px-3 py-2 text-text-subtle">{formatDateTime(entry.created_at)}</td>
                         <td className="px-3 py-2">
@@ -2693,15 +2725,18 @@ export default function Settings() {
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-border text-text-subtle uppercase tracking-wider">
-                          <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('passive_ha_group')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('passive_ha_active')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('passive_ha_members')}</th>
-                          <th className="py-2 text-left font-medium">{t('last_seen')}</th>
+                          <SortTh sort={haSort} sortKey="protocol" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</SortTh>
+                          <SortTh sort={haSort} sortKey="group" className="py-2 pr-3 text-left font-medium">{t('passive_ha_group')}</SortTh>
+                          <SortTh sort={haSort} sortKey="active" className="py-2 pr-3 text-left font-medium">{t('passive_ha_active')}</SortTh>
+                          <SortTh sort={haSort} sortKey="member_count" className="py-2 pr-3 text-left font-medium">{t('passive_ha_members')}</SortTh>
+                          <SortTh sort={haSort} sortKey="observed_at" className="py-2 text-left font-medium">{t('last_seen')}</SortTh>
                         </tr>
                       </thead>
                       <tbody>
-                        {passiveHaGroups.slice(0, 8).map((row) => (
+                        {haSort.apply(passiveHaGroups.slice(0, 8), {
+                          group: (row) => row.virtual_ip || row.destination_ip || row.group_key,
+                          active: (row) => row.active_device_label || row.members[0]?.source_ip || row.members[0]?.source_mac,
+                        }).map((row) => (
                           <tr key={row.group_key} className="border-b border-border last:border-0">
                             <td className="py-2 pr-3 font-mono text-text-muted">{row.protocol.toUpperCase()}</td>
                             <td className="py-2 pr-3 text-text-subtle">{row.virtual_ip || row.destination_ip || row.group_key}</td>
@@ -2737,15 +2772,17 @@ export default function Settings() {
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-border text-text-subtle uppercase tracking-wider">
-                          <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_source')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_service')}</th>
-                          <th className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_linked_device')}</th>
-                          <th className="py-2 text-left font-medium">{t('last_seen')}</th>
+                          <SortTh sort={observationSort} sortKey="protocol" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_protocol')}</SortTh>
+                          <SortTh sort={observationSort} sortKey="source" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_source')}</SortTh>
+                          <SortTh sort={observationSort} sortKey="service" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_service')}</SortTh>
+                          <SortTh sort={observationSort} sortKey="linked_device_label" className="py-2 pr-3 text-left font-medium">{t('multicast_discovery_linked_device')}</SortTh>
+                          <SortTh sort={observationSort} sortKey="observed_at" className="py-2 text-left font-medium">{t('last_seen')}</SortTh>
                         </tr>
                       </thead>
                       <tbody>
-                        {passiveObservations.slice(0, 12).map((row) => (
+                        {observationSort.apply(passiveObservations.slice(0, 12), {
+                          source: (row) => row.source_ip || row.source_mac, service: (row) => row.service_name || row.service_type || row.summary,
+                        }).map((row) => (
                           <tr key={row.id} className="border-b border-border last:border-0">
                             <td className="py-2 pr-3 font-mono text-text-muted">{row.protocol}</td>
                             <td className="py-2 pr-3 font-mono text-text-subtle">{row.source_ip || row.source_mac || '-'}</td>
@@ -2815,18 +2852,18 @@ export default function Settings() {
               <table className="min-w-full text-left text-xs">
                 <thead className="bg-surface2 text-text-subtle">
                   <tr>
-                    <th className="px-3 py-2 font-medium">{t('name')}</th>
-                    <th className="px-3 py-2 font-medium">{t('location')}</th>
-                    <th className="px-3 py-2 font-medium">{t('segment')}</th>
-                    <th className="px-3 py-2 font-medium">{t('status')}</th>
-                    <th className="px-3 py-2 font-medium">{t('last_seen')}</th>
+                    <SortTh sort={nodeSort} sortKey="name" className="px-3 py-2 font-medium">{t('name')}</SortTh>
+                    <SortTh sort={nodeSort} sortKey="site" className="px-3 py-2 font-medium">{t('location')}</SortTh>
+                    <SortTh sort={nodeSort} sortKey="segment_label" className="px-3 py-2 font-medium">{t('segment')}</SortTh>
+                    <SortTh sort={nodeSort} sortKey="status" className="px-3 py-2 font-medium">{t('status')}</SortTh>
+                    <SortTh sort={nodeSort} sortKey="last_seen" className="px-3 py-2 font-medium">{t('last_seen')}</SortTh>
                     <th className="px-3 py-2 font-medium">{t('actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {scanNodes.length === 0 ? (
                     <tr><td className="px-3 py-3 text-text-subtle" colSpan={6}>{t('scan_node_none')}</td></tr>
-                  ) : scanNodes.map((node) => (
+                  ) : nodeSort.apply(scanNodes).map((node) => (
                     <tr key={node.id}>
                       <td className="px-3 py-2 font-medium text-text-base">{node.name}</td>
                       <td className="px-3 py-2 text-text-muted">{node.site || '—'}</td>
@@ -2924,16 +2961,16 @@ export default function Settings() {
               <table className="min-w-full text-left text-xs">
                 <thead className="bg-surface2 text-text-subtle">
                   <tr>
-                    <th className="px-3 py-2 font-medium">{t('snmp_profile_name')}</th>
-                    <th className="px-3 py-2 font-medium">{t('profile')}</th>
-                    <th className="px-3 py-2 font-medium">{t('port')}</th>
+                    <SortTh sort={profileSort} sortKey="name" className="px-3 py-2 font-medium">{t('snmp_profile_name')}</SortTh>
+                    <SortTh sort={profileSort} sortKey="version" className="px-3 py-2 font-medium">{t('profile')}</SortTh>
+                    <SortTh sort={profileSort} sortKey="port" className="px-3 py-2 font-medium">{t('port')}</SortTh>
                     <th className="px-3 py-2 font-medium">{t('actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {snmpProfiles.length === 0 ? (
                     <tr><td className="px-3 py-3 text-text-subtle" colSpan={4}>{t('snmp_no_profiles')}</td></tr>
-                  ) : snmpProfiles.map((profile) => (
+                  ) : profileSort.apply(snmpProfiles).map((profile) => (
                     <tr key={profile.id}>
                       <td className="px-3 py-2 font-medium text-text-base">{profile.name}</td>
                       <td className="px-3 py-2 text-text-muted">
@@ -2967,21 +3004,21 @@ export default function Settings() {
               <table className="min-w-full text-left text-xs">
                 <thead className="bg-surface2 text-text-subtle">
                   <tr>
-                    <th className="px-3 py-2 font-medium">{t('name')}</th>
-                    <th className="px-3 py-2 font-medium">{t('snmp_host')}</th>
-                    <th className="px-3 py-2 font-medium">{t('snmp_sys_name')}</th>
-                    <th className="px-3 py-2 font-medium">{t('profile')}</th>
-                    <th className="px-3 py-2 font-medium">{t('vendor')}</th>
-                    <th className="px-3 py-2 font-medium">{t('interfaces')}</th>
-                    <th className="px-3 py-2 font-medium">{t('snmp_macs')}</th>
-                    <th className="px-3 py-2 font-medium">{t('last_seen')}</th>
+                    <SortTh sort={switchSort} sortKey="name" className="px-3 py-2 font-medium">{t('name')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="host" className="px-3 py-2 font-medium">{t('snmp_host')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="sys_name" className="px-3 py-2 font-medium">{t('snmp_sys_name')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="profile" className="px-3 py-2 font-medium">{t('profile')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="vendor" className="px-3 py-2 font-medium">{t('vendor')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="interface_count" className="px-3 py-2 font-medium">{t('interfaces')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="mac_count" className="px-3 py-2 font-medium">{t('snmp_macs')}</SortTh>
+                    <SortTh sort={switchSort} sortKey="last_poll_at" className="px-3 py-2 font-medium">{t('last_seen')}</SortTh>
                     <th className="px-3 py-2 font-medium min-w-[15rem]">{t('actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {snmpSwitches.length === 0 ? (
                     <tr><td className="px-3 py-3 text-text-subtle" colSpan={9}>{t('snmp_no_switches')}</td></tr>
-                  ) : snmpSwitches.map((item) => {
+                  ) : switchSort.apply(snmpSwitches, { profile: (item) => snmpProfiles.find((profile) => profile.id === item.profile_id)?.name }).map((item) => {
                     const isEditing = editingSnmpSwitchId === item.id
                     const assignedProfile = snmpProfiles.find((profile) => profile.id === item.profile_id)
                     return (
@@ -3109,17 +3146,17 @@ export default function Settings() {
                 <table className="min-w-full text-left text-xs">
                   <thead className="bg-surface2 text-text-subtle">
                     <tr>
-                      <th className="px-3 py-2 font-medium">{t('name')}</th>
-                      <th className="px-3 py-2 font-medium">{t('snmp_custom_query_tag')}</th>
-                      <th className="px-3 py-2 font-medium">{t('snmp_custom_query_oid')}</th>
-                      <th className="px-3 py-2 font-medium">{t('type')}</th>
+                      <SortTh sort={querySort} sortKey="name" className="px-3 py-2 font-medium">{t('name')}</SortTh>
+                      <SortTh sort={querySort} sortKey="target_tag" className="px-3 py-2 font-medium">{t('snmp_custom_query_tag')}</SortTh>
+                      <SortTh sort={querySort} sortKey="oid" className="px-3 py-2 font-medium">{t('snmp_custom_query_oid')}</SortTh>
+                      <SortTh sort={querySort} sortKey="type" className="px-3 py-2 font-medium">{t('type')}</SortTh>
                       <th className="px-3 py-2 font-medium">{t('actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {snmpCustomQueries.length === 0 ? (
                       <tr><td className="px-3 py-3 text-text-subtle" colSpan={5}>{t('snmp_no_custom_queries')}</td></tr>
-                    ) : snmpCustomQueries.map((query) => (
+                    ) : querySort.apply(snmpCustomQueries, { type: (query) => `${query.query_type} / ${query.value_type}` }).map((query) => (
                       <tr key={query.id}>
                         <td className="px-3 py-2 font-medium text-text-base">{query.name}</td>
                         <td className="px-3 py-2 text-text-muted">{query.target_tag || '*'}</td>
@@ -3137,15 +3174,18 @@ export default function Settings() {
                 <table className="min-w-full text-left text-xs">
                   <thead className="bg-surface2 text-text-subtle">
                     <tr>
-                      <th className="px-3 py-2 font-medium">{t('snmp_custom_query_name')}</th>
-                      <th className="px-3 py-2 font-medium">{t('snmp_switch')}</th>
-                      <th className="px-3 py-2 font-medium">{t('snmp_custom_query_oid')}</th>
-                      <th className="px-3 py-2 font-medium">{t('value')}</th>
-                      <th className="px-3 py-2 font-medium">{t('last_seen')}</th>
+                      <SortTh sort={resultSort} sortKey="query_name" className="px-3 py-2 font-medium">{t('snmp_custom_query_name')}</SortTh>
+                      <SortTh sort={resultSort} sortKey="switch" className="px-3 py-2 font-medium">{t('snmp_switch')}</SortTh>
+                      <SortTh sort={resultSort} sortKey="oid" className="px-3 py-2 font-medium">{t('snmp_custom_query_oid')}</SortTh>
+                      <SortTh sort={resultSort} sortKey="value" className="px-3 py-2 font-medium">{t('value')}</SortTh>
+                      <SortTh sort={resultSort} sortKey="polled_at" className="px-3 py-2 font-medium">{t('last_seen')}</SortTh>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {snmpCustomResults.slice(0, 20).map((row) => (
+                    {resultSort.apply(snmpCustomResults.slice(0, 20), {
+                      switch: (row) => row.switch_name || row.switch_host, oid: (row) => row.oid_suffix ? `${row.oid}.${row.oid_suffix}` : row.oid,
+                      value: (row) => row.status === 'error' ? row.error : row.value,
+                    }).map((row) => (
                       <tr key={row.id}>
                         <td className="px-3 py-2 font-medium text-text-base">{row.query_name}</td>
                         <td className="px-3 py-2 text-text-muted">{row.switch_name || row.switch_host}</td>
@@ -3166,14 +3206,14 @@ export default function Settings() {
               <table className="min-w-full text-left text-xs">
                 <thead className="bg-surface2 text-text-subtle">
                   <tr>
-                    <th className="px-3 py-2 font-medium">{t('col_device')}</th>
-                    <th className="px-3 py-2 font-medium">{t('mac_address')}</th>
-                    <th className="px-3 py-2 font-medium">{t('snmp_switch')}</th>
-                    <th className="px-3 py-2 font-medium">{t('port')}</th>
+                    <SortTh sort={endpointSort} sortKey="device_label" className="px-3 py-2 font-medium">{t('col_device')}</SortTh>
+                    <SortTh sort={endpointSort} sortKey="mac_address" className="px-3 py-2 font-medium">{t('mac_address')}</SortTh>
+                    <SortTh sort={endpointSort} sortKey="switch_name" className="px-3 py-2 font-medium">{t('snmp_switch')}</SortTh>
+                    <SortTh sort={endpointSort} sortKey="port" className="px-3 py-2 font-medium">{t('port')}</SortTh>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {snmpEndpoints.slice(0, 20).map((entry) => (
+                  {endpointSort.apply(snmpEndpoints, { port: (entry) => entry.interface_name || entry.if_index }).slice(0, 20).map((entry) => (
                     <tr key={`${entry.switch_host}-${entry.mac_address}-${entry.vlan || ''}`}>
                       <td className="px-3 py-2 text-text-muted">{entry.device_label || '—'}</td>
                       <td className="px-3 py-2 text-text-muted">{entry.mac_address}</td>
@@ -3738,19 +3778,11 @@ export default function Settings() {
                     />
                     {t('enable_idoit_auto_sync')}
                   </label>
-                  <div className="max-w-md">
-                    <label className="block text-sm text-text-subtle mb-1">{t('idoit_sync_scope')}</label>
-                    <select
-                      className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-base"
-                      value={idoitConfig.idoit_sync_scope || 'all'}
-                      onChange={(e) => setIdoitConfig({ ...idoitConfig, idoit_sync_scope: e.target.value === 'manual' ? 'manual' : e.target.value === 'known_sysid' ? 'known_sysid' : 'all' })}
-                    >
-                      <option value="all">{t('idoit_sync_scope_all')}</option>
-                      <option value="manual">{t('idoit_sync_scope_manual')}</option>
-                      <option value="known_sysid">{t('idoit_sync_scope_known_sysid')}</option>
-                    </select>
-                    <p className="mt-1 text-xs text-text-subtle">{t('idoit_sync_scope_hint')}</p>
-                  </div>
+                  <IdoitSyncPolicyFields
+                    policy={idoitConfig}
+                    disabled={saving || idoitSyncingAll}
+                    onChange={changes => setIdoitConfig({ ...idoitConfig, ...changes })}
+                  />
                   <div className="max-w-md">
                     <label className="block text-sm text-text-subtle mb-1">{t('idoit_create_policy')}</label>
                     <select
@@ -3976,18 +4008,19 @@ export default function Settings() {
                 )}
 
                 <div className="mt-4 flex flex-wrap gap-3">
-                  <Button onClick={saveIdoit} loading={saving}>{t('save_changes')}</Button>
-                  <Button onClick={testIdoitConnection} loading={idoitTesting} variant="outline">{t('test_connection')}</Button>
+                  <Button onClick={saveIdoit} disabled={policyEmpty} loading={saving}>{t('save_changes')}</Button>
+                  <Button onClick={testIdoitConnection} disabled={policyEmpty} loading={idoitTesting} variant="outline">{t('test_connection')}</Button>
                   <Button onClick={testIdoitMapping} loading={idoitTesting} variant="outline">{t('test_mapping')}</Button>
                   <Button onClick={enableIdoitSyncForAllDevices} loading={idoitEnablingAll} variant="outline">
                     {t('idoit_enable_sync_all')}
                   </Button>
-                  <Button onClick={syncAllIdoitDevices} loading={idoitSyncingAll} variant="outline">
+                  <Button onClick={syncAllIdoitDevices} disabled={policyChanged || policyEmpty} loading={idoitSyncingAll} variant="outline">
                     {idoitSyncProgress
                       ? t('idoit_sync_progress', { current: String(idoitSyncProgress.current), total: String(idoitSyncProgress.total) })
                       : t('idoit_sync_all_now')}
                   </Button>
                 </div>
+                {policyChanged && !policyEmpty && <p className="mt-2 text-sm text-text-subtle">{t('idoit_sync_save_first')}</p>}
                 {idoitSyncProgress && (
                   <div className="mt-3 rounded-lg border border-primary/30 bg-primary-dim/30 p-3 text-sm text-text-muted">
                     <div className="flex items-center justify-between gap-3 mb-2">
@@ -4046,15 +4079,15 @@ export default function Settings() {
                       <table className="min-w-full text-left text-xs">
                         <thead className="sticky top-0 bg-surface text-text-subtle">
                           <tr>
-                            <th className="px-3 py-2 font-medium">{t('time')}</th>
-                            <th className="px-3 py-2 font-medium">{t('result')}</th>
-                            <th className="px-3 py-2 font-medium">{t('mode')}</th>
-                            <th className="px-3 py-2 font-medium">{t('col_device')}</th>
-                            <th className="px-3 py-2 font-medium">{t('message')}</th>
+                            <SortTh sort={syncLogSort} sortKey="created_at" className="px-3 py-2 font-medium">{t('time')}</SortTh>
+                            <SortTh sort={syncLogSort} sortKey="result" className="px-3 py-2 font-medium">{t('result')}</SortTh>
+                            <SortTh sort={syncLogSort} sortKey="mode" className="px-3 py-2 font-medium">{t('mode')}</SortTh>
+                            <SortTh sort={syncLogSort} sortKey="device_name" className="px-3 py-2 font-medium">{t('col_device')}</SortTh>
+                            <SortTh sort={syncLogSort} sortKey="message" className="px-3 py-2 font-medium">{t('message')}</SortTh>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
-                          {idoitLogs.map((entry) => (
+                          {syncLogSort.apply(idoitLogs).map((entry) => (
                             <tr key={entry.id} className="align-top">
                               <td className="whitespace-nowrap px-3 py-2 text-text-subtle">{formatDateTime(entry.created_at)}</td>
                               <td className="px-3 py-2">

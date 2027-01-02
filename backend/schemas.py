@@ -165,9 +165,17 @@ class EntraConfigBase(BaseModel):
 
 class EntraConfigUpdate(EntraConfigBase):
     client_secret: Optional[str] = Field(default=None, max_length=1024)
+    draft_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+
+class EntraTestDraft(EntraConfigBase):
+    draft_id: str
+    client_secret_configured: bool
+    last_test: ProviderTestState
 
 
 class EntraConfigResponse(EntraConfigBase):
+    draft: Optional[EntraTestDraft] = None
     client_secret_configured: bool = False
     active: bool = False
     callback_path: str = "/api/auth/entra/callback"
@@ -706,7 +714,11 @@ class DeviceResponse(BaseModel):
     responsible: Optional[str]
     password_location: Optional[str]
     os_info: Optional[str]
+    effective_os_info: Optional[str] = None
+    os_info_source: Optional[Literal["deep_scan", "device", "vmware"]] = None
     kernel_version: Optional[str] = None
+    # An estimate with its probability and evidence; device_class stays the documented value.
+    device_type_estimate: Optional[dict] = None
     inferred_os_family: Optional[str] = None
     os_inference_confidence: Optional[str] = None
     os_inference_reasons: List[str] = Field(default_factory=list)
@@ -1005,6 +1017,10 @@ class UiSettings(BaseModel):
     show_vsphere: Optional[bool] = None
     show_applications_nav: Optional[bool] = None
     show_patches_nav: Optional[bool] = None
+    show_certificates_nav: Optional[bool] = None
+    show_traffic_nav: Optional[bool] = None
+    show_ai_analysis_nav: Optional[bool] = None
+    show_device_type_estimates: Optional[bool] = None
     advanced_view_enabled: bool = False
     show_cmdb_integrations: bool = False
     show_services_nav: bool = False
@@ -1050,6 +1066,10 @@ class AllSettings(BaseModel):
     show_vsphere: bool = False
     show_applications_nav: bool = False
     show_patches_nav: bool = False
+    show_certificates_nav: bool = False
+    show_traffic_nav: bool = False
+    show_ai_analysis_nav: bool = False
+    show_device_type_estimates: bool = False
     dhcp_start: Optional[str] = "192.168.1.1"
     dhcp_end: Optional[str] = "192.168.1.254"
     dhcp_ranges: List[DhcpRange] = Field(default_factory=list)

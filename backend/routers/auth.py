@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..auth.dependencies import SESSION_COOKIE_NAME, get_current_user, optional_session_user
 from ..auth.jwt_handler import decode_token
-from ..auth.password import hash_password, verify_password
+from ..auth.password import PasswordTooLongError, hash_password, verify_password
 from ..auth.session import issue_session, should_use_secure_cookie
 from ..database import get_db
 from ..models import TokenBlacklist, User
@@ -197,7 +197,10 @@ def change_password(
             detail="New password must be at least 8 characters",
         )
 
-    current_user.password_hash = hash_password(request.new_password)
+    try:
+        current_user.password_hash = hash_password(request.new_password)
+    except PasswordTooLongError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     current_user.force_password_change = False
     current_user.updated_at = datetime.utcnow()
     audit(db, "user.password_changed", actor=current_user, target_type="user",
@@ -218,15 +221,25 @@ def _redirect_with(base: str, path: str, **params: str) -> RedirectResponse:
 
 
 @router.get("/entra/start")
-async def entra_start(request: Request, mode: str = "login", db: Session = Depends(get_db)):
+async def entra_start(request: Request, mode: str = "login", draft_id: Optional[str] = None,
+                      db: Session = Depends(get_db)):
+    if draft_id is not None and mode != "test":
+        raise HTTPException(400, "Only test sign-ins can use a draft")
+    draft = None
     config = entra_auth.load_config(db)
     secret = entra_auth.load_client_secret(db)
     actor = None
     if mode == "test":
-        # Admins test a saved configuration before switching sign-in on.
+        # Test either the saved settings or this administrator's pending changes.
         actor = optional_session_user(request, db)
         if not feature_enabled(db, FEATURE_ENTRA) or actor is None or actor.role != ROLE_ADMIN:
             raise HTTPException(404, "Not found")
+        if draft_id is not None:
+            draft = entra_auth.load_draft(db, actor.id, draft_id)
+            if draft is None:
+                root = entra_auth.app_root_from_redirect(config["redirect_uri"])
+                return _redirect_with(root, "/settings", entra_test="failed")
+            config, secret = draft["config"], draft["secret_input"] or secret
         if not (config["tenant_id"] and config["client_id"] and config["redirect_uri"] and secret):
             raise HTTPException(400, "Save tenant, client ID, client secret and redirect URI first")
     elif mode == "login":
@@ -241,14 +254,14 @@ async def entra_start(request: Request, mode: str = "login", db: Session = Depen
     except entra_auth.EntraError as exc:
         logger.warning("Entra ID start failed: %s", exc)
         if mode == "test":
-            entra_auth.store_last_test(db, False, str(exc), entra_auth.config_fingerprint(config, secret))
+            entra_auth.store_last_test(db, False, str(exc), entra_auth.config_fingerprint(config, secret), draft=draft)
             audit(db, "entra.tested", actor=actor, details={"ok": False, "reason": exc.code}, request=request)
             db.commit()
             return _redirect_with(root, "/settings", entra_test="failed")
         return _redirect_with(root, "/login", sso_error=exc.code)
 
     flow, cookie = entra_auth.new_flow(mode, actor.username if actor else None,
-                                       entra_auth.config_fingerprint(config, secret))
+                                       entra_auth.config_fingerprint(config, secret), draft_id=draft_id)
     response = RedirectResponse(entra_auth.authorization_url(metadata, config, flow), status_code=status.HTTP_302_FOUND)
     response.set_cookie(
         entra_auth.STATE_COOKIE, cookie, max_age=entra_auth.STATE_TTL_SECONDS, httponly=True,
@@ -274,11 +287,18 @@ async def entra_callback(
         return _finish(_redirect_with(root, "/login", sso_error=exc.code))
     mode = flow.get("mode")
     test_mode = mode == "test"
+    draft = None
     if test_mode:
         actor = optional_session_user(request, db)
         if actor is None or actor.role != ROLE_ADMIN or actor.username != flow.get("actor") \
                 or not feature_enabled(db, FEATURE_ENTRA):
             return _finish(_redirect_with(root, "/login", sso_error="test_session_lost"))
+        if "draft_id" in flow:
+            draft = entra_auth.load_draft(db, actor.id, flow["draft_id"])
+            if draft is None:
+                return _finish(_redirect_with(root, "/settings", entra_test="failed"))
+            config, secret = draft["config"], draft["secret_input"] or secret
+            root = entra_auth.app_root_from_redirect(config["redirect_uri"])
     elif not entra_auth.entra_sign_in_active(db):
         return _finish(_redirect_with(root, "/login", sso_error="disabled"))
 
@@ -297,7 +317,7 @@ async def entra_callback(
     except entra_auth.EntraError as exc:
         logger.warning("Entra ID sign-in failed (%s): %s", exc.code, exc)
         if test_mode:
-            entra_auth.store_last_test(db, False, str(exc), fingerprint)
+            entra_auth.store_last_test(db, False, str(exc), fingerprint, draft=draft)
             audit(db, "entra.tested", actor=actor, details={"ok": False, "reason": exc.code}, request=request)
             db.commit()
             return _finish(_redirect_with(root, "/settings", entra_test="failed"))
@@ -308,8 +328,12 @@ async def entra_callback(
         return _finish(_redirect_with(root, "/login", sso_error=exc.code))
 
     if test_mode:
-        entra_auth.store_last_test(db, True, f"Signed in as {identity.username}; mapped role: {identity.role}",
-                                   fingerprint, identity.username, identity.role)
+        recorded = entra_auth.store_last_test(
+            db, True, f"Signed in as {identity.username}; mapped role: {identity.role}",
+            fingerprint, identity.username, identity.role, draft=draft,
+        )
+        if not recorded:
+            return _finish(_redirect_with(root, "/settings", entra_test="failed"))
         audit(db, "entra.tested", actor=actor, details={"ok": True, "mapped_role": identity.role,
                                                       "tested_user": identity.username}, request=request)
         db.commit()

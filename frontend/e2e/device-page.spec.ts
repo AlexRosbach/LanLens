@@ -24,7 +24,7 @@ const agent = {
   update: { capable: true, available: true, installed_version: '1.7.0', available_version: '1.8.0', installed_build: 'a', available_build: 'b', status: null, request_id: null },
 }
 
-async function open(page: Page, address = '/devices/1', shown: Record<string, unknown> = device) {
+async function open(page: Page, address = '/devices/1', shown: Record<string, unknown> = device, scanFindings = findings) {
   const writes: { method: string; path: string; body: unknown }[] = []
   await page.route(API, route => {
     const request = route.request(), path = new URL(request.url()).pathname
@@ -33,7 +33,7 @@ async function open(page: Page, address = '/devices/1', shown: Record<string, un
       '/api/auth/me': { username: 'admin', force_password_change: false }, '/api/settings': { advanced_view_enabled: false, show_build_info: false, dhcp_ranges: [] },
       '/api/settings/update/check': { update_available: false }, '/api/devices': { items: [], total: 0 }, '/api/notifications/unread-count': { count: 0 }, '/api/dns-names/config': { dns_names_enabled: false },
       '/api/devices/1': request.method() === 'PUT' ? { ...shown, ...request.postDataJSON() } : shown, '/api/devices/1/deep-scan/config': { device_id: 1, enabled: false, credential_id: null },
-      '/api/devices/1/deep-scan/findings': findings, '/api/devices/1/deep-scan/agent-status': agent,
+      '/api/devices/1/deep-scan/findings': scanFindings, '/api/devices/1/deep-scan/agent-status': agent,
       '/api/devices/1/timeline': [
         { id: 1, device_id: 1, event_type: 'inventory_changed', field_name: 'memory', old_value: '32 GB', new_value: '48 GB', source: 'lanlens_linux_agent', created_at: now },
         { id: 2, device_id: 1, event_type: 'documentation_changed', field_name: 'responsible', old_value: 'Team A', new_value: 'Team B', source: 'manual', created_at: now },
@@ -61,6 +61,38 @@ test('the overview shows hints, system facts and who manages the device', async 
   await expect(patches).toContainText('3.0.1 → 3.0.2')
   await expect(patches).toContainText('and 3 more')
   await expect(patches.getByText('Failed', { exact: true })).toHaveCount(2) // figure and entry
+})
+
+for (const [source, os, label] of [
+  ['vmware', 'Debian GNU/Linux 12', 'VMware'],
+  ['deep_scan', 'Debian GNU/Linux 13 (trixie)', 'Deep Scan'],
+] as const) {
+  test(`the VM overview and header use the OS selected from ${label}`, async ({ page }) => {
+    const [vm] = device.vsphere_inventory
+    const guest = 'Debian GNU/Linux 12 (64-bit)'
+    const shown = {
+      ...device, os_info: source === 'vmware' ? null : device.os_info, effective_os_info: os, os_info_source: source,
+      vsphere_inventory: [{ ...vm, fields: { ...vm.fields, guest_os: guest } }],
+    }
+    const scan = source === 'deep_scan' ? [...findings, finding(4, 'os', 'release', `PRETTY_NAME="${os}"`)] : findings
+    await open(page, '/devices/1', shown, scan)
+    await expect(page.getByText('Installed: 1.7.0, available: 1.8.0.', { exact: true })).toBeVisible()
+    const value = page.getByText('OS / Version', { exact: true }).locator('..').locator('dd')
+    await expect(value).toHaveText(`${os} (${label})`)
+    await expect(page.getByText(`Linux VM · ${os} · 192.0.2.31 · Data center`, { exact: true })).toBeVisible()
+    await expect(page.getByText(/Demo CPU, 8 vCPU/)).toBeVisible()
+    // The edit form must never write an observed OS back to the documentation.
+    await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
+    await expect(page.getByRole('textbox', { name: 'OS / Version', exact: true })).toHaveValue(shown.os_info ?? '')
+  })
+}
+
+test('a rejected OS is not replaced with the kernel from a raw finding', async ({ page }) => {
+  const kernel = finding(4, 'os', 'operating_system', { kernel: '6.8.0' })
+  await open(page, '/devices/1', { ...device, os_info: null, effective_os_info: null, os_info_source: null }, [...findings, kernel])
+  await expect(page.getByText('Installed: 1.7.0, available: 1.8.0.', { exact: true })).toBeVisible()
+  await expect(page.getByText('OS / Version', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('6.8.0', { exact: true })).toHaveCount(1)
 })
 
 test('software can be searched and the history filtered', async ({ page }) => {

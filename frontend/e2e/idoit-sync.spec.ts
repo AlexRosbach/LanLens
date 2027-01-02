@@ -77,7 +77,59 @@ test('i-doit settings keep HTTPS mandatory and make the TLS exception explicit',
   }
 })
 
+test('bulk sync conditions must be nonempty and saved before running', async ({ page }) => {
+  await setup(page, {})
+  let saved: Record<string, unknown> = { ...config }
+  let tested: Record<string, unknown> | undefined
+  await page.route('**/api/idoit/config', route => {
+    if (route.request().method() === 'PUT') saved = { ...saved, ...route.request().postDataJSON() }
+    return route.fulfill({ json: saved })
+  })
+  await page.route('**/api/idoit/test-connection', route => {
+    tested = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true } })
+  })
+
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Settings area: Inventory tools' }).click()
+  await page.getByRole('button', { name: 'Settings section: CMDB' }).click()
+  const integration = page.getByRole('heading', { name: 'i-doit Integration', exact: true }).locator('..')
+  const save = integration.getByRole('button', { name: 'Save Changes', exact: true })
+  const sync = integration.getByRole('button', { name: 'Sync all now', exact: true })
+  const scope = integration.getByRole('combobox', { name: 'Device sync policy' })
+  const match = integration.getByRole('combobox', { name: 'Match conditions' })
+  const sysid = integration.getByRole('checkbox', { name: 'Known i-doit SYSID' })
+  const agent = integration.getByRole('checkbox', { name: 'LanLens agent installed' })
+
+  await expect(scope).toHaveValue('all')
+  await scope.selectOption('custom')
+  await expect(save).toBeDisabled()
+  await expect(sync).toBeDisabled()
+  await expect(integration.getByText('Select at least one condition.')).toBeVisible()
+  await sysid.check()
+  await agent.check()
+  await expect(match).toHaveValue('all')
+  await expect(sync).toBeDisabled()
+  const expected = { idoit_sync_scope: 'custom', idoit_sync_match: 'all', idoit_sync_conditions: ['agent_installed', 'known_sysid'] }
+  await integration.getByRole('button', { name: 'Test connection', exact: true }).click()
+  await expect.poll(() => tested).toMatchObject(expected)
+  await save.click()
+  await expect(sync).toBeEnabled()
+  expect(saved).toMatchObject(expected)
+  await expect(sysid).toBeChecked()
+  await expect(agent).toBeChecked()
+
+  await match.selectOption('any')
+  await integration.getByRole('checkbox', { name: 'Sync enabled on the device' }).check()
+  await sysid.uncheck()
+  await expect(sync).toBeDisabled()
+  await save.click()
+  await expect(sync).toBeEnabled()
+  expect(saved).toMatchObject({ idoit_sync_match: 'any', idoit_sync_conditions: ['agent_installed', 'manual'] })
+})
+
 for (const [name, job, message] of [
+  ['unchanged device', { status: 'completed', result: { status: 'synced', action: 'unchanged', upstream_write_performed: false } }, 'Already up to date. No changes were sent to i-doit.'],
   ['mapping error', { status: 'failed', error: { message: 'Invalid target field' }, result: { status: 'mapping_error' } }, 'Invalid target field'],
   ['legacy completed mapping error', { status: 'completed', result: { status: 'mapping_error', errors: ['Invalid target field'] } }, 'Invalid target field'],
   ['missing match', { status: 'partial', result: { status: 'match_required', skipped: true, skip_reason: 'match_required' } }, 'No matching i-doit object was found. No data was synchronized.'],

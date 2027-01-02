@@ -118,6 +118,27 @@ def test_user_management_is_hidden_until_enabled(env):
     assert client.get("/api/users", headers=as_user("admin")).status_code == 200
 
 
+def test_password_update_endpoints_reject_overlong_utf8_passwords(env):
+    client, sessions = env
+    enable(sessions, "user_management_enabled")
+    admin = as_user("admin")
+    password = "ä" * 37
+    assert client.post("/api/users", headers=admin, json={
+        "username": "toolong", "password": password, "role": "viewer",
+    }).status_code == 400
+    assert client.post("/api/auth/change-password", headers=admin, json={
+        "current_password": "admin-password", "new_password": password,
+    }).status_code == 400
+    with sessions() as db:
+        admin_id = db.query(User).filter_by(username="admin").one().id
+    assert client.post(f"/api/users/{admin_id}/reset-password", headers=admin, json={
+        "new_password": password,
+    }).status_code == 400
+    assert client.post("/api/auth/login", json={
+        "username": "admin", "password": "admin-password",
+    }).status_code == 200
+
+
 def test_admin_manages_users_and_roles_are_enforced(env):
     client, sessions = env
     enable(sessions, "user_management_enabled")
@@ -422,3 +443,153 @@ def test_entra_sign_in_flow(env, signing_key, monkeypatch):
         db.commit()
     assert client.get("/api/auth/entra/start", follow_redirects=False).status_code == 404
     assert client.get("/api/auth/providers").json()["entra"] is False
+
+
+ENTRA_PROVIDER = "/api/auth-providers/entra"
+
+
+@pytest.fixture
+def active_entra(env, signing_key, monkeypatch):
+    client, sessions = env
+    enable(sessions, "entra_enabled")
+    live = {"tenant_id": TENANT, "client_id": CLIENT, "redirect_uri": REDIRECT, "enabled": True,
+            "role_mappings": [], "default_role": "viewer"}
+    with sessions() as db:
+        entra_auth.save_config(db, live, "live-secret")
+        entra_auth.store_last_test(db, True, "Previous test", entra_auth.config_fingerprint(live, "live-secret"))
+        db.add(User(username="operator", password_hash="unused", force_password_change=False, role="operator"))
+        db.commit()
+    client.cookies.set("lanlens_session", create_access_token("admin"))
+    private_key, jwks = signing_key
+    exchanged = {}
+
+    async def metadata(_tenant):
+        return METADATA
+
+    async def keys(_uri, force=False):
+        return jwks
+
+    async def exchange(metadata, cfg, secret, code, verifier):
+        exchanged["secret"] = secret
+        return id_token(private_key, exchanged["nonce"])
+
+    monkeypatch.setattr(entra_auth, "fetch_metadata", metadata)
+    monkeypatch.setattr(entra_auth, "fetch_jwks", keys)
+    monkeypatch.setattr(entra_auth, "exchange_code", exchange)
+
+    def test_draft(draft_id, cancel=False):
+        start = client.get("/api/auth/entra/start", params={"mode": "test", "draft_id": draft_id},
+                           follow_redirects=False)
+        assert start.status_code == 302, start.text
+        query = parse_qs(urlparse(start.headers["location"]).query)
+        exchanged["nonce"] = query["nonce"][0]
+        params = {"error": "access_denied"} if cancel else {"code": "test-code"}
+        params["state"] = query["state"][0]
+        result = client.get("/api/auth/entra/callback", params=params, follow_redirects=False)
+        outcome = "failed" if cancel else "ok"
+        assert result.headers["location"] == f"https://lanlens.example.com/base/settings?entra_test={outcome}"
+        return client.get(ENTRA_PROVIDER)
+
+    return client, sessions, live, test_draft, exchanged
+
+
+def test_entra_mapping_draft_preserves_live_sign_in_until_explicit_save(active_entra):
+    client, sessions, live, test_draft, exchanged = active_entra
+    proposed = {**live, "role_mappings": [{"group": ADMIN_GROUP, "role": "operator"}], "default_role": ""}
+    assert client.put(ENTRA_PROVIDER, json=proposed).status_code == 409
+    draft_id = client.post(ENTRA_PROVIDER + "/draft", json=proposed).json()["draft_id"]
+    request = {**proposed, "draft_id": draft_id}
+    assert client.put(ENTRA_PROVIDER, json=request).status_code == 409
+    config = test_draft(draft_id).json()
+    assert config["active"] and config["role_mappings"] == [] and config["default_role"] == "viewer"
+    draft = config["draft"]
+    assert draft["draft_id"] == draft_id and draft["role_mappings"] == proposed["role_mappings"]
+    assert draft["last_test"]["ok"] and draft["last_test"]["current"]
+    assert draft["last_test"]["mapped_role"] == "operator"
+    assert exchanged["secret"] == "live-secret"
+    with sessions() as db:
+        assert db.query(User).filter_by(username="jane@example.com").first() is None
+
+    for change in ({"default_role": "viewer"}, {"role_mappings": [{"group": ADMIN_GROUP, "role": "admin"}]}):
+        assert client.put(ENTRA_PROVIDER, json={**request, **change}).status_code == 409
+    saved = client.put(ENTRA_PROVIDER, json=request)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["active"] and saved.json()["role_mappings"] == proposed["role_mappings"]
+    assert saved.json()["last_test"]["current"] and not saved.json().get("draft")
+
+
+def test_entra_cancel_retry_secret_rotation_and_discard(active_entra):
+    client, sessions, live, test_draft, exchanged = active_entra
+    proposed = {**live, "default_role": "operator"}
+    path = ENTRA_PROVIDER + "/draft"
+    assert client.post(path, headers=as_user("operator"), json=proposed).status_code == 403
+    created = client.post(path, json={**proposed, "client_secret": "pending-secret"})
+    assert "pending-secret" not in created.text
+    draft_id = created.json()["draft_id"]
+    failed = test_draft(draft_id, cancel=True)
+    assert "pending-secret" not in failed.text and failed.json()["draft"]["last_test"]["ok"] is False
+    assert failed.json()["active"] and failed.json()["default_role"] == "viewer"
+    assert client.put(ENTRA_PROVIDER, json={**proposed, "draft_id": draft_id}).status_code == 409
+    with sessions() as db:
+        assert entra_auth.load_client_secret(db) == "live-secret"
+
+    retry = client.post(path, json={**proposed, "draft_id": draft_id}).json()["draft_id"]
+    result = test_draft(retry)
+    assert "pending-secret" not in result.text and result.json()["draft"]["client_secret_configured"]
+    assert result.json()["draft"]["last_test"]["mapped_role"] == "operator"
+    assert exchanged["secret"] == "pending-secret"
+    saved = client.put(ENTRA_PROVIDER, json={**proposed, "draft_id": retry})
+    assert saved.status_code == 200 and "pending-secret" not in saved.text
+    with sessions() as db:
+        assert entra_auth.load_client_secret(db) == "pending-secret"
+        assert all("pending-secret" not in (row.details_json or "") for row in db.query(AuthAuditEvent))
+
+    discard = client.post(path, json=live).json()["draft_id"]
+    assert client.delete(f"{path}/{discard}", headers=as_user("operator")).status_code == 403
+    assert client.delete(f"{path}/{discard}").status_code == 200
+    assert client.put(ENTRA_PROVIDER, json={**live, "draft_id": discard}).status_code == 409
+    current = client.get(ENTRA_PROVIDER).json()
+    assert not current.get("draft") and current["active"] and current["default_role"] == "operator"
+
+
+def test_entra_draft_is_bound_to_admin_and_invalid_after_replacement_or_expiry(active_entra, monkeypatch):
+    client, sessions, live, _, _ = active_entra
+    path = ENTRA_PROVIDER + "/draft"
+    proposal = {**live, "default_role": "operator"}
+    first = client.post(path, json=proposal).json()["draft_id"]
+    # A draft can never be selected for a real login.
+    assert client.get("/api/auth/entra/start", params={"draft_id": first}, follow_redirects=False).status_code == 400
+    with sessions() as db:
+        db.add(User(username="second", password_hash="unused", force_password_change=False, role="admin"))
+        db.commit()
+    assert not client.get(ENTRA_PROVIDER, headers=as_user("second")).json().get("draft")
+    assert client.put(ENTRA_PROVIDER, headers=as_user("second"), json={**proposal, "draft_id": first}).status_code == 409
+
+    start = client.get("/api/auth/entra/start", params={"mode": "test", "draft_id": first}, follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    second = client.post(path, json=proposal).json()["draft_id"]
+    response = client.get("/api/auth/entra/callback", params={"code": "old", "state": state}, follow_redirects=False)
+    assert response.headers["location"].endswith("/settings?entra_test=failed")
+    draft = client.get(ENTRA_PROVIDER).json()["draft"]
+    assert draft["draft_id"] == second and draft["last_test"]["ok"] is None
+    with sessions() as db:
+        entra_auth.save_config(db, {**live, "default_role": "admin"}, None)
+        db.commit()
+    assert not client.get(ENTRA_PROVIDER).json().get("draft")
+    assert client.post(path, json={**proposal, "draft_id": second}).status_code == 409
+
+    monkeypatch.setattr(entra_auth, "DRAFT_TTL_SECONDS", -1)
+    expired = client.post(path, json=proposal).json()["draft_id"]
+    assert client.put(ENTRA_PROVIDER, json={**proposal, "draft_id": expired}).status_code == 409
+    assert not client.get(ENTRA_PROVIDER).json().get("draft")
+
+
+def test_entra_initial_draft_allows_enabling_after_test(active_entra):
+    client, _, live, test_draft, _ = active_entra
+    off = {**live, "enabled": False}
+    assert client.put(ENTRA_PROVIDER, json=off).status_code == 200
+    updated = {**off, "default_role": "operator"}
+    draft_id = client.post(ENTRA_PROVIDER + "/draft", json=updated).json()["draft_id"]
+    result = test_draft(draft_id).json()
+    assert not result["active"] and result["draft"]["last_test"]["ok"]
+    assert client.put(ENTRA_PROVIDER, json={**updated, "draft_id": draft_id, "enabled": True}).json()["active"]

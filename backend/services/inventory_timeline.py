@@ -3,6 +3,7 @@ import json
 from datetime import datetime
 from sqlalchemy import case, func
 from ..models import Credential, DeepScanFinding, DeepScanRun, DeviceChangeEvent
+from .certificates import CERTIFICATE_FINDING_TYPE, certificate_entries, describe_changes
 from .patch_history import PATCH_FINDING_KEY, PATCH_FINDING_TYPE, patch_entries, summarize_patch_history
 from .text_repair import repair_value
 
@@ -79,6 +80,8 @@ def _summary(kind, key, value):
         return None
     if kind == PATCH_FINDING_TYPE:
         return _patch_summary(value)
+    if kind == CERTIFICATE_FINDING_TYPE:
+        return f"{len(certificate_entries(value))} certificates"
     # Show small, explicitly known inventory fields, not arbitrary raw command
     # output, credentials, licensing data, paths, or full audit payloads.
     safe_scalar = {"vendor", "model", "cpu", "memory", "release", "kernel", "operating_system"}
@@ -156,6 +159,8 @@ def record_inventory_changes(db, run, transport, event_source):
                     f"{str(entry.get('installed_at') or '')[:10]} {entry.get('title')}" for entry in new_entries[:10]), 900)
                 if len(new_entries) > 10:
                     message += f" (+{len(new_entries) - 10} more)"
+        if finding.finding_type == CERTIFICATE_FINDING_TYPE and (details := describe_changes(before, after)):
+            message += "; " + _short(details, 900)
         db.add(DeviceChangeEvent(device_id=run.device_id, event_type="inventory_finding_changed",
             field_name=field[:128], old_value=old_value, new_value=new_value, source=event_source,
             message=message, created_at=datetime.utcnow()))

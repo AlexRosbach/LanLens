@@ -124,3 +124,41 @@ export function sanitizeNetworkChange(value: unknown): JsonObject {
 export function sanitizeSegment(value: unknown): JsonObject {
   return pick(object(value), ['id', 'name', 'color', 'ip_start', 'ip_end', 'created_at']);
 }
+
+/** Keep the total and the allow-listed fields of each row. */
+function page(value: unknown, row: (item: JsonObject) => JsonObject): JsonObject {
+  const source = object(value);
+  return {total: source.total, items: (Array.isArray(source.items) ? source.items : []).map((item) => row(object(item)))};
+}
+
+export function sanitizeCertificates(value: unknown): JsonObject {
+  return page(value, (item) => pick(item, [
+    'common_name', 'issuer', 'serial', 'thumbprint', 'sha256', 'sans', 'purposes', 'not_before', 'not_after', 'days_left', 'status',
+    'is_ca', 'self_signed', 'key_algorithm', 'key_size', 'curve', 'signature_algorithm', 'device_id', 'device_name', 'ip_address',
+    'segment_name', 'sources', 'stores', 'endpoints', 'observed_at',
+  ]));
+}
+
+export function sanitizeCryptoInventory(value: unknown): JsonObject {
+  const result = page(value, (item) => ({
+    ...pick(item, ['kind', 'name', 'issues', 'quantum_safe', 'device_count', 'occurrences']),
+    devices: (Array.isArray(item.devices) ? item.devices : []).map((device) => pick(object(device), ['id', 'name'])),
+  }));
+  return {...result, summary: object(value).summary};
+}
+
+export function sanitizeDeviceTypes(value: unknown): JsonObject {
+  return page(value, (item) => pick(item, [
+    'device_id', 'name', 'ip_address', 'vendor', 'device_class', 'predicted_class', 'confidence', 'review_status',
+    'alternatives', 'evidence', 'provider', 'model_version', 'evaluated_at',
+  ]));
+}
+
+export function sanitizeTraffic(value: unknown): JsonObject {
+  const host = (side: unknown) => pick(object(side), ['name', 'address', 'device_id', 'device_class', 'segment_name', 'internet']);
+  const result = page(value, (item) => ({
+    ...pick(item, ['protocol', 'port', 'service', 'bytes', 'packets', 'first_seen', 'last_seen', 'is_new']),
+    client: host(item.client), server: host(item.server),
+  }));
+  return {...result, summary: object(value).summary};
+}

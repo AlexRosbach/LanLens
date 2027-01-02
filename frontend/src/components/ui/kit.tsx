@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode, t
 import { Link } from 'react-router-dom'
 import { useI18n } from '../../i18n'
 import Button from './Button'
+import { ariaSort, SortButton, type Sort } from './sorting'
 
 /** Building blocks shared by the Deep Scan, patch and device pages. */
 
@@ -70,11 +71,12 @@ export function LoadError({ onRetry }: { onRetry: () => void }) {
 
 // ── Tables ────────────────────────────────────────────────────────────────────
 
-export interface Column { label: string; align?: 'left' | 'right' | 'center'; hidden?: boolean; className?: string }
+/** With `sortKey` and the table's `sort` the header sorts by this column. */
+export interface Column { label: string; align?: 'left' | 'right' | 'center'; hidden?: boolean; className?: string; sortKey?: string }
 const isColumn = (value: unknown): value is Column => typeof value === 'object' && value !== null && 'label' in value
 const ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' }
 
-export function Table({ columns, children, testId, minWidth = 760 }: { columns: (Column | ReactNode)[]; children: ReactNode; testId?: string; minWidth?: number }) {
+export function Table({ columns, children, testId, minWidth = 760, sort }: { columns: (Column | ReactNode)[]; children: ReactNode; testId?: string; minWidth?: number; sort?: Sort }) {
   return (
     <div className="relative overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="w-full text-sm" style={{ minWidth }} data-testid={testId}>
@@ -82,7 +84,8 @@ export function Table({ columns, children, testId, minWidth = 760 }: { columns: 
           <tr className="border-b border-border text-[13px] text-text-muted">
             {columns.map((column, index) => {
               if (!isColumn(column)) return <th key={index} scope="col" className="w-10 px-4 py-3">{column}</th>
-              return <th key={index} scope="col" className={`px-4 py-3 font-medium ${ALIGN[column.align ?? 'left']} ${column.className ?? ''}`}>{column.hidden ? <span className="sr-only">{column.label}</span> : column.label}</th>
+              return <th key={index} scope="col" aria-sort={ariaSort(sort, column.sortKey)} className={`px-4 py-3 font-medium ${ALIGN[column.align ?? 'left']} ${column.className ?? ''}`}>{column.hidden ? <span className="sr-only">{column.label}</span>
+                : sort && column.sortKey ? <SortButton sort={sort} sortKey={column.sortKey}>{column.label}</SortButton> : column.label}</th>
             })}
           </tr>
         </thead>

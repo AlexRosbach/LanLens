@@ -1,7 +1,7 @@
 {
   "name": "lanlens",
   "private": true,
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,28 +10,28 @@
     "lint": "eslint . --ext ts,tsx"
   },
   "dependencies": {
-    "axios": "^1.22.0",
-    "date-fns": "^3.6.0",
+    "axios": "^1.23.0",
+    "date-fns": "^4.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hot-toast": "^2.6.1",
-    "react-router-dom": "^7.18.7",
-    "zustand": "^5.1.0"
+    "react-router-dom": "^7.18.8",
+    "zustand": "^5.1.1"
   },
   "overrides": {
     "form-data": "4.0.6",
     "postcss-selector-parser": "7.1.6"
   },
   "devDependencies": {
-    "@playwright/test": "^1.62.0",
+    "@playwright/test": "^1.66.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.7.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "@tailwindcss/postcss": "^4.3.5"
   }
 }

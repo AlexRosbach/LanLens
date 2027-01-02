@@ -17,6 +17,7 @@ from ..models import User, VsphereConnection, VsphereInventoryObject
 from ..services.vsphere_debug import log_vsphere
 from ..services.crypto import encrypt_secret, decrypt_secret
 from ..services.settings_helpers import is_advanced_view_enabled
+from ..services.sorting import DIRECTION_PATTERN, sort_pattern, sort_rows
 from ..services.vsphere import VsphereClient, VsphereError, validate_endpoint, reconcile_inventory, VISIBLE_FIELDS, dump_visible_fields, visible_fields, attribute_mappings, device_field_mappings, DEVICE_ATTRIBUTE_TARGETS, valid_mapping_source
 
 router = APIRouter(prefix="/api/vsphere", tags=["vsphere"])
@@ -418,10 +419,42 @@ def _matches(item, term, cluster_id):
         item.name, *(metadata.get("ips") or []), *(metadata.get("macs") or [])))
 
 
+_TOPOLOGY_COLUMNS = {"host_id": "host", "cluster_id": "cluster", "datacenter_id": "datacenter"}
+_INVENTORY_COLUMNS = ("name", "match_status", *_TOPOLOGY_COLUMNS, "power_state", "ips", "equipment", "guest_os", "macs", "tags",
+                      "disks", "instance_uuid", "bios_uuid", "hardware")
+
+
+def _inventory_column(sort, names):
+    """The value a column of the inventory list shows, from the stored object."""
+    def value(item):
+        if sort in ("name", "match_status"):
+            return getattr(item, sort)
+        metadata = json.loads(item.metadata_json)
+        if sort.startswith("attribute:"):
+            attribute = (metadata.get("attributes") or {}).get(sort.removeprefix("attribute:"))
+            return None if attribute is None else str(attribute)
+        if sort == "equipment":
+            size = metadata.get("cpu_count") or 0, metadata.get("memory_size_mib") or 0
+            return size if any(size) else None
+        found = metadata.get(sort)
+        if sort in _TOPOLOGY_COLUMNS:
+            return names.get((_TOPOLOGY_COLUMNS[sort], found), found)
+        if sort == "disks":
+            return sum(disk.get("capacity_bytes") or 0 for disk in found) if found else None
+        if sort == "tags":
+            return [f"{tag.get('category')}: {tag.get('name')}" for tag in found or []]
+        if sort == "hardware":
+            return " ".join(str(part) for part in ((found or {}).get("vendor"), (found or {}).get("model")) if part)
+        return found
+    return value
+
+
 @router.get("/inventory")
 def inventory(kind: str = Query("vm", pattern="^(host|vm|cluster|datacenter|network)$"), offset: int = Query(0, ge=0),
               limit: int = Query(25, ge=1, le=100), search: str = Query("", max_length=200),
               match_status: str = Query("", max_length=32), cluster_id: str = Query("", max_length=128),
+              sort: str = Query("", max_length=200, pattern=sort_pattern(*_INVENTORY_COLUMNS, "attribute:.+")),
+              direction: str = Query("asc", pattern=DIRECTION_PATTERN),
               db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     """One page of the discovered objects; the counters ignore the filters."""
     _require_advanced(db)
@@ -436,9 +469,14 @@ def inventory(kind: str = Query("vm", pattern="^(host|vm|cluster|datacenter|netw
         q = q.filter(VsphereInventoryObject.match_status == match_status)
     q = q.order_by(VsphereInventoryObject.name, VsphereInventoryObject.id)
     term = search.strip().casefold()
-    if term or cluster_id:
-        # Addresses and topology live in the stored JSON document.
+    if term or cluster_id or sort:
+        # Addresses, topology and most columns live in the stored JSON document.
         found = [item for item in q if _matches(item, term, cluster_id)]
+        if sort:
+            names = {(item_kind, external_id): name for item_kind, external_id, name in objects.with_entities(
+                VsphereInventoryObject.kind, VsphereInventoryObject.external_id, VsphereInventoryObject.name)
+                .filter(VsphereInventoryObject.kind.in_(_TOPOLOGY_COLUMNS.values()))} if sort in _TOPOLOGY_COLUMNS else {}
+            found = sort_rows(found, sort, direction, {sort: _inventory_column(sort, names)})
         total, page = len(found), found[offset:offset + limit]
     else:
         total, page = q.count(), q.offset(offset).limit(limit)

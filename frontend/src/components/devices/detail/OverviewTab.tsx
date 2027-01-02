@@ -6,6 +6,7 @@ import { useUiSettingsStore } from '../../../store/uiSettingsStore'
 import { hostProcessor, systemName, vmwareHardware } from '../../../utils/vmwareHardware'
 import { formatDayTime, formatMac, formatRelativeTime } from '../../../utils/formatters'
 import { extractCompact } from '../../deep-scan/FindingsGrid'
+import EstimateDetails, { EstimateDecision } from '../../insights/EstimateDetails'
 import Badge from '../../ui/Badge'
 import { buttonLink, Facts, Heading, Icon, Panel } from '../../ui/kit'
 import ConnectButtons from '../ConnectButtons'
@@ -43,7 +44,7 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
   if (patchHistories(scan.findings)[0]?.history.reboot_required) notices.push({ key: 'reboot', level: 'warning', title: t('dv_note_reboot'), hint: t('dv_note_reboot_hint'), action: t('dv_note_reboot_open'), tab: 'patches' })
   if (update) notices.push({ key: 'update', level: 'warning', title: t('dv_note_update'), hint: t('dv_note_update_hint', { installed: update.installed_version ?? '–', available: update.available_version ?? '–' }), action: t('dv_note_update_open'), tab: 'sources' })
 
-  // VMware first, then whatever an agent or scan reported; nothing is guessed.
+  // For hardware, VMware first, then whatever an agent or scan reported.
   const observed = scan.preferredHardware[0]
   const hardware = observed?.fields ?? {}
   const facts = vmwareHardware(hardware)
@@ -57,8 +58,16 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
   const size = (bytes: number) => `${(bytes / 1024 ** 3).toLocaleString(lang, { maximumFractionDigits: 1 })} GB`
   const disks = Array.isArray(hardware.disks) ? hardware.disks as { capacity_bytes: number }[] : []
   const total = disks.reduce((sum, disk) => sum + disk.capacity_bytes, 0)
+  // A null effective OS is authoritative. Only older servers need the legacy fallback.
+  const os = 'effective_os_info' in device
+    ? device.effective_os_info
+    : device.os_info || finding('release', 'operating_system') || facts.os_version
+  const osSource = device.os_info_source && {
+    vmware: 'VMware', deep_scan: t('deep_scan'), device: t('col_device'),
+  }[device.os_info_source]
   const system = ([
-    [t('os_info'), device.os_info || finding('release', 'operating_system') || facts.os_version], [t('kernel_version'), device.kernel_version],
+    [t('os_info'), os && osSource ? <><span>{os}</span> <span className="text-xs text-text-muted">({osSource})</span></> : os],
+    [t('kernel_version'), device.kernel_version],
     [t('vh_system'), host ? systemName(facts) : null], [t('vh_serial'), host ? facts.serial : null],
     [t('dv_processor'), [host && facts.cpu_model ? hostProcessor(facts) : finding('processor', 'cpu'), host ? cores !== null && t('vh_cores', { count: cores }) : vcpu].filter(Boolean).join(', ')],
     [t('dv_memory'), typeof hardware.memory_size_mib === 'number' ? size(hardware.memory_size_mib * 1024 ** 2) : finding('physical_memory', 'memory')],
@@ -66,7 +75,7 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
     [t('finding_uptime'), finding('uptime')],
     [t('hostname'), device.hostname], [t('mac_address'), formatMac(device.mac_address, t('ip_only_host'))],
     [t('vendor'), device.vendor], [t('manufacturer_detected'), device.vendor_override ? device.vendor_detected : null], [t('first_seen'), formatDayTime(device.first_seen, lang)],
-  ] as [string, string | null | undefined][]).filter((item): item is [string, string] => Boolean(item[1]))
+  ] satisfies [string, ReactNode][]).filter(([, value]) => Boolean(value))
   const documentation = ([
     [t('purpose'), device.purpose], [t('responsible'), device.responsible], [t('location'), device.location], [t('asset_tag'), device.asset_tag], [t('cmdb_id'), device.cmdb_id],
     [t('password_location'), device.password_location], [t('description'), device.description], [t('notes'), device.notes],
@@ -98,6 +107,14 @@ export default function OverviewTab({ device, scan, onDevice, onEdit }: { device
           </section>
         )}
         <Panel><Heading title={t('dv_system')} /><Facts items={system} /></Panel>
+        {device.device_type_estimate && (
+          <Panel className="space-y-4" id="device-type-estimate">
+            <Heading title={`${t('dt_estimate')}: ${device.device_type_estimate.predicted_class}`} hint={`${t('dt_documented_type')}: ${device.device_class}`}
+              action={<Badge variant={device.device_type_estimate.review_status === 'pending' ? 'warning' : 'muted'}>{t(`dt_${device.device_type_estimate.review_status}`)}</Badge>} />
+            <EstimateDetails estimate={device.device_type_estimate} />
+            {device.device_type_estimate.review_status === 'pending' && <EstimateDecision deviceId={device.id} estimate={device.device_type_estimate} onDone={() => devicesApi.get(device.id).then(onDevice).catch(() => {})} />}
+          </Panel>
+        )}
         {device.inferred_os_family && (
           <div className="rounded-xl border border-border bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">

@@ -15,6 +15,10 @@ import Settings from './pages/Settings'
 import Services from './pages/Services'
 import Applications from './pages/Applications'
 import Patches from './pages/Patches'
+import AiAnalysis from './pages/AiAnalysis'
+import Certificates from './pages/Certificates'
+import DeviceTypes from './pages/DeviceTypes'
+import Traffic from './pages/Traffic'
 import DhcpMonitor from './pages/DhcpMonitor'
 import CustomDashboards from './pages/CustomDashboards'
 import { useAuthStore } from './store/authStore'
@@ -112,6 +116,10 @@ export default function App() {
               <Route path="services" element={<Services />} />
               <Route path="applications" element={<Applications />} />
               <Route path="patches" element={<Patches />} />
+              <Route path="certificates" element={<Certificates />} />
+              <Route path="traffic" element={<Traffic />} />
+              <Route path="ai-analysis" element={<AiAnalysis />} />
+              <Route path="device-types" element={<DeviceTypes />} />
               <Route path="dhcp-monitor" element={<DhcpMonitor />} />
               <Route path="settings" element={<AdminRoute><Settings /></AdminRoute>} />
               <Route path="deep-scan-settings" element={<AdminRoute><DeepScanSettings /></AdminRoute>} />

@@ -1,6 +1,14 @@
 import apiClient from './client'
 
-export interface IdoitConfig {
+export type IdoitSyncCondition = 'manual' | 'known_sysid' | 'agent_installed'
+
+export interface IdoitSyncPolicy {
+  idoit_sync_scope: 'all' | 'manual' | 'known_sysid' | 'custom'
+  idoit_sync_conditions?: IdoitSyncCondition[]
+  idoit_sync_match?: 'all' | 'any'
+}
+
+export interface IdoitConfig extends IdoitSyncPolicy {
   idoit_enabled: boolean
   idoit_base_url: string
   idoit_jsonrpc_path: string
@@ -12,7 +20,6 @@ export interface IdoitConfig {
   idoit_verify_tls: boolean
   idoit_default_object_type: string
   idoit_auto_sync_enabled: boolean
-  idoit_sync_scope: 'all' | 'manual' | 'known_sysid'
   idoit_create_policy: 'match_only' | 'create_missing'
   idoit_overwrite_existing: boolean
   idoit_sync_interval_minutes: number
@@ -30,7 +37,7 @@ export interface IdoitConfig {
   }
 }
 
-export interface IdoitConfigUpdate {
+export interface IdoitConfigUpdate extends IdoitSyncPolicy {
   idoit_enabled: boolean
   idoit_base_url: string
   idoit_jsonrpc_path: string
@@ -42,7 +49,6 @@ export interface IdoitConfigUpdate {
   idoit_verify_tls: boolean
   idoit_default_object_type: string
   idoit_auto_sync_enabled: boolean
-  idoit_sync_scope: 'all' | 'manual' | 'known_sysid'
   idoit_create_policy: 'match_only' | 'create_missing'
   idoit_overwrite_existing: boolean
   idoit_sync_interval_minutes: number
@@ -71,6 +77,7 @@ export interface IdoitBulkSyncResult {
 export interface IdoitDeviceSyncResult {
   device_id?: number
   status: string
+  action?: string
   upstream_write_performed?: boolean
   skipped?: boolean
   skip_reason?: string

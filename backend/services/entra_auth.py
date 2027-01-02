@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 from urllib.parse import urlencode, urlparse
 
@@ -38,6 +38,8 @@ CALLBACK_PATH = "/api/auth/entra/callback"
 AUTHORITY_HOST = "https://login.microsoftonline.com"
 STATE_COOKIE = "lanlens_oidc"
 STATE_TTL_SECONDS = 600
+DRAFT_TTL_SECONDS = 15 * 60
+DRAFT_PREFIX = "entra_test_draft_"
 METADATA_TTL_SECONDS = 3600
 MULTI_TENANT_ALIASES = {"common", "organizations", "consumers"}
 GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -179,12 +181,65 @@ def load_last_test(db: Session) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _live_revision(db: Session) -> str:
+    config = load_config(db)
+    return f"{int(config['enabled'])}:{config_fingerprint(config, load_client_secret(db))}"
+
+
+def create_draft(db: Session, actor_id: int, config: dict, secret_input: Optional[str]) -> str:
+    """One encrypted, time-limited proposal per admin. Never used for ordinary sign-ins."""
+    db.query(Setting).filter(
+        Setting.key.startswith(DRAFT_PREFIX, autoescape=True),
+        Setting.updated_at < datetime.utcnow() - timedelta(seconds=DRAFT_TTL_SECONDS),
+    ).delete(synchronize_session=False)
+    draft = {
+        "draft_id": secrets.token_urlsafe(24), "actor_id": actor_id, "live": _live_revision(db),
+        "config": config, "secret_input": secret_input, "expires": time.time() + DRAFT_TTL_SECONDS,
+    }
+    _store(db, DRAFT_PREFIX + str(actor_id), encrypt_secret(json.dumps(draft)))
+    return draft["draft_id"]
+
+
+def load_draft(db: Session, actor_id: int, draft_id: Optional[str] = None) -> Optional[dict]:
+    ciphertext = _setting(db, DRAFT_PREFIX + str(actor_id))
+    if not ciphertext:
+        return None
+    try:
+        draft = json.loads(decrypt_secret(ciphertext))
+    except ValueError:
+        return None
+    if (draft["actor_id"] != actor_id or draft["expires"] <= time.time()
+            or (draft_id is not None and draft["draft_id"] != draft_id)
+            or draft["live"] != _live_revision(db)):
+        return None
+    # Compare against this snapshot before storing a callback from another tab.
+    return {**draft, "_snapshot": ciphertext}
+
+
+def discard_draft(db: Session, actor_id: int) -> None:
+    db.query(Setting).filter(Setting.key == DRAFT_PREFIX + str(actor_id)).delete()
+
+
 def store_last_test(db: Session, ok: bool, message: str, fingerprint: str,
-                    tested_user: Optional[str] = None, mapped_role: Optional[str] = None) -> None:
-    _store(db, LAST_TEST_KEY, json.dumps({
+                    tested_user: Optional[str] = None, mapped_role: Optional[str] = None,
+                    *, draft: Optional[dict] = None) -> bool:
+    result = {
         "ok": ok, "message": message, "tested_user": tested_user, "mapped_role": mapped_role,
         "tested_at": datetime.utcnow().isoformat() + "Z", "fingerprint": fingerprint,
-    }))
+    }
+    if draft is None:
+        _store(db, LAST_TEST_KEY, json.dumps(result))
+        return True
+    updated = {**draft, "last_test": result, "expires": time.time() + DRAFT_TTL_SECONDS}
+    snapshot = updated.pop("_snapshot")
+    changed = db.query(Setting).filter(
+        Setting.key == DRAFT_PREFIX + str(draft["actor_id"]), Setting.value == snapshot,
+    ).update({"value": encrypt_secret(json.dumps(updated))}, synchronize_session=False)
+    return bool(changed)
+
+
+def promote_draft_test(db: Session, draft: dict) -> None:
+    _store(db, LAST_TEST_KEY, json.dumps(draft.get("last_test") or {}))
 
 
 def entra_sign_in_active(db: Session) -> bool:
@@ -202,7 +257,7 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def new_flow(mode: str, actor: Optional[str], fingerprint: str) -> tuple[dict[str, Any], str]:
+def new_flow(mode: str, actor: Optional[str], fingerprint: str, draft_id: Optional[str] = None) -> tuple[dict[str, Any], str]:
     """Return (flow state, signed cookie value)."""
     flow = {
         "state": secrets.token_urlsafe(32),
@@ -214,6 +269,8 @@ def new_flow(mode: str, actor: Optional[str], fingerprint: str) -> tuple[dict[st
         "exp": int(time.time()) + STATE_TTL_SECONDS,
         "typ": "entra_flow",
     }
+    if draft_id is not None:
+        flow["draft_id"] = draft_id
     return flow, jwt.encode(flow, settings.secret_key, algorithm="HS256")
 
 

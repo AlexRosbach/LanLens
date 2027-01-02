@@ -22,6 +22,7 @@ from .mac_vendor import normalize_mac
 from .notification import request_json_via_validated_url, request_text_via_validated_url
 from .scanner import _matching_ignore_rules
 from .hardware_inventory import hardware_summary
+from .operating_system import vmware_os_title
 from .hostname_authority import apply_hostname
 from .vsphere_hardware import (
     HOST_DISK_PROPERTIES, HOST_PROPERTIES, VM_PROPERTIES, guest_os_name, hardware_changes, host_disks, host_hardware,
@@ -192,6 +193,20 @@ def _resource_id(value):
 
 def _text(value, maximum=255):
     return value.strip()[:maximum] if isinstance(value, str) else ""
+
+
+def _guest_os_fields(facts, configured=None, identity=None):
+    """Keep configured names for display, but never present them as guest evidence."""
+    reported = _text(facts.get("guest.guestFullName"))
+    if not vmware_os_title(reported) and isinstance(identity, dict):
+        full = identity.get("full_name")
+        if isinstance(full, dict):
+            full = full.get("default_message") or full.get("localized")
+        if vmware_os_title(full):
+            reported = _text(full)
+    if reported:
+        return {"guest_os": reported, "guest_os_source": "guest"}
+    return {"guest_os": guest_os_name(facts) or _text(configured), "guest_os_source": "configured"}
 
 
 def _mac(value):
@@ -661,7 +676,7 @@ class VsphereClient:
                 "vcenter_uuid": self.vcenter_uuid, "endpoint_uuid": scope, "endpoint_type": self.api_type,
                 "host_id": host_id, "cluster_id": host.get("cluster_id"), "datacenter_id": host.get("datacenter_id"),
                 "power_state": {"poweredOn": "POWERED_ON", "poweredOff": "POWERED_OFF", "suspended": "SUSPENDED"}.get(value.get("runtime.powerState"), "UNKNOWN"),
-                "guest_os": guest_os_name(vm_facts.get(identifier, {})) or _text(value.get("config.guestFullName")),
+                **_guest_os_fields(vm_facts.get(identifier, {}), value.get("config.guestFullName")),
                 "hardware": vm_hardware({}, devices, {**vm_facts.get(identifier, {}), "config.hardware.numCPU": number("config.hardware.numCPU")}, {}), "macs": macs, "ips": sorted(ips, key=lambda val: (":" in val, val)),
                 "cpu_count": number("config.hardware.numCPU"), "memory_size_mib": number("config.hardware.memoryMB"),
                 "disks": disk_inventory({}, {"hardware": {"device": devices}}) if "disks" in self.fields else [],
@@ -1254,6 +1269,16 @@ class VsphereClient:
                             warnings.append("Disk UUID metadata unavailable: " + vid)
                     disks = disk_inventory(detail.get("disks"), vi_config)
                 facts = vm_facts.get(vid, {})
+                guest_identity = None
+                if ("guest_os" in self.fields and vm.get("power_state") == "POWERED_ON"
+                        and not vmware_os_title(facts.get("guest.guestFullName"))):
+                    # Some vCenters allow the guest REST API but not the SOAP
+                    # property collector. A failed optional lookup must not
+                    # prevent the rest of the VM inventory from being recorded.
+                    try:
+                        guest_identity = await get(path + "/guest/identity", optional=True)
+                    except VsphereError:
+                        pass
                 config = vi_config if isinstance(vi_config, dict) else {}
                 devices = config.get("hardware", {}).get("device") if isinstance(config.get("hardware"), dict) else None
                 cpu, memory = (detail.get(key) if isinstance(detail.get(key), dict) else {} for key in ("cpu", "memory"))
@@ -1272,7 +1297,8 @@ class VsphereClient:
                         "bios_uuid": _uuid(identity.get("bios_uuid")),
                         "host_id": host_id, "cluster_id": host.get("cluster_id"), "datacenter_id": host.get("datacenter_id"),
                         "vcenter_uuid": self.vcenter_uuid, "disks": disks,
-                        "power_state": _text(vm.get("power_state")), "guest_os": guest_os_name(facts) or _text(detail.get("guest_os")),
+                        "power_state": _text(vm.get("power_state")),
+                        **_guest_os_fields(facts, detail.get("guest_os"), guest_identity),
                         "macs": hardware_macs, "ips": sorted(ips, key=lambda v: (":" in v, v)),
                         "hardware": vm_hardware(detail, devices, facts, network_names),
                         "cpu_count": _number(vm.get("cpu_count")) or _number(cpu.get("count")) or _number(facts.get("config.hardware.numCPU")),
@@ -1473,8 +1499,9 @@ def reconcile_inventory(db: Session, connection_id: int, objects: list[dict], no
                 status = "ignored"
             else:
                 d = Device(mac_address=macs[0], hostname=item["name"], ip_address=ips[0] if ips else None,
-                           # Without full names vCenter only returns codes such as RHEL_9_64.
-                           os_info=None if re.fullmatch(r"[A-Z0-9_]*", item.get("guest_os") or "") else item["guest_os"], device_class="VM", is_registered=False,
+                           # Guest observations live on the VM. Copying one to the editable
+                           # device field would pin an old OS across upgrades and relinks.
+                           device_class="VM", is_registered=False,
                            is_online=False, first_seen=now, last_seen=now)
                 db.add(d)
                 db.flush()
@@ -1634,6 +1661,9 @@ def vmware_hardware_inventory(db, device_ids):
             continue
         cpu, ram = data.get("cpu_count"), data.get("memory_size_mib")
         values = {}
+        if row.kind == "vm" and "guest_os" in fields and data.get("guest_os_source") == "guest":
+            if guest_os := vmware_os_title(data.get("guest_os")):
+                values["guest_os"] = guest_os
         if "cpu_count" in fields and type(cpu) is int and cpu > 0:
             values["cpu_count"] = cpu
         if "memory_size_mib" in fields and type(ram) is int and ram > 0:
@@ -1658,12 +1688,16 @@ def vmware_hardware_inventory(db, device_ids):
 def vmware_dashboard_inventory(db, device_ids, guest_hardware=None):
     """Prefer VMware per field; collect source IDs and hardware in one query."""
     source_ids, vmware = vmware_hardware_inventory(db, device_ids)
+    return source_ids, vmware_hardware_summaries(guest_hardware, vmware)
+
+
+def vmware_hardware_summaries(guest_hardware, vmware):
     guests = guest_hardware or {}
     summaries = {}
     for device_id in set(guests) | set(vmware):
         if summary := hardware_summary(guests.get(device_id), vmware.get(device_id)):
             summaries[device_id] = summary
-    return source_ids, summaries
+    return summaries
 
 
 def idoit_vsphere_values(db, device):
@@ -1691,7 +1725,8 @@ def idoit_vsphere_values(db, device):
             values["vsphere_" + kind] = item.name
     connection = db.get(VsphereConnection, row.connection_id)
     hardware = metadata.get("hardware") if isinstance(metadata.get("hardware"), dict) else {}
-    values["vsphere_guest_os"] = metadata.get("guest_os")
+    if "guest_os" in visible_fields(connection):
+        values["vsphere_guest_os"] = metadata.get("guest_os")
     if "hardware" in visible_fields(connection):
         for field in ("firmware", "hardware_version", "tools_version"):
             values["vsphere_" + field] = hardware.get(field)

@@ -20,24 +20,27 @@ import ssl
 import unicodedata
 from collections import Counter
 from urllib.parse import urlsplit
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional, get_args
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting
+from ..models import Device, DeepScanFinding, DeviceHostRelationship, DeviceIpHistory, IdoitDeviceSync, IdoitSyncLog, PassiveDiscoveryObservation, PortScan, Setting, WindowsAgent
 from .mac_vendor import normalize_mac
-from .idoit_application_status import APPLICATION_MATCHING_REVISION
-from .idoit_certificates import matching_certificates, same_date
+from .idoit_application_status import APPLICATION_MATCHING_REVISION, source_fingerprint
+from .certificate_inventory import CONFIG_KEYS as CERTIFICATE_CONFIG_KEYS, FEATURE as CERTIFICATE_FEATURE, collect_certificates
+from .settings_helpers import get_setting_value, is_advanced_feature_enabled
+from .idoit_certificates import description_thumbprint, matching_certificates, same_date
 from .notification import request_json_via_validated_url
 from .passive_discovery import deduplicate_observations
 from .snmp import bulk_identities_for_devices, identity_for_device
 from .dns_names import device_display_name
 from .vsphere import IDOIT_VSPHERE_FIELDS, idoit_vsphere_values, writeback_idoit_sysid, vmware_hardware_inventory
 from .hardware_inventory import hardware_summary
+from .operating_system import effective_os, latest_guest_os_by_device, os_title
 from .software_inventory import parse_software
 from .patch_history import (
     IDOIT_PATCH_FIELDS,
@@ -150,6 +153,8 @@ SETTING_DEFAULTS = {
     "idoit_default_object_type": "C__OBJTYPE__CLIENT",
     "idoit_auto_sync_enabled": "false",
     "idoit_sync_scope": "all",
+    "idoit_sync_conditions": "[]",
+    "idoit_sync_match": "all",
     "idoit_create_policy": "match_only",
     "idoit_overwrite_existing": "false",
     "idoit_sync_interval_minutes": "60",
@@ -190,6 +195,11 @@ class IdoitConnectionError(RuntimeError):
         }
 
 
+IdoitSyncScope = Literal["all", "manual", "known_sysid", "custom"]
+IdoitSyncCondition = Literal["manual", "known_sysid", "agent_installed"]
+IdoitSyncMatch = Literal["all", "any"]
+
+
 @dataclass
 class IdoitConfig:
     enabled: bool
@@ -203,7 +213,7 @@ class IdoitConfig:
     verify_tls: bool
     default_object_type: str
     auto_sync_enabled: bool
-    sync_scope: str
+    sync_scope: IdoitSyncScope
     create_policy: str
     overwrite_existing: bool
     sync_interval_minutes: int
@@ -213,10 +223,26 @@ class IdoitConfig:
     mapping_error: Optional[str] = None
     mapping_raw: str = ""
     patch_logbook_enabled: bool = False
+    sync_conditions: list[IdoitSyncCondition] = field(default_factory=list)
+    sync_match: IdoitSyncMatch = "all"
 
 
-def _normalized_sync_scope(value: Any) -> str:
-    return value if value in {"all", "manual", "known_sysid"} else "all"
+def _sync_selection(settings: dict[str, str]) -> tuple[IdoitSyncScope, list[IdoitSyncCondition], IdoitSyncMatch]:
+    scope = settings["idoit_sync_scope"]
+    match = settings["idoit_sync_match"]
+    try:
+        conditions = json.loads(settings["idoit_sync_conditions"])
+    except ValueError:
+        conditions = []
+    # Never turn a corrupt selection into an unrestricted sync, or silently
+    # drop an unknown condition from an AND expression.
+    if scope not in get_args(IdoitSyncScope):
+        return "custom", [], "all"
+    if (match not in get_args(IdoitSyncMatch) or not isinstance(conditions, list)
+            or any(item not in get_args(IdoitSyncCondition) for item in conditions)
+            or len(set(conditions)) != len(conditions)):
+        return scope, [], "all"
+    return scope, conditions, match
 
 
 def build_jsonrpc_endpoint(base_url: str, jsonrpc_path: str = "/src/jsonrpc.php") -> str:
@@ -307,6 +333,7 @@ def get_config(db: Session) -> IdoitConfig:
         offline_retire_days = max(1, min(3650, int(setting("idoit_offline_retire_days") or "7")))
     except ValueError:
         offline_retire_days = 7
+    scope, conditions, match = _sync_selection(settings)
     return IdoitConfig(
         enabled=setting("idoit_enabled") == "true",
         base_url=(setting("idoit_base_url") or "").strip().rstrip("/"),
@@ -319,7 +346,9 @@ def get_config(db: Session) -> IdoitConfig:
         verify_tls=setting("idoit_verify_tls") != "false",
         default_object_type=_normalized_default_object_type(setting("idoit_default_object_type")),
         auto_sync_enabled=setting("idoit_auto_sync_enabled") == "true",
-        sync_scope=_normalized_sync_scope(setting("idoit_sync_scope")),
+        sync_scope=scope,
+        sync_conditions=conditions,
+        sync_match=match,
         create_policy="create_missing" if setting("idoit_create_policy") == "create_missing" else "match_only",
         overwrite_existing=setting("idoit_overwrite_existing") == "true",
         sync_interval_minutes=sync_interval,
@@ -399,6 +428,8 @@ def update_config(db: Session, payload: dict[str, Any]) -> IdoitConfig:
         value = payload[key]
         if key == "idoit_mapping_json" and isinstance(value, dict):
             value = json.dumps(value, indent=2)
+        elif key == "idoit_sync_conditions":
+            value = json.dumps(value)
         elif isinstance(value, bool):
             value = "true" if value else "false"
         elif value is None:
@@ -573,6 +604,7 @@ def build_export_row(
     findings: Optional[dict[str, dict[str, Any]]] = None,
     open_ports_summary: Optional[str] = None,
     passive_discovery: Optional[dict[str, str]] = None,
+    os_by_device: Optional[dict[int, str]] = None,
 ) -> dict[str, Any]:
     """Build one editable i-doit CSV export row for a LanLens device."""
     findings = findings if findings is not None else _latest_findings(db, device)
@@ -587,11 +619,9 @@ def build_export_row(
         [("hardware", "serial"), ("hardware", "bios")],
         limit=255,
     )
-    os_info = device.os_info or _first_finding_text(
-        findings,
-        [("os", "release"), ("os", "system"), ("hardware", "os")],
-        limit=255,
-    )
+    if os_by_device is None:
+        os_by_device = _export_operating_systems(db, [device])
+    os_info = os_by_device.get(device.id)
     open_ports_summary = open_ports_summary if open_ports_summary is not None else _latest_open_ports(db, device)
     passive_discovery = passive_discovery if passive_discovery is not None else _passive_discovery_summaries(db, device)
     notes_parts = [part for part in [device.notes, device.description, open_ports_summary] if part]
@@ -623,10 +653,18 @@ def build_export_row(
     }
 
 
+def _export_operating_systems(db, devices):
+    ids = [device.id for device in devices]
+    guest_os = latest_guest_os_by_device(db, ids)
+    vmware = vmware_hardware_inventory(db, ids)[1]
+    return {d.id: effective_os(d, guest_os.get(d.id), vmware.get(d.id, {}))[0] or "" for d in devices}
+
+
 def build_export_rows(db: Session, devices: list[Device], config: IdoitConfig) -> list[dict[str, Any]]:
     """Return editable i-doit CSV export rows for the selected devices."""
     identities = bulk_identities_for_devices(db, devices)
     findings_by_device = _bulk_latest_findings(db, devices)
+    os_by_device = _export_operating_systems(db, devices)
     open_ports_by_device = _bulk_latest_open_ports(db, devices)
     passive_discovery_by_device = _bulk_passive_discovery_summaries(db, devices)
     return [
@@ -638,6 +676,7 @@ def build_export_rows(db: Session, devices: list[Device], config: IdoitConfig) -
             findings_by_device.get(device.id, {}),
             open_ports_by_device.get(device.id),
             passive_discovery_by_device.get(device.id, {}),
+            os_by_device,
         )
         for device in devices
     ]
@@ -821,18 +860,6 @@ def _first_finding_text(findings: dict[str, dict[str, Any]], candidates: list[tu
         text = _finding_text(findings, finding_type, key, limit)
         if text:
             return text
-    return None
-
-
-def _first_documented_os_value(findings: dict[str, dict[str, Any]]) -> Any:
-    """Return an untruncated OS identity from deep-scan output, never a kernel."""
-    for finding_type, key in (("os", "release"), ("os", "operating_system")):
-        entry = findings.get(finding_type, {}).get(key)
-        if not isinstance(entry, dict):
-            continue
-        value = entry.get("value")
-        if _os_assigned_version(value):
-            return value
     return None
 
 
@@ -1241,8 +1268,7 @@ def _drive_match_id(entries: list[dict[str, Any]], data: dict[str, Any]) -> Opti
     explicit_title = " [lanlens disk: " in title
     serial_matches, location_matches = set(), set()
     for entry in entries:
-        status = str(_plain_category_value(entry.get("status")) or "")
-        if status and status not in ("2", "C__RECORD_STATUS__NORMAL"):
+        if not _category_row_active(entry):
             continue
         entry_serial = _drive_serial(entry.get("serial")).casefold()
         if serial and entry_serial and serial != entry_serial:
@@ -1268,22 +1294,6 @@ def _drive_match_id(entries: list[dict[str, Any]], data: dict[str, Any]) -> Opti
     if len(serial_matches) == 1:
         return next(iter(serial_matches))
     return None
-
-
-def _os_assigned_version(raw: Any) -> Optional[str]:
-    decoded = _decode_finding_value(raw)
-    if isinstance(decoded, dict):
-        for key in ("Caption", "caption", "PRETTY_NAME", "pretty_name", "Name", "name"):
-            if decoded.get(key):
-                version = decoded.get("Version") or decoded.get("version")
-                return f"{decoded[key]} {version}"[:255] if version else str(decoded[key])[:255]
-    text = str(raw or "").strip()
-    if not text:
-        return None
-    for line in text.splitlines():
-        if line.startswith("PRETTY_NAME="):
-            return line.split("=", 1)[1].strip().strip('"')[:255]
-    return text.splitlines()[0][:255]
 
 
 # Editions are extracted only from positively identified Windows product names.
@@ -1324,7 +1334,7 @@ def _operating_system_assignment(raw: Any, kernel_version: Optional[str] = None)
     Extract Windows editions into the OS assignment's variant field; other
     operating-system names retain their existing matching behavior.
     """
-    title = _os_assigned_version(raw)
+    title = os_title(raw)
     if not title:
         return None
     title = re.sub(r"\s+", " ", title).strip()[:255]
@@ -1593,7 +1603,7 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
         service for service in list(device.services or [])
         if service.tls_status or service.tls_expires_at or service.tls_issuer or service.tls_subject or service.tls_sans or service.tls_error
     ]
-    for service in sorted(services, key=lambda item: (item.sort_order or 0, item.name or ""))[:80]:
+    for service in sorted(services, key=lambda item: (item.sort_order or 0, item.name or "")):
         endpoint = service.url or (f"{service.protocol or 'tcp'}://{device.ip_address}:{service.port}" if service.port and device.ip_address else "")
         subject = service.tls_subject or ""
         common_name = subject
@@ -1606,11 +1616,13 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
         # Do not fabricate a name from the service label or endpoint.
         if not common_name.strip() or not service.tls_expires_at:
             continue
+        thumbprint = _service_thumbprint(service)
         description_parts = [
             value for value in (
                 f"Subject: {service.tls_subject}" if service.tls_subject else None,
                 f"Issuer: {service.tls_issuer}" if service.tls_issuer else None,
                 f"SANs: {service.tls_sans}" if service.tls_sans else None,
+                f"Thumbprint: {thumbprint}" if thumbprint else None,
                 f"Endpoint: {endpoint}" if endpoint else None,
                 f"Status: {service.tls_status}" if service.tls_status else None,
                 f"Self-signed: {'yes' if service.tls_self_signed else 'no'}"
@@ -1642,6 +1654,57 @@ def _tls_certificate_entries(device: Device) -> list[dict[str, Any]]:
             previous = grouped[group]
             previous["description"] = "\n".join(sorted(set(previous["description"].splitlines() + entry["description"].splitlines())))[:4000]
     return result
+
+
+def _service_thumbprint(service: Any) -> str:
+    try:
+        details = json.loads(getattr(service, "tls_details_json", None) or "{}")
+    except (TypeError, ValueError):
+        return ""
+    return str((details.get("certificate") or {}).get("thumbprint") or "")
+
+
+def _certificate_entries(device: Device, db: Optional[Session]) -> list[dict[str, Any]]:
+    """Checked services, plus certificates found on the device if enabled (#195).
+
+    Both describe the same kind of entry. A certificate that a service offers
+    and the device stores is transferred once.
+    """
+    entries = _tls_certificate_entries(device)
+    if db is None or not device.id or not (
+            is_advanced_feature_enabled(db, CERTIFICATE_FEATURE)
+            and get_setting_value(db, CERTIFICATE_CONFIG_KEYS["idoit_sync_enabled"], "false") == "true"):
+        return entries
+    known = {description_thumbprint(entry.get("description")): entry for entry in entries}
+    known.pop("", None)
+    # Entries of checks made before thumbprints were stored.
+    undated = {(str(entry.get("common_name")).casefold(), entry.get("expire_date")): entry
+               for entry in entries if not description_thumbprint(entry.get("description"))}
+    rows = collect_certificates(db, [device.id])
+    rows.sort(key=lambda row: (row["not_after"] or "", row["sha256"]), reverse=True)
+    for row in rows:
+        if not row["common_name"] or not row["not_after"] or not row["thumbprint"]:
+            continue
+        lines = [line for line in (
+            f"Subject: {row['subject']}" if row["subject"] else None,
+            f"Issuer: {row['issuer']}" if row["issuer"] else None,
+            f"SANs: {', '.join(row['sans'])}" if row["sans"] else None,
+            f"Thumbprint: {row['thumbprint']}", f"Serial: {row['serial']}",
+            f"Valid from: {str(row['not_before'])[:10]}" if row["not_before"] else None,
+            f"Key: {' '.join(str(part) for part in (row['key_algorithm'], row['key_size'], row['curve']) if part)}" if row["key_algorithm"] else None,
+            f"Purpose: {', '.join(row['purposes'])}" if row["purposes"] else None,
+            f"Private key: {'yes' if row['has_private_key'] else 'no'}" if row["has_private_key"] is not None else None,
+            *(f"Store: {store}" for store in row["stores"][:10]), *(f"Endpoint: {endpoint}" for endpoint in row["endpoints"][:10]),
+            f"Self-signed: {'yes' if row['self_signed'] else 'no'}", "Discovered by LanLens") if line]
+        entry = known.get(row["thumbprint"]) or undated.pop((row["common_name"].casefold(), row["not_after"][:10]), None)
+        if entry is None:
+            entries.append({"type": "SSL/TLS", "common_name": row["common_name"][:1000], "expire_date": row["not_after"][:10],
+                            "description": "\n".join(lines)[:4000]})
+        else:
+            # The status line changes daily close to expiry; the date does not.
+            own = entry["description"].splitlines()
+            entry["description"] = "\n".join([*lines[:-1], *(line for line in own if line not in lines and line.startswith(("Endpoint:", "Status:", "Error:"))), lines[-1]])[:4000]
+    return entries
 
 
 def _container_entries(raw: Any) -> list[dict[str, Any]]:
@@ -1979,6 +2042,8 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     hw = _latest_hardware_findings(db, device)
     findings = _latest_findings(db, device)
     vmware = vmware_hardware_inventory(db, [device.id])[1].get(device.id, {}) if db is not None and device.id else {}
+    guest_os = latest_guest_os_by_device(db, [device.id]).get(device.id) if db is not None and device.id else None
+    os_info, os_source = effective_os(device, guest_os, vmware)
     # An ESXi host is a physical machine that vCenter describes; everything
     # below that depends on ``vmware`` applies to virtual machines.
     esxi = vmware.get("host") or {}
@@ -1988,10 +2053,6 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
     model = _hardware_field_text(hw.get("computer_system"), ("Model", "model")) or hw.get("model") or _first_finding_text(findings, [("hardware", "model")], 500)
     serial = _hardware_field_text(hw.get("bios"), ("SerialNumber", "serial", "Serial")) or hw.get("serial") or _first_finding_text(findings, [("hardware", "serial")], 500)
     vendor = device.vendor_override or _hardware_field_text(hw.get("computer_system"), ("Manufacturer", "manufacturer"), 255) or hw.get("vendor") or _first_finding_text(findings, [("hardware", "vendor")], 255) or device.effective_vendor
-    # An OS assignment must use a documented operating-system value. A kernel
-    # release is supplementary metadata, not an OS object title, and JSON must
-    # remain intact until _os_assigned_version extracts its display fields.
-    os_info = device.os_info or _first_documented_os_value(findings) or esxi.get("hardware", {}).get("os_version")
     cpu_raw = hw.get("cpu") or hw.get("processor") or _first_finding_text(findings, [("hardware", "cpu"), ("hardware", "processor")], 1500)
     cpu_details = _cpu_details(cpu_raw)
     if cpu_details and (sockets := esxi.get("hardware", {}).get("cpu_sockets")):
@@ -2064,7 +2125,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "description": device.description,
         "notes": device.notes,
         "password_location": device.password_location,
-        "os_info": _os_assigned_version(os_info),
+        "os_info": os_info,
         "cpu": cpu_details.get("title"),
         "memory": memory_modules or _memory_entries(memory),
         "model": model,
@@ -2075,7 +2136,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         "mdns_discovery": passive_discovery.get("mdns_discovery"),
         "upnp_discovery": passive_discovery.get("upnp_discovery"),
         "passive_discovery": passive_discovery.get("passive_discovery"),
-        "tls_certificates": _tls_certificate_entries(device),
+        "tls_certificates": _certificate_entries(device, db),
         "containers": containers,
         "hypervisor": hypervisor,
         "licenses": licenses,
@@ -2139,6 +2200,7 @@ def device_payload(device: Device, config: IdoitConfig, db: Optional[Session] = 
         payload["virtualMachine"] = True
     if operating_system := _operating_system_assignment(os_info, device.kernel_version):
         payload["operatingSystem"] = operating_system
+        payload["operatingSystemSource"] = os_source
     if applications := _software_assignments(findings):
         payload["applications"] = applications
     if config.patch_logbook_enabled:
@@ -2232,7 +2294,7 @@ def _safe_log_details(details: dict[str, Any]) -> str:
         "sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
     }
     if isinstance(details, dict):
-        for key in ("errors", "warnings", "upstream_write_performed"):
+        for key in ("errors", "warnings", "upstream_write_performed", "action", "object_title"):
             if key in details:
                 summary[key] = details[key]
         for key in ("identity_match", "match_debug", "match_required", "create_policy"):
@@ -2753,6 +2815,16 @@ class IdoitClient:
         self.application_lookup_debug: dict[str, Any] = {}
         self.category_snapshot = None
         self.application_title_cache = {}
+        self.write_count = 0
+
+    async def _write(self, method: str, params: dict[str, Any]) -> Any:
+        """Count acknowledged mutations, including catalog and patch writes."""
+        result = await self.call(method, params)
+        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
+            raise IdoitConnectionError(f"i-doit rejected {method}", stage="jsonrpc_error",
+                                       endpoint=self.endpoint, jsonrpc_error=result)
+        self.write_count += 1
+        return result
 
     async def call(self, method: str, params: Optional[dict[str, Any]] = None) -> Any:
         try:
@@ -2853,7 +2925,7 @@ class IdoitClient:
             self._session_id = None
 
     async def create_object(self, title: str, object_type: str) -> str:
-        result = await self.call("cmdb.object.create", {"type": object_type, "title": title})
+        result = await self._write("cmdb.object.create", {"type": object_type, "title": title})
         if isinstance(result, dict):
             object_id = result.get("id") or result.get("object_id") or result.get("objID")
             if object_id:
@@ -2863,7 +2935,7 @@ class IdoitClient:
         raise IdoitConnectionError("i-doit did not return an object id after create", stage="jsonrpc_error", endpoint=self.endpoint, jsonrpc_error=result)
 
     async def update_object_title(self, object_id: str, title: str) -> Any:
-        return await self.call("cmdb.object.update", {"id": _object_id_as_int(object_id), "title": title})
+        return await self._write("cmdb.object.update", {"id": _object_id_as_int(object_id), "title": title})
 
     async def read_object(self, object_id: str) -> Any:
         return await self.call("cmdb.object.read", {"id": _object_id_as_int(object_id)})
@@ -3650,12 +3722,8 @@ class IdoitClient:
     async def archive_category_entry(self, object_id: str, category: str, entry_id: str) -> Any:
         """Archive one entry. i-doit keeps it and can restore it."""
         entry = _object_id_as_int(entry_id)
-        result = await self.call("cmdb.category.delete", {
+        return await self._write("cmdb.category.delete", {
             "objID": _object_id_as_int(object_id), "category": category, "cateID": entry})
-        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
-            raise IdoitConnectionError("i-doit rejected archiving the category entry", stage="jsonrpc_error",
-                                       endpoint=self.endpoint, jsonrpc_error=result)
-        return result
 
     async def archive_virtual_memory_modules(self, object_id: str, include_unmarked: bool = False) -> dict[str, Any]:
         """Archive module entries LanLens wrote for a virtual machine.
@@ -3706,13 +3774,10 @@ class IdoitClient:
         params: dict[str, Any] = {"object": object_int, "objID": object_int, "category": category, "data": data}
         if entry_id:
             params["entry"] = _object_id_as_int(entry_id)
-        result = await self.call("cmdb.category.save", params)
-        if result is False or (isinstance(result, dict) and str(result.get("success", True)).lower() in ("false", "0")):
-            raise IdoitConnectionError("i-doit rejected the category save", stage="jsonrpc_error",
-                                       endpoint=self.endpoint, jsonrpc_error=result)
-        return result
+        return await self._write("cmdb.category.save", params)
 
-    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False, legacy_os_title=None, overwrite_existing=False) -> list[dict[str, Any]]:
+    async def reconcile_category(self, object_id: str, category: str, desired: list[dict[str, Any]], clean_global=False,
+                                 legacy_os_title=None, overwrite_existing=False, vmware_os_assignment=None) -> list[dict[str, Any]]:
         """One read, preflight all identities, then write only changed rows."""
         try:
             raw = await self.read_category(object_id, category)
@@ -3773,6 +3838,15 @@ class IdoitClient:
                         # software object. Do not move such assignments blindly.
                         if any(_object_reference_id(matches[0].get(k)) for k in ("assigned_license", "assigned_license_key")):
                             raise IdoitConnectionError("Legacy OS assignment has a license; manual migration required", stage="category_match")
+                if category == "C__CATG__OPERATING_SYSTEM" and not matches and vmware_os_assignment:
+                    # Only redirect a fallback that this installation created.
+                    # Protect unrelated, licensed and manually edited rows.
+                    previous = vmware_os_assignment["data"]
+                    matches = [row for row in rows
+                               if _category_entry_id(row) == vmware_os_assignment["entry_id"]
+                               and _unchanged_vmware_assignment(row, previous)]
+                    if len(matches) == 1:
+                        data = {**{field: None for field in previous}, **data}
             except IdoitConnectionError:
                 planned.append((data, None, {"status": "ambiguous", "reason": "ambiguous_existing_identity"}))
                 continue
@@ -3886,7 +3960,7 @@ class IdoitClient:
                                    comment: str = "LanLens patch history") -> Any:
         # Source as constant and alert level as integer: i-doit's API rejects
         # an integer source and ignores a string alert level.
-        return await self.call("cmdb.logbook.create", {
+        return await self._write("cmdb.logbook.create", {
             "object_id": _object_id_as_int(object_id),
             "message": message,
             "description": description,
@@ -3970,7 +4044,9 @@ def _category_identity_key(category, data):
         return (text("title") or text("type"),) if text("title") or text("type") else None
     if category == "C__CATG__CERTIFICATE":
         serial = _drive_serial(data.get("serial") or data.get("serial_number")).casefold()
-        return ("serial", serial) if serial else ("certificate", text("common_name"), text("expire_date")[:10]) if text("common_name") and text("expire_date") else None
+        # Reissued on the same day: only the thumbprint tells them apart.
+        thumbprint = (description_thumbprint(data.get("description")),) if description_thumbprint(data.get("description")) else ()
+        return ("serial", serial) if serial else ("certificate", text("common_name"), text("expire_date")[:10], *thumbprint) if text("common_name") and text("expire_date") else None
     if category == "C__CATG__NET_CONNECTIONS_FOLDER":
         values = tuple(text(k) for k in ("port_from", "port_to", "protocol"))
         return values if all(values) else None
@@ -4031,9 +4107,9 @@ def _category_value_equal(field, current, expected):
     def scalar(value):
         if value is None:
             return ""
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return str(float(value))
-        return str(value).strip()
+        # IDs (including CMDB status) may arrive as "10" for integer 10.
+        # Keep serials and version strings exact. Amounts are compared below.
+        return str(value).strip().replace("\r\n", "\n").replace("\r", "\n")
     choices = [current] if not isinstance(current, dict) else [current.get(k) for k in ("ref_title", "value", "title", "name", "const", "ref_id", "id") if current.get(k) is not None]
     want = scalar(_plain_category_value(expected))
     for value in choices:
@@ -4048,6 +4124,31 @@ def _category_value_equal(field, current, expected):
     if field == "expire_date":
         return same_date(current, expected)
     return False
+
+
+_OS_ASSIGNMENT_FIELDS = ("application", "assigned_version", "assigned_variant", "description")
+
+
+def _previous_vmware_assignment(state, config, object_id):
+    try:
+        saved = json.loads(state.vmware_os_assignment or "null")
+    except (ValueError, TypeError):
+        return None
+    if (isinstance(saved, dict) and saved.get("object_id") == str(object_id)
+            and saved.get("source") == source_fingerprint(config)
+            and _object_reference_id(saved.get("entry_id"))
+            and isinstance(saved.get("data"), dict)
+            and _object_reference_id(saved["data"].get("application"))
+            and set(saved["data"]).issubset(_OS_ASSIGNMENT_FIELDS)):
+        return saved
+    return None
+
+
+def _unchanged_vmware_assignment(row, previous):
+    if any(_object_reference_id(row.get(k)) for k in ("assigned_license", "assigned_license_key")):
+        return False
+    return all(_category_value_equal(k, row.get(k), previous.get(k))
+               for k in (*_OS_ASSIGNMENT_FIELDS, "installDate"))
 
 
 def _merge_application_descriptions(left: Any, right: Any) -> Optional[str]:
@@ -4234,10 +4335,11 @@ async def _resolve_operating_system_entry(client, operating_system: dict[str, An
     # edition-specific object. Some i-doit catalogs have only e.g. "Windows
     # Server 2019 Standard"; creating the base object first would duplicate
     # that catalog even though a safe existing match is available.
-    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, False)
+    allow_create = create_missing and not variant
+    os_key = (str(operating_system["title"]), str(variant or ""), detected_os_title, allow_create)
     if os_key not in os_cache:
         resolver = client.resolve_canonical_operating_system if variant else client.resolve_operating_system
-        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=False)
+        os_cache[os_key] = await resolver(str(operating_system["title"]), create_missing=allow_create)
     os_resolution = os_cache[os_key]
     edition_specific = False
     # A number of established i-doit catalogs model each Windows edition as
@@ -4323,6 +4425,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
     db.commit()
 
     client = IdoitClient(config)
+    writes_before = getattr(client, "write_count", 0)
     application_run = _application_run if _application_run is not None else {}
     if hasattr(client, "reconcile_category"):
         client.category_snapshot = application_run.setdefault("category_snapshot", {})
@@ -4340,7 +4443,7 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         action = "update" if object_id else "create"
         if object_id:
             try:
-                await client.read_object(object_id)
+                snapshot = await client.read_object(object_id)
             except IdoitConnectionError as exc:
                 if not _is_missing_object_error(exc):
                     raise
@@ -4364,7 +4467,11 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             db.commit()
             return {"device_id": device.id, "status": state.status, "idoit_object_id": object_id, "payload_hash": digest, "upstream_write_performed": False, "skipped": True}
         if object_id:
-            current_type_title = await client.object_type_title(object_id)
+            # cmdb.object.update can create a logbook entry even for an
+            # identical title. Compare the same snapshot used to check the link.
+            rows = _category_entries(snapshot)
+            current = rows[0] if len(rows) == 1 and _object_entry_id(rows[0]) in (None, str(object_id)) else {}
+            current_type_title = str(current.get("type_title") or current.get("objecttype_title") or "")
             desired_type = payload["objectType"]
             if desired_type != "C__OBJTYPE__SERVER" and "server" in current_type_title.lower():
                 # Never create another i-doit object just because the current
@@ -4377,9 +4484,19 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
                     "desired_type": desired_type,
                     "resolution": "Kept existing linked i-doit object to avoid duplicates; change/relink the object type manually if required.",
                 }
-                await client.update_object_title(object_id, payload["title"])
+            current_title = _object_entry_title(current)
+            desired_title = payload["title"].strip()
+            # A custom Global.title mapping is authoritative. Let category
+            # reconciliation handle it once, without renaming back and forth.
+            if payload["fields"].get("C__CATG__GLOBAL.title"):
+                details["object_title"] = "mapped"
+            elif not current_title or not desired_title:
+                details["object_title"] = "unavailable"
+            elif current_title == desired_title:
+                details["object_title"] = "unchanged"
             else:
-                await client.update_object_title(object_id, payload["title"])
+                await client.update_object_title(object_id, desired_title)
+                details["object_title"] = "updated"
         else:
             match = await client.find_existing_object(payload)
             details["identity_match"] = getattr(client, "last_identity_match_debug", {"result": match})
@@ -4440,7 +4557,9 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         sync_warnings: list[str] = []
         log_only_warnings: list[str] = []
         operating_system = payload.get("operatingSystem") if isinstance(payload.get("operatingSystem"), dict) else None
+        os_entry = None
         if operating_system and operating_system.get("title"):
+            details["operating_system_source"] = payload.get("operatingSystemSource")
             os_entry, os_details, os_warnings = await _resolve_operating_system_entry(
                 client, operating_system, config.create_policy == "create_missing", application_run,
             )
@@ -4565,10 +4684,29 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             entries = data if isinstance(data, list) else [data]
             valid_entries = [entry for entry in entries if isinstance(entry, dict) and entry]
             if hasattr(client, "reconcile_category"):
-                category_kwargs = {"legacy_os_title": operating_system.get("detected_title")} if category == "C__CATG__OPERATING_SYSTEM" and operating_system and operating_system.get("assigned_variant") else {}
+                category_kwargs = {}
+                previous_os = None
+                if category == "C__CATG__OPERATING_SYSTEM" and os_entry:
+                    if operating_system.get("assigned_variant"):
+                        category_kwargs["legacy_os_title"] = operating_system.get("detected_title")
+                    previous_os = _previous_vmware_assignment(state, config, object_id)
+                    if previous_os:
+                        category_kwargs["vmware_os_assignment"] = previous_os
                 category_results = await client.reconcile_category(object_id, category, valid_entries,
                     clean_global=category == "C__CATG__GLOBAL" and global_category.get("description") is None,
                     overwrite_existing=config.overwrite_existing, **category_kwargs)
+                if category == "C__CATG__OPERATING_SYSTEM" and os_entry and len(category_results) == 1:
+                    result = category_results[0]
+                    entry_id = result.get("entry_id")
+                    if entry_id and result.get("status") in {"created", "updated", "unchanged"}:
+                        owns_row = result["status"] == "created" or (previous_os and previous_os["entry_id"] == entry_id)
+                        if owns_row and payload.get("virtualMachine") and payload.get("operatingSystemSource") == "vmware":
+                            state.vmware_os_assignment = json.dumps({
+                                "source": source_fingerprint(config), "object_id": str(object_id),
+                                "entry_id": entry_id, "data": os_entry,
+                            })
+                        else:
+                            state.vmware_os_assignment = None
             else:
                 category_results = [await client.save_category_best_effort(object_id, category, entry) for entry in valid_entries]
             if category == "C__CATG__APPLICATION":
@@ -4656,7 +4794,10 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
         state.last_sync_at = now
         state.last_success_at = now
         state.last_error = None
-        details["upstream_write_performed"] = True
+        wrote = getattr(client, "write_count", 0) > writes_before
+        if not wrote and action in {"update", "update_type_mismatch"}:
+            action = "unchanged" if state.status == "synced" else "checked_with_warnings"
+        details["upstream_write_performed"] = wrote
         details["action"] = action
         if application_failures:
             details["application_failures"] = application_failures
@@ -4664,13 +4805,14 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
             details["warnings"] = [*sync_warnings, *log_only_warnings]
         if sync_warnings:
             state.last_error = "; ".join(sync_warnings)
-        log_sync(db, device.id, mode, "success", f"i-doit {action} completed", details, object_id)
+        message = f"i-doit {action} completed" if wrote else "i-doit sync completed without upstream writes"
+        log_sync(db, device.id, mode, "success", message, details, object_id)
         db.commit()
         if application_failures:
             queue_diagnostic(db, "idoit_incomplete", "application_sync", application_failure_message(device.id, device_display_name(device), mode, object_id, application_failures, len(applications)), device.id)
         if sync_warnings:
             queue_diagnostic(db, "system_error", "idoit_category_sync", f"i-doit category sync warnings\nDevice ID: {device.id}\nMode: {mode}\nObject: {object_id}\nBuild: {BUILD_COMMIT}\n" + "\n".join(sorted(set(w.split(";")[0] for w in sync_warnings))), device.id)
-        return {"device_id": device.id, "status": state.status, "action": action, "idoit_object_id": object_id, "idoit_sysid": state.idoit_sysid, "payload_hash": digest, "upstream_write_performed": True, "warnings": sync_warnings}
+        return {"device_id": device.id, "status": state.status, "action": action, "idoit_object_id": object_id, "idoit_sysid": state.idoit_sysid, "payload_hash": digest, "upstream_write_performed": wrote, "warnings": sync_warnings}
     except IdoitConnectionError as exc:
         if _is_missing_object_error(exc) and not _stale_retry:
             stale_object_id = state.idoit_object_id
@@ -4714,12 +4856,20 @@ async def sync_device_to_idoit(db: Session, device: Device, mode: str = "manual"
 async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual", skip_unchanged: bool = False, on_progress=None) -> dict[str, Any]:
     query = db.query(Device).filter(Device.is_registered == True)  # noqa: E712
     config = get_config(db)
-    if config.sync_scope == "manual":
-        query = query.filter(Device.idoit_sync_enabled == True)  # noqa: E712
-    elif config.sync_scope == "known_sysid":
-        query = query.join(IdoitDeviceSync, IdoitDeviceSync.device_id == Device.id).filter(
-            IdoitDeviceSync.idoit_sysid.is_not(None), func.length(func.trim(IdoitDeviceSync.idoit_sysid)) > 0,
-        )
+    if config.sync_scope != "all":
+        # EXISTS preserves agent-only matches without a sync record in OR mode.
+        # Scheduled runs still enforce the device opt-in in sync_device_to_idoit.
+        sysid = IdoitDeviceSync.idoit_sysid
+        for space in ("\t", "\r", "\n"):
+            sysid = func.replace(sysid, space, "")
+        predicates = {
+            "manual": Device.idoit_sync_enabled.is_(True),
+            "known_sysid": Device.idoit_sync.has(func.length(func.trim(sysid)) > 0),
+            "agent_installed": Device.inventory_agent.has(WindowsAgent.revoked_at.is_(None)),
+        }
+        selected = config.sync_conditions if config.sync_scope == "custom" else [config.sync_scope]
+        combine = and_ if config.sync_match == "all" else or_
+        query = query.filter(combine(*(predicates[key] for key in selected)) if selected else False)
     devices = query.all()
     summary: dict[str, Any] = {
         "total": len(devices),
@@ -4737,7 +4887,8 @@ async def sync_all_registered_devices_to_idoit(db: Session, mode: str = "manual"
             result = await sync_device_to_idoit(db, device, mode=mode, skip_unchanged=skip_unchanged, _application_run=application_run)
             if result.get("skipped"):
                 summary["skipped"] += 1
-            elif result.get("upstream_write_performed"):
+            elif result.get("status") in {"synced", "synced_with_warnings"}:
+                # A completed comparison with no changes is also successful.
                 summary["success"] += 1
                 if result.get("status") == "synced_with_warnings" or result.get("warnings"):
                     summary["warnings"] += 1

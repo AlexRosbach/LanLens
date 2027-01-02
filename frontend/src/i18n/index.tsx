@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, ReactNode 
 import { deepScanTexts } from './deepScan'
 import { deviceTexts } from './devices'
 import { idoitTexts } from './idoit'
+import { insightTexts } from './insights'
 
 export type Lang = 'en' | 'de' | 'it' | 'zh'
 
@@ -34,6 +35,7 @@ const translations = {
   en: {
     ...deepScanTexts.en,
     ...deviceTexts.en,
+    ...insightTexts.en,
     ...idoitTexts.en,
     application_catalog_refreshing: "Refreshing catalog…",
     application_catalog: "i-doit catalog",
@@ -708,7 +710,7 @@ const translations = {
     ldap_test_user: 'Test user (optional)',
     ldap_test_password: 'Test user password',
     entra_title: 'Microsoft Entra ID',
-    entra_hint: 'Register a single-tenant app, add the redirect URI below as a Web redirect, create a client secret and emit the groups or app roles claim in the ID token. Save, run the test sign-in, then switch sign-in on.',
+    entra_hint: 'Register a single-tenant app, add the Web redirect URI and create a client secret. Include groups or app roles in the ID token. Test the mapping, check the role, then enable sign-in and save.',
     entra_tenant_id: 'Directory (tenant) ID or domain',
     entra_client_id: 'Application (client) ID',
     entra_client_secret: 'Client secret',
@@ -716,7 +718,10 @@ const translations = {
     entra_redirect_uri_hint: 'Must end with {path} and match the app registration exactly',
     entra_use_suggested_redirect: 'Use the address of this page',
     entra_test_sign_in: 'Test sign-in with Microsoft',
-    entra_test_save_first: 'Save the complete settings first – the test uses the saved configuration.',
+    entra_test_incomplete: 'Enter the tenant, client ID, secret and redirect URI. Complete each mapping and add at least one mapping or a default role.',
+    entra_test_changes: 'Test your changes with Microsoft before saving. Current sign-in settings stay in effect.',
+    entra_test_draft: 'This draft is valid for 15 minutes. Check the mapped role, then save to apply the changes.',
+    entra_discard_draft: 'Discard draft',
     entra_test_ok: 'Entra ID test sign-in succeeded',
     entra_test_failed: 'Entra ID test sign-in failed – see the result in Users & sign-in',
     audit_title: 'Access audit log',
@@ -1649,6 +1654,7 @@ const translations = {
   de: {
     ...deepScanTexts.de,
     ...deviceTexts.de,
+    ...insightTexts.de,
     ...idoitTexts.de,
     application_catalog_refreshing: "Katalog wird aktualisiert…",
     application_catalog: "i-doit-Katalog",
@@ -2323,7 +2329,7 @@ const translations = {
     ldap_test_user: 'Testbenutzer (optional)',
     ldap_test_password: 'Passwort des Testbenutzers',
     entra_title: 'Microsoft Entra ID',
-    entra_hint: 'Single-Tenant-App registrieren, die Redirect-URI unten als Web-Redirect eintragen, ein Client-Secret erstellen und den Groups- oder App-Rollen-Claim im ID-Token ausgeben. Speichern, Test-Anmeldung durchführen, dann Anmeldung aktivieren.',
+    entra_hint: 'Registriere eine Single-Tenant-App mit Web-Redirect-URI und Client-Secret. Aktiviere Gruppen oder App-Rollen im ID-Token. Teste die Zuordnung, prüfe die Rolle und aktiviere danach die Anmeldung beim Speichern.',
     entra_tenant_id: 'Verzeichnis-(Tenant-)ID oder Domain',
     entra_client_id: 'Anwendungs-(Client-)ID',
     entra_client_secret: 'Client-Secret',
@@ -2331,7 +2337,10 @@ const translations = {
     entra_redirect_uri_hint: 'Muss auf {path} enden und exakt der App-Registrierung entsprechen',
     entra_use_suggested_redirect: 'Adresse dieser Seite übernehmen',
     entra_test_sign_in: 'Test-Anmeldung mit Microsoft',
-    entra_test_save_first: 'Zuerst die vollständigen Einstellungen speichern – der Test nutzt die gespeicherte Konfiguration.',
+    entra_test_incomplete: 'Gib Tenant, Client-ID, Client-Secret und Redirect-URI an. Vervollständige jede Zuordnung und hinterlege mindestens eine Zuordnung oder eine Standardrolle.',
+    entra_test_changes: 'Teste die Änderungen vor dem Speichern mit Microsoft. Die bisherigen Anmeldeeinstellungen bleiben aktiv.',
+    entra_test_draft: 'Dieser Entwurf gilt 15 Minuten. Prüfe die zugewiesene Rolle und speichere dann die Änderungen.',
+    entra_discard_draft: 'Entwurf verwerfen',
     entra_test_ok: 'Entra-ID-Test-Anmeldung erfolgreich',
     entra_test_failed: 'Entra-ID-Test-Anmeldung fehlgeschlagen – Ergebnis unter Benutzer & Anmeldung',
     audit_title: 'Zugriffs-Audit-Log',
@@ -3264,6 +3273,7 @@ const translations = {
   it: {
     ...deepScanTexts.it,
     ...deviceTexts.it,
+    ...insightTexts.it,
     ...idoitTexts.it,
     application_catalog_refreshing: "Aggiornamento del catalogo…",
     application_catalog: "Catalogo i-doit",
@@ -3947,7 +3957,7 @@ const translations = {
     ldap_test_user: 'Utente di prova (facoltativo)',
     ldap_test_password: 'Password dell\'utente di prova',
     entra_title: 'Microsoft Entra ID',
-    entra_hint: 'Registra un\'app single-tenant, aggiungi l\'URI di reindirizzamento qui sotto come redirect Web, crea un client secret e includi il claim dei gruppi o dei ruoli applicativi nell\'ID token. Salva, esegui l\'accesso di prova, poi abilita l\'accesso.',
+    entra_hint: 'Registra un’app single-tenant, aggiungi l’URI di reindirizzamento Web e crea un client secret. Includi gruppi o ruoli applicativi nel token ID. Prova la mappatura, controlla il ruolo, poi abilita l’accesso e salva.',
     entra_tenant_id: 'ID directory (tenant) o dominio',
     entra_client_id: 'ID applicazione (client)',
     entra_client_secret: 'Client secret',
@@ -3955,7 +3965,10 @@ const translations = {
     entra_redirect_uri_hint: 'Deve terminare con {path} e corrispondere esattamente alla registrazione dell\'app',
     entra_use_suggested_redirect: 'Usa l\'indirizzo di questa pagina',
     entra_test_sign_in: 'Accesso di prova con Microsoft',
-    entra_test_save_first: 'Salva prima le impostazioni complete: il test usa la configurazione salvata.',
+    entra_test_incomplete: 'Inserisci tenant, ID client, client secret e URI di reindirizzamento. Completa ogni mappatura e specifica almeno una mappatura o un ruolo predefinito.',
+    entra_test_changes: 'Prova le modifiche con Microsoft prima di salvare. Le impostazioni di accesso attuali restano valide.',
+    entra_test_draft: 'Questa bozza è valida per 15 minuti. Controlla il ruolo assegnato e salva per applicare le modifiche.',
+    entra_discard_draft: 'Scarta bozza',
     entra_test_ok: 'Accesso di prova Entra ID riuscito',
     entra_test_failed: 'Accesso di prova Entra ID non riuscito – vedi il risultato in Utenti e accesso',
     audit_title: 'Registro di audit degli accessi',
@@ -4879,6 +4892,7 @@ const translations = {
   zh: {
     ...deepScanTexts.zh,
     ...deviceTexts.zh,
+    ...insightTexts.zh,
     ...idoitTexts.zh,
     application_catalog_refreshing: "正在刷新目录…",
     application_catalog: "i-doit 目录",
@@ -5562,7 +5576,7 @@ const translations = {
     ldap_test_user: '测试用户（可选）',
     ldap_test_password: '测试用户密码',
     entra_title: 'Microsoft Entra ID',
-    entra_hint: '注册单租户应用，将下方重定向 URI 添加为 Web 重定向，创建客户端密码，并在 ID 令牌中包含组或应用角色声明。保存后执行测试登录，再启用登录。',
+    entra_hint: '注册单租户应用，添加 Web 重定向 URI 并创建客户端密码。在 ID 令牌中包含组或应用角色。测试映射并确认角色后，启用登录并保存。',
     entra_tenant_id: '目录（租户）ID 或域',
     entra_client_id: '应用程序（客户端）ID',
     entra_client_secret: '客户端密码',
@@ -5570,7 +5584,10 @@ const translations = {
     entra_redirect_uri_hint: '必须以 {path} 结尾，并与应用注册完全一致',
     entra_use_suggested_redirect: '使用此页面的地址',
     entra_test_sign_in: '使用 Microsoft 测试登录',
-    entra_test_save_first: '请先保存完整设置 – 测试使用已保存的配置。',
+    entra_test_incomplete: '请输入租户、客户端 ID、客户端密码和重定向 URI。请填写所有映射，并设置至少一条映射或一个默认角色。',
+    entra_test_changes: '保存前请使用 Microsoft 测试更改。当前登录设置仍然有效。',
+    entra_test_draft: '草稿有效期为 15 分钟。请确认映射的角色，然后保存以应用更改。',
+    entra_discard_draft: '放弃草稿',
     entra_test_ok: 'Entra ID 测试登录成功',
     entra_test_failed: 'Entra ID 测试登录失败 – 请在“用户与登录”中查看结果',
     audit_title: '访问审计日志',

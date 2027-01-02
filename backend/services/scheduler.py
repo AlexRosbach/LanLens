@@ -34,6 +34,35 @@ async def _diagnostic_notification_job():
         await _send_notification_deliveries(db)
 
 
+def _hourly_maintenance() -> dict:
+    """Independent steps: a failing one must not keep the others from running."""
+    from .certificate_inventory import maintenance
+    from .device_type_inference import is_enabled, recalculate
+    from .flow_collector import cleanup
+    steps = {
+        # Also while the feature is off: stored connections must still expire.
+        "traffic": cleanup,
+        "certificates": maintenance,
+        "device_types": lambda db: recalculate(db) if is_enabled(db) else {},
+    }
+    result = {}
+    for name, step in steps.items():
+        try:
+            with SessionLocal() as db:
+                if outcome := step(db):
+                    result[name] = outcome
+        except Exception:
+            logger.exception("Hourly maintenance failed: %s", name)
+    return result
+
+
+async def _hourly_maintenance_job():
+    import asyncio
+    result = await asyncio.to_thread(_hourly_maintenance)
+    if result:
+        logger.debug("Hourly maintenance: %s", result)
+
+
 async def _vsphere_scan_job():
     from ..routers.vsphere import scheduled_discovery_tick
     await scheduled_discovery_tick()
@@ -201,6 +230,9 @@ def start_scheduler(interval_minutes: int = DEFAULT_INTERVAL_MINUTES):
                        id="diagnostic_notification_delivery", replace_existing=True, max_instances=1)
     _scheduler.add_job(_vsphere_scan_job, trigger=IntervalTrigger(seconds=60),
                        id="vsphere_scan", replace_existing=True, max_instances=1, coalesce=True)
+    # Checks hourly whether the daily work is due, so a restart does not skip a day.
+    _scheduler.add_job(_hourly_maintenance_job, trigger=IntervalTrigger(hours=1),
+                       id="hourly_maintenance", replace_existing=True, max_instances=1, coalesce=True)
 
 
 def _add_or_reschedule_job(interval_minutes: int):

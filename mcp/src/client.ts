@@ -122,6 +122,14 @@ export class LanLensClient {
     return this.request('GET', `/api/inventory/changes?${query}`);
   }
 
+  /** Paged lists of the optional modules; unset values are left out. */
+  list(path: 'certificates' | 'certificates/cbom' | 'device-types' | 'traffic/relations',
+    parameters: Record<string, string | number | boolean | undefined>): Promise<unknown> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(parameters)) if (value !== undefined) query.set(key, String(value));
+    return this.request('GET', `/api/${path}?${query}`);
+  }
+
   updateDeviceMetadata(deviceId: number, metadata: Record<string, unknown>): Promise<unknown> {
     return this.request('PUT', `/api/devices/${deviceId}`, metadata);
   }

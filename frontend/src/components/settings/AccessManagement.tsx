@@ -15,6 +15,7 @@ import {
   type ProviderTestState,
   type RoleMapping,
 } from '../../api/access'
+import { SortTh, useSort } from '../ui/sorting'
 import { useI18n } from '../../i18n'
 import { useAuthStore } from '../../store/authStore'
 import { withBasePath } from '../../utils/basePath'
@@ -71,6 +72,7 @@ function UsersCard() {
   const { t } = useI18n()
   const currentUser = useAuthStore((state) => state.user)
   const [users, setUsers] = useState<ManagedUser[] | null>(null)
+  const sort = useSort()
   const [busy, setBusy] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
@@ -137,16 +139,16 @@ function UsersCard() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-subtle">
-                <th className="py-2 pr-3 font-medium">{t('user_username')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_source')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_role')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_status')}</th>
-                <th className="py-2 pr-3 font-medium">{t('user_last_login')}</th>
+                <SortTh sort={sort} sortKey="username" className="py-2 pr-3 font-medium">{t('user_username')}</SortTh>
+                <SortTh sort={sort} sortKey="source" className="py-2 pr-3 font-medium">{t('user_source')}</SortTh>
+                <SortTh sort={sort} sortKey="role" className="py-2 pr-3 font-medium">{t('user_role')}</SortTh>
+                <SortTh sort={sort} sortKey="is_active" className="py-2 pr-3 font-medium">{t('user_status')}</SortTh>
+                <SortTh sort={sort} sortKey="last_login" className="py-2 pr-3 font-medium">{t('user_last_login')}</SortTh>
                 <th className="py-2 font-medium text-right">{t('actions')}</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => {
+              {sort.apply(users, { source: (user) => t(SOURCE_KEYS[user.auth_source as AuthSource] ?? 'auth_source_local') }).map((user) => {
                 const isSelf = user.id === currentUser?.id
                 const directory = user.auth_source !== 'local'
                 return (
@@ -429,7 +431,7 @@ function LdapCard() {
 
 // ── Entra ID ────────────────────────────────────────────────────────────────
 
-function pickEntra(response: EntraConfigResponse): EntraConfig {
+function pickEntra(response: EntraConfig): EntraConfig {
   const { enabled, tenant_id, client_id, redirect_uri, role_mappings, default_role } = response
   return { enabled, tenant_id, client_id, redirect_uri, role_mappings, default_role }
 }
@@ -439,11 +441,11 @@ function EntraCard() {
   const [loaded, setLoaded] = useState<EntraConfigResponse | null>(null)
   const [form, setForm] = useState<EntraConfig | null>(null)
   const [clientSecret, setClientSecret] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState<'test' | 'save' | 'discard' | null>(null)
 
   function apply(response: EntraConfigResponse) {
     setLoaded(response)
-    setForm(pickEntra(response))
+    setForm(pickEntra(response.draft ?? response))
     setClientSecret('')
   }
   useEffect(() => {
@@ -458,16 +460,47 @@ function EntraCard() {
   if (!form || !loaded) return <Card><div className="flex justify-center py-6"><Spinner /></div></Card>
 
   const set = <K extends keyof EntraConfig>(key: K, value: EntraConfig[K]) => setForm({ ...form, [key]: value })
-  const dirty = JSON.stringify(form) !== JSON.stringify(pickEntra(loaded)) || clientSecret !== ''
-  const testable = !dirty && loaded.client_secret_configured && !!loaded.tenant_id && !!loaded.client_id && !!loaded.redirect_uri
+  const draft = loaded.draft
+  const proposal = draft ?? loaded
+  // The backend binds test results to every field except the activation switch.
+  const baseline = pickEntra(proposal)
+  const dirty = clientSecret !== '' || JSON.stringify({ ...form, enabled: baseline.enabled }) !== JSON.stringify(baseline)
+  const ready = !!(form.tenant_id.trim() && form.client_id.trim() && form.redirect_uri.trim()
+    && (clientSecret || proposal.client_secret_configured)
+    && (form.default_role || form.role_mappings.length) && form.role_mappings.every(({ group }) => group.trim()))
+  const tested = !dirty && proposal.last_test.current && proposal.last_test.ok
+  const payload = { ...form, client_secret: clientSecret || undefined, draft_id: draft?.draft_id }
+
+  async function testSignIn() {
+    setBusy('test')
+    try {
+      let path = '/api/auth/entra/start?mode=test'
+      if (dirty || payload.draft_id || payload.enabled !== baseline.enabled) {
+        const { draft_id } = await authProvidersApi.stageEntraTest(payload)
+        path += `&draft_id=${encodeURIComponent(draft_id)}`
+      }
+      window.location.assign(withBasePath(path))
+    } catch (error) {
+      toast.error(apiErrorMessage(error, t('user_action_failed')))
+      setBusy(null)
+    }
+  }
 
   async function save() {
-    setSaving(true)
+    setBusy('save')
     try {
-      apply(await authProvidersApi.updateEntra({ ...form!, client_secret: clientSecret ? clientSecret : undefined }))
+      apply(await authProvidersApi.updateEntra(payload))
       toast.success(t('user_saved'))
     } catch (error) { toast.error(apiErrorMessage(error, t('user_action_failed'))) }
-    finally { setSaving(false) }
+    finally { setBusy(null) }
+  }
+
+  async function discard(draftId: string) {
+    setBusy('discard')
+    try {
+      apply(await authProvidersApi.discardEntraTest(draftId))
+    } catch (error) { toast.error(apiErrorMessage(error, t('user_action_failed'))) }
+    finally { setBusy(null) }
   }
 
   return (
@@ -477,7 +510,7 @@ function EntraCard() {
         <Input label={t('entra_tenant_id')} value={form.tenant_id} onChange={(e) => set('tenant_id', e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
         <Input label={t('entra_client_id')} value={form.client_id} onChange={(e) => set('client_id', e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
         <Input label={t('entra_client_secret')} type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)}
-          placeholder={loaded.client_secret_configured ? t('secret_configured_placeholder') : ''} autoComplete="new-password" />
+          placeholder={proposal.client_secret_configured ? t('secret_configured_placeholder') : ''} autoComplete="new-password" />
         <div className="flex flex-col gap-1">
           <Input label={t('entra_redirect_uri')} hint={t('entra_redirect_uri_hint', { path: loaded.callback_path })} value={form.redirect_uri}
             onChange={(e) => set('redirect_uri', e.target.value)} placeholder={suggestedRedirect} />
@@ -500,20 +533,32 @@ function EntraCard() {
 
       <div className="mt-4 rounded-lg border border-border p-3">
         <p className="mb-2 text-sm font-medium text-text-muted">{t('provider_test')}</p>
-        {testable ? (
-          <a className="inline-flex items-center rounded-lg border border-border px-3 py-1.5 text-sm text-text-base hover:border-primary/50"
-            href={withBasePath('/api/auth/entra/start?mode=test')}>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" loading={busy === 'test'} disabled={!ready || !!busy} onClick={testSignIn}>
             {t('entra_test_sign_in')}
-          </a>
-        ) : <p className="text-xs text-text-subtle">{t('entra_test_save_first')}</p>}
-        <div className="mt-2"><TestStatus state={loaded.last_test} /></div>
+          </Button>
+          {draft && (
+            <Button type="button" variant="ghost" loading={busy === 'discard'} disabled={!!busy}
+              onClick={() => discard(draft.draft_id)}>
+              {t('entra_discard_draft')}
+            </Button>
+          )}
+        </div>
+        <div className="mt-2 space-y-2" aria-live="polite">
+          {!ready ? <p className="text-xs text-text-muted">{t('entra_test_incomplete')}</p>
+            : dirty ? <p className="text-xs text-warning">{t('entra_test_changes')}</p>
+            : <TestStatus state={proposal.last_test} />}
+          {draft && <p className="text-xs text-text-muted">{t('entra_test_draft')}</p>}
+        </div>
       </div>
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="sm:max-w-md">
           <ToggleSwitch checked={form.enabled} label={t('provider_sign_in_enabled')} description={t('provider_test_required')} onChange={(value) => set('enabled', value)} />
         </div>
-        <Button loading={saving} onClick={save}>{t('save_changes')}</Button>
+        <Button loading={busy === 'save'} disabled={!!busy || (form.enabled && !tested)} onClick={save}>
+          {t('save_changes')}
+        </Button>
       </div>
     </Card>
   )
@@ -524,6 +569,7 @@ function EntraCard() {
 function AuditCard() {
   const { t } = useI18n()
   const [events, setEvents] = useState<AuthAuditEvent[] | null>(null)
+  const sort = useSort()
   const load = () => authProvidersApi.audit().then(setEvents).catch(() => setEvents([]))
   useEffect(() => { void load() }, [])
   return (
@@ -537,15 +583,15 @@ function AuditCard() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border text-left text-text-subtle">
-                <th className="py-2 pr-3 font-medium">{t('audit_time')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_actor')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_action')}</th>
-                <th className="py-2 pr-3 font-medium">{t('audit_target')}</th>
+                <SortTh sort={sort} sortKey="created_at" className="py-2 pr-3 font-medium">{t('audit_time')}</SortTh>
+                <SortTh sort={sort} sortKey="actor_username" className="py-2 pr-3 font-medium">{t('audit_actor')}</SortTh>
+                <SortTh sort={sort} sortKey="action" className="py-2 pr-3 font-medium">{t('audit_action')}</SortTh>
+                <SortTh sort={sort} sortKey="target" className="py-2 pr-3 font-medium">{t('audit_target')}</SortTh>
                 <th className="py-2 font-medium">{t('audit_details')}</th>
               </tr>
             </thead>
             <tbody>
-              {events.map((event) => (
+              {sort.apply(events).map((event) => (
                 <tr key={event.id} className="border-b border-border/60 align-top">
                   <td className="py-1.5 pr-3 whitespace-nowrap text-text-muted">{formatDateTime(event.created_at)}</td>
                   <td className="py-1.5 pr-3">{event.actor_username ?? '—'}</td>

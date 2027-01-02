@@ -58,6 +58,22 @@ test('patches show the state of the fleet, filters and both drilldowns', async (
   await expect.poll(() => requests.some(url => url.searchParams.get('selected_device_id') === '7')).toBe(true)
 })
 
+test('a click on a column header sorts all patches, not only the page shown', async ({ page }) => {
+  const requests = await setup(page, true)
+  await page.goto('/patches')
+  const header = page.getByTestId('patch-list').getByRole('columnheader', { name: 'Platform', exact: true })
+  const sent = () => { const { searchParams } = requests.at(-1)!; return [searchParams.get('sort'), searchParams.get('direction'), searchParams.get('offset')] }
+  await expect(header).toHaveAttribute('aria-sort', 'none')
+  await header.getByRole('button').click()
+  await expect(header).toHaveAttribute('aria-sort', 'ascending')
+  await expect.poll(sent).toEqual(['platform', 'asc', '0'])
+  await header.getByRole('button').click()
+  await expect.poll(sent).toEqual(['platform', 'desc', '0'])
+  await header.getByRole('button').click()
+  await expect(header).toHaveAttribute('aria-sort', 'none')
+  await expect.poll(sent).toEqual([null, null, '0'])
+})
+
 test('patches stay hidden until the advanced feature is enabled', async ({ page }) => {
   const requests = await setup(page, false)
   await page.goto('/patches')

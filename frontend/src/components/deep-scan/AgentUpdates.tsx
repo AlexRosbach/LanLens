@@ -6,6 +6,7 @@ import { useI18n, type TranslationKey } from '../../i18n'
 import { formatDayTime } from '../../utils/formatters'
 import Button from '../ui/Button'
 import { buttonLink, Cell, CheckField, deepScanLink, Heading, Icon, linkClass, Panel, Table, TextField, Two } from '../ui/kit'
+import { useSort } from '../ui/sorting'
 
 const HELP_SHOWN = 10
 const ERRORS = ['download_failed', 'verification_failed', 'install_failed', 'restart_failed', 'rollback_failed', 'interrupted', 'unsupported', 'configuration_failed']
@@ -19,6 +20,7 @@ export default function AgentUpdates({ overview, onChanged }: { overview: AgentO
   const [retryFailed, setRetryFailed] = useState(false)
   const [help, setHelp] = useState<{ items: AgentOverviewItem[]; total: number }>({ items: [], total: 0 })
   const [busy, setBusy] = useState(false)
+  const helpSort = useSort(), versionSort = useSort()
   const number = (value: number) => value.toLocaleString(lang)
 
   useEffect(() => {
@@ -105,8 +107,12 @@ export default function AgentUpdates({ overview, onChanged }: { overview: AgentO
       {help.items.length > 0 && (
         <section>
           <Heading title={t('ds_up_help')} hint={t('ds_up_help_hint')} />
-          <Table testId="agent-update-help" columns={[{ label: t('col_device') }, { label: t('ds_up_what') }, { label: t('ds_up_since') }, { label: t('ds_retry'), hidden: true }]}>
-            {help.items.map((item) => {
+          <Table sort={helpSort} testId="agent-update-help" columns={[{ sortKey: 'name', label: t('col_device') }, { sortKey: 'problem', label: t('ds_up_what') }, { sortKey: 'since', label: t('ds_up_since') }, { label: t('ds_retry'), hidden: true }]}>
+            {helpSort.apply(help.items, {
+              name: (item) => item.name ?? String(item.device_id),
+              problem: (item) => !item.update_capable ? t('ds_up_too_old') : t(item.update_status === 'rolled_back' ? 'ds_up_rolled_back' : 'ds_up_failed'),
+              since: (item) => item.update_capable ? item.update_updated_at : null,
+            }).map((item) => {
               const manual = !item.update_capable
               const error = item.update_error && ERRORS.includes(item.update_error) ? item.update_error : 'other'
               const system = item.platform === 'windows' ? 'Windows' : item.platform === 'linux' ? 'Linux' : null
@@ -130,8 +136,8 @@ export default function AgentUpdates({ overview, onChanged }: { overview: AgentO
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <section>
           <Heading title={t('ds_up_versions')} />
-          <Table minWidth={320} columns={[{ label: t('agent_col_version') }, { label: 'Windows', align: 'right' }, { label: 'Linux', align: 'right' }, { label: t('ds_up_total'), align: 'right' }]}>
-            {[...versions].map(([name, row]) => (
+          <Table sort={versionSort} minWidth={320} columns={[{ sortKey: 'name', label: t('agent_col_version') }, { sortKey: 'windows', label: 'Windows', align: 'right' }, { sortKey: 'linux', label: 'Linux', align: 'right' }, { sortKey: 'total', label: t('ds_up_total'), align: 'right' }]}>
+            {versionSort.apply([...versions].map(([name, row]) => ({ name, ...row }))).map(({ name, ...row }) => (
               <tr key={name}><Cell className="font-semibold">{name || t('ds_up_unknown')}</Cell><Cell align="right">{number(row.windows)}</Cell><Cell align="right">{number(row.linux)}</Cell><Cell align="right">{number(row.total)}</Cell></tr>
             ))}
           </Table>

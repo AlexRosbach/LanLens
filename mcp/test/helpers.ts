@@ -76,6 +76,14 @@ export async function startMockLanLens(): Promise<MockLanLens> {
       send(response, 200, [{id: 1, device_id: 1, event_type: 'device_updated', field: 'location'}]);
       return;
     }
+    if (path.startsWith('/api/certificates?')) {
+      send(response, 200, {total: 1, items: [{common_name: 'srv.example.test', status: 'expired', device_id: 1, unknown_field: 'hidden'}]});
+      return;
+    }
+    if (path.startsWith('/api/traffic/relations?')) {
+      send(response, 403, {detail: 'Traffic analysis is disabled'});
+      return;
+    }
     send(response, 404, {detail: 'Not found'});
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

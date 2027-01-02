@@ -37,8 +37,9 @@ test('lists the stable LanLens tools and resources', async () => {
   try {
     const tools = await client.listTools();
     assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
-      'get_device', 'get_health', 'get_topology', 'list_devices', 'list_network_changes',
-      'list_notifications', 'list_open_ports', 'list_segments', 'list_services',
+      'get_crypto_inventory', 'get_device', 'get_health', 'get_topology', 'list_certificates', 'list_device_type_estimates',
+      'list_devices', 'list_network_changes', 'list_notifications', 'list_open_ports', 'list_segments', 'list_services',
+      'list_traffic_relations',
     ]);
     const resources = await client.listResources();
     assert.equal(resources.resources.some((resource) => resource.uri === 'lanlens://health'), true);
@@ -61,6 +62,22 @@ test('returns sanitized device data and authenticates with the LanLens token', a
     assert.equal(output.hostname, 'server');
     assert.equal('password_location' in output, false);
     assert.equal(mock.requests[0]?.authorization, `Bearer ${apiToken}`);
+  } finally {
+    await client.close();
+    await server.close();
+    await mock.close();
+  }
+});
+
+test('reads optional modules with allow-listed fields and reports disabled ones', async () => {
+  const mock = await startMockLanLens();
+  const {client, server} = await connectedClient(mock);
+  try {
+    const result = await client.callTool({name: 'list_certificates', arguments: {status: 'expired', limit: 5}});
+    const output = (result.structuredContent as {result: {total: number; items: Record<string, unknown>[]}}).result;
+    assert.deepEqual(output, {total: 1, items: [{common_name: 'srv.example.test', status: 'expired', device_id: 1}]});
+    assert.equal(mock.requests[0]?.path, '/api/certificates?status=expired&offset=0&limit=5');
+    assert.equal((await client.callTool({name: 'list_traffic_relations', arguments: {}})).isError, true);
   } finally {
     await client.close();
     await server.close();

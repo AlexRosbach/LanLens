@@ -52,6 +52,8 @@ export interface AgentListQuery {
   offset: number
   /** Only agents enrolled with this installation token. */
   token_id?: number
+  sort?: string
+  direction?: 'asc' | 'desc'
 }
 
 export interface AgentSchedule {

@@ -35,6 +35,7 @@ from ..services import agent_queue
 from ..services.passive_discovery_scheduler import update_passive_discovery_schedule
 from ..services.device_retention import get_device_retention_settings
 from ..services.scheduler import update_interval, update_ping_monitor_schedule, update_port_scan_schedule, update_snmp_poll_schedule
+from ..services import flow_collector
 from ..services.scanner import _detect_host_network, _network_host_bounds
 from ..services.scan_targets import parse_additional_scan_targets
 from ..services.settings_helpers import get_scan_interval_minutes
@@ -46,6 +47,8 @@ from ..services.access_control import (
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 TOKEN_MASK = "••••••••"
+# Optional parts of the Advanced View that are off until someone turns them on.
+OPTIONAL_FEATURES = ("show_certificates_nav", "show_traffic_nav", "show_ai_analysis_nav", "show_device_type_estimates")
 
 NETWORK_CHANGE_TYPE_RULES = [
     ("notify_on_ip_address_change", "notify_ip_address_change"),
@@ -93,7 +96,7 @@ SETTING_KEYS = [
     "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from_email", "smtp_to_email", "smtp_enabled", "smtp_use_tls",
     "server_url",
     "cmdb_id_prefix", "cmdb_id_digits",
-    "advanced_view_enabled", "show_cmdb_integrations", "show_services_nav", "show_applications_nav", "show_patches_nav", "show_dhcp_monitor_nav", "show_network_topology_nav",
+    "advanced_view_enabled", "show_cmdb_integrations", "show_services_nav", "show_applications_nav", "show_patches_nav", *OPTIONAL_FEATURES, "show_dhcp_monitor_nav", "show_network_topology_nav",
     "show_plugin_api", "show_passive_discovery", "show_mdns_discovery", "show_ssdp_discovery",
     "show_tls_checks", "show_ping_history", "show_os_inference", "show_build_info", "show_debug_tools", "debug_log_level",
     "show_custom_dashboards", "rest_api_enabled",
@@ -289,6 +292,7 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
         show_services_nav=_get(db, "show_services_nav", "false") == "true",
         show_applications_nav=_get(db, "show_applications_nav", "false") == "true",
         show_patches_nav=_get(db, "show_patches_nav", "false") == "true",
+        **{name: _get(db, name, "false") == "true" for name in OPTIONAL_FEATURES},
         rest_api_enabled=rest_api_enabled(db),
         user_management_enabled=feature_enabled(db, FEATURE_USER_MANAGEMENT),
         ldap_enabled=feature_enabled(db, FEATURE_LDAP),
@@ -627,6 +631,9 @@ async def update_ui_settings(
         _set(db, "show_applications_nav", "true" if data.show_applications_nav else "false")
     if data.show_patches_nav is not None:
         _set(db, "show_patches_nav", "true" if data.show_patches_nav else "false")
+    for feature in OPTIONAL_FEATURES:
+        if getattr(data, feature) is not None:
+            _set(db, feature, "true" if getattr(data, feature) else "false")
     if data.rest_api_enabled is not None:
         _set(db, "rest_api_enabled", "true" if data.rest_api_enabled else "false")
     for feature in (FEATURE_USER_MANAGEMENT, FEATURE_LDAP, FEATURE_ENTRA):
@@ -652,6 +659,7 @@ async def update_ui_settings(
     update_ping_monitor_schedule()
     update_port_scan_schedule()
     update_snmp_poll_schedule()
+    flow_collector.service.restart()
     return MessageResponse(message="UI settings updated")
 
 

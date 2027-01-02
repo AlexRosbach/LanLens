@@ -105,6 +105,14 @@ class PatchRowsTests(unittest.TestCase):
         result = group_patches([observation(1, "big", raw)], now=NOW)
         self.assertEqual((result["patch_count"], result["omitted_packages"]), (100, 30))
 
+    def test_lists_are_sorted_before_they_are_paged(self):
+        everything = [row["name"] for row in self.list(sort="name")["patches"]]
+        self.assertEqual(everything, sorted(everything, key=str.casefold))
+        self.assertEqual([self.list(sort="name", direction="desc", limit=1, offset=index)["patches"][0]["name"]
+                          for index in range(len(everything))], everything[::-1])
+        counts = [row["patch_count"] for row in self.list(group_by="device", sort="patch_count", direction="desc")["devices"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+
 
 if __name__ == "__main__":
     unittest.main()

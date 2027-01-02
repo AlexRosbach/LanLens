@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Device } from '../../api/devices'
 import { dnsNamesApi, type DeviceDnsName } from '../../api/dnsNames'
+import { SortTh, useSort } from '../ui/sorting'
 import { useI18n } from '../../i18n'
 import { formatDateTime } from '../../utils/formatters'
 import Badge from '../ui/Badge'
@@ -19,6 +20,7 @@ export default function DeviceDnsNamesCard({ device, onChanged }: { device: Devi
   const [name, setName] = useState(device.preferred_name || '')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const sort = useSort()
   const sourceLabel = (source: string) => source === 'dns_axfr'
     ? 'AXFR'
     : source.split('_').map((part) => part.toUpperCase() === 'DNS' ? 'DNS' : part.charAt(0).toUpperCase() + part.slice(1)).join(' ')
@@ -97,15 +99,15 @@ export default function DeviceDnsNamesCard({ device, onChanged }: { device: Devi
           <table className="min-w-full text-sm">
             <thead className="bg-surface2 text-left text-xs uppercase tracking-wide text-text-subtle">
               <tr>
-                <th className="px-3 py-2">{t('name')}</th>
-                <th className="px-3 py-2">{t('dns_record_type')}</th>
-                <th className="px-3 py-2">{t('dns_source')}</th>
-                <th className="px-3 py-2">{t('col_status')}</th>
-                <th className="px-3 py-2">{t('last_seen')}</th>
+                <SortTh sort={sort} sortKey="name" className="px-3 py-2">{t('name')}</SortTh>
+                <SortTh sort={sort} sortKey="record_type" className="px-3 py-2">{t('dns_record_type')}</SortTh>
+                <SortTh sort={sort} sortKey="source" className="px-3 py-2">{t('dns_source')}</SortTh>
+                <SortTh sort={sort} sortKey="status" className="px-3 py-2">{t('col_status')}</SortTh>
+                <SortTh sort={sort} sortKey="last_seen" className="px-3 py-2">{t('last_seen')}</SortTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {names.map((row) => (
+              {sort.apply(names, { source: (row) => sourceLabel(row.source) }).map((row) => (
                 <tr key={row.id}>
                   <td className="px-3 py-2">
                     <p className="font-mono text-text-base">{row.name}</p>

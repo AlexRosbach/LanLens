@@ -1,5 +1,5 @@
+import json
 import socket
-import ssl
 from datetime import datetime, timezone
 from typing import List
 from urllib.parse import urlsplit
@@ -11,8 +11,10 @@ from ..auth.dependencies import get_current_user
 from ..database import get_db
 from ..models import Device, Service, ServiceGroup, User
 from ..schemas import MessageResponse, ServiceCreate, ServiceGroupCreate, ServiceGroupResponse, ServiceGroupUpdate, ServiceResponse, ServiceUpdate
+from ..services.certificates import parse_time
 from ..services.notification import _blocked_webhook_address
 from ..services.settings_helpers import is_advanced_feature_enabled
+from ..services.tls_probe import probe
 
 router = APIRouter(prefix="/api/devices/{device_id}/services", tags=["services"])
 global_router = APIRouter(prefix="/api/services", tags=["services"])
@@ -87,47 +89,24 @@ def _resolve_safe_tls_addresses(host: str, port: int) -> list[str]:
 
 def _inspect_tls_certificate(host: str, port: int, server_hostname: str) -> dict:
     addresses = _resolve_safe_tls_addresses(host, port)
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
     last_error = ""
-    try:
-        for address in addresses:
-            try:
-                with socket.create_connection((address, port), timeout=5) as sock:
-                    with context.wrap_socket(sock, server_hostname=server_hostname) as tls_sock:
-                        cert_der = tls_sock.getpeercert(binary_form=True)
-                        break
-            except Exception as exc:
-                last_error = str(exc)
-        else:
-            raise RuntimeError(last_error or "TLS target did not return a certificate")
-    except Exception as exc:
-        return {
-            "status": "unavailable",
-            "error": str(exc),
-            "checked_at": datetime.utcnow(),
-        }
-
-    try:
-        from cryptography import x509
-
-        cert = x509.load_der_x509_certificate(cert_der)
-        expires_at = _normalize_tls_expiry(cert.not_valid_after)
-        subject = cert.subject.rfc4514_string()
-        issuer = cert.issuer.rfc4514_string()
+    for address in addresses:
         try:
-            san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-            sans = ", ".join(san_ext.value.get_values_for_type(x509.DNSName))
-        except x509.ExtensionNotFound:
-            sans = ""
-    except Exception as exc:
+            result = probe(address, port, server_hostname)
+            break
+        except Exception as exc:
+            last_error = str(exc)
+    else:
         return {
             "status": "unavailable",
-            "error": f"Could not parse TLS certificate: {exc}",
+            "error": last_error or "TLS target did not return a certificate",
             "checked_at": datetime.utcnow(),
         }
 
+    certificate = result["certificate"]
+    expires_at = parse_time(certificate["not_after"])
+    subject, issuer = certificate["subject"], certificate["issuer"]
+    sans = ", ".join(certificate["sans"])
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if expires_at and expires_at < now:
         status = "expired"
@@ -145,6 +124,7 @@ def _inspect_tls_certificate(host: str, port: int, server_hostname: str) -> dict
         "self_signed": bool(subject and issuer and subject == issuer),
         "error": None,
         "checked_at": datetime.utcnow(),
+        "details": result,
     }
 
 
@@ -157,6 +137,7 @@ def _apply_tls_result(service: Service, result: dict) -> None:
     service.tls_sans = result.get("sans")
     service.tls_self_signed = result.get("self_signed")
     service.tls_error = result.get("error")
+    service.tls_details_json = json.dumps(result["details"]) if result.get("details") else None
 
 
 @router.get("", response_model=List[ServiceResponse])

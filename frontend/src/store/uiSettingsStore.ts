@@ -1,7 +1,16 @@
 import { create } from 'zustand'
 import { settingsApi } from '../api/settings'
 
+/** Optional pages and functions; all off until an administrator turns them on. */
+export const OPTIONAL_FEATURES = ['show_certificates_nav', 'show_traffic_nav', 'show_ai_analysis_nav', 'show_device_type_estimates'] as const
+export type OptionalFeature = typeof OPTIONAL_FEATURES[number]
+export type FeatureFlags = Record<OptionalFeature, boolean>
+export const featureFlags = (source?: Partial<FeatureFlags>, enabled = true) =>
+  Object.fromEntries(OPTIONAL_FEATURES.map((name) => [name, Boolean(enabled && source?.[name])])) as FeatureFlags
+
 interface UiSettingsState {
+  features: FeatureFlags
+  setFeatures: (features: FeatureFlags) => void
   advancedViewEnabled: boolean
   showCmdbIntegrations: boolean
   showServicesNav: boolean
@@ -64,6 +73,8 @@ function normalizeFeatureGates(input: {
 }
 
 export const useUiSettingsStore = create<UiSettingsState>((set) => ({
+  features: featureFlags(),
+  setFeatures: (features) => set({ features }),
   advancedViewEnabled: false,
   showCmdbIntegrations: false,
   showServicesNav: false,
@@ -91,6 +102,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
 
   setAdvancedViewEnabled: (advancedViewEnabled) => set((state) => ({
     advancedViewEnabled,
+    features: featureFlags(state.features, advancedViewEnabled),
     showCmdbIntegrations: advancedViewEnabled && state.showCmdbIntegrations,
     showServicesNav: advancedViewEnabled && state.showServicesNav,
     showApplicationsNav: advancedViewEnabled && state.showApplicationsNav,
@@ -164,6 +176,7 @@ export const useUiSettingsStore = create<UiSettingsState>((set) => ({
       })
       set({
         advancedViewEnabled: settings.advanced_view_enabled,
+        features: featureFlags(settings, settings.advanced_view_enabled),
         showCmdbIntegrations: settings.advanced_view_enabled && settings.show_cmdb_integrations,
         showServicesNav: settings.advanced_view_enabled && settings.show_services_nav,
         showApplicationsNav: settings.advanced_view_enabled && settings.show_applications_nav,

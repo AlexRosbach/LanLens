@@ -4,14 +4,18 @@ import * as z from 'zod/v4';
 import type { LanLensMcpConfig } from './config.js';
 import { LanLensApiError, LanLensClient } from './client.js';
 import {
+  sanitizeCertificates,
+  sanitizeCryptoInventory,
   sanitizeDevice,
   sanitizeDeviceList,
+  sanitizeDeviceTypes,
   sanitizeNetworkChange,
   sanitizeNotification,
   sanitizePortScan,
   sanitizeSegment,
   sanitizeService,
   sanitizeTopology,
+  sanitizeTraffic,
 } from './sanitize.js';
 
 const DEVICE_CLASSES = [
@@ -50,7 +54,7 @@ function array(value: unknown): unknown[] {
 
 export function createLanLensMcpServer(config: LanLensMcpConfig): McpServer {
   const client = new LanLensClient(config);
-  const server = new McpServer({name: 'lanlens', version: '1.8.0'});
+  const server = new McpServer({name: 'lanlens', version: '1.8.1'});
 
   server.registerResource(
     'lanlens-health',
@@ -187,6 +191,67 @@ export function createLanLensMcpServer(config: LanLensMcpConfig): McpServer {
       const changes = await client.networkChanges({deviceId: device_id, sinceHours: since_hours, search, limit});
       return jsonResult(array(changes).map(sanitizeNetworkChange));
     } catch (error) { return errorResult(error); }
+  });
+
+  server.registerTool('list_certificates', {
+    title: 'List certificates',
+    description: 'List public certificates found on devices and TLS ports, the next to expire first. Requires the Certificates feature.',
+    inputSchema: z.object({
+      status: z.enum(['attention', 'expired', 'critical', 'expiring', 'valid', 'not_yet_valid']).optional(),
+      device_id: z.number().int().positive().optional(),
+      search: z.string().trim().max(120).optional(),
+      offset: z.number().int().min(0).max(100_000).default(0),
+      limit: z.number().int().min(1).max(100).default(50),
+    }),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true},
+  }, async (parameters) => {
+    try { return jsonResult(sanitizeCertificates(await client.list('certificates', parameters))); } catch (error) { return errorResult(error); }
+  });
+
+  server.registerTool('get_crypto_inventory', {
+    title: 'Get cryptographic inventory',
+    description: 'List algorithms, protocols and crypto libraries in use with the devices using them. Requires the Certificates feature.',
+    inputSchema: z.object({
+      kind: z.enum(['key', 'signature', 'protocol', 'cipher', 'library']).optional(),
+      only_issues: z.boolean().optional(),
+      search: z.string().trim().max(120).optional(),
+      offset: z.number().int().min(0).max(100_000).default(0),
+      limit: z.number().int().min(1).max(100).default(50),
+    }),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true},
+  }, async (parameters) => {
+    try { return jsonResult(sanitizeCryptoInventory(await client.list('certificates/cbom', parameters))); } catch (error) { return errorResult(error); }
+  });
+
+  server.registerTool('list_device_type_estimates', {
+    title: 'List device type estimates',
+    description: 'List estimated device types with probability and reasons. An estimate is not the documented class. Requires the Device types feature.',
+    inputSchema: z.object({
+      status: z.enum(['pending', 'differs', 'unknown', 'documented', 'accepted', 'rejected', 'applied']).default('pending'),
+      search: z.string().trim().max(120).optional(),
+      offset: z.number().int().min(0).max(100_000).default(0),
+      limit: z.number().int().min(1).max(100).default(50),
+    }),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true},
+  }, async (parameters) => {
+    try { return jsonResult(sanitizeDeviceTypes(await client.list('device-types', parameters))); } catch (error) { return errorResult(error); }
+  });
+
+  server.registerTool('list_traffic_relations', {
+    title: 'List communication relations',
+    description: 'List who talks to whom, with service and traffic, from NetFlow, IPFIX or sFlow. Requires the Traffic feature.',
+    inputSchema: z.object({
+      hours: z.number().int().min(1).max(8760).default(24),
+      device_id: z.number().int().positive().optional(),
+      scope: z.enum(['internal', 'internet']).optional(),
+      only_new: z.boolean().optional(),
+      search: z.string().trim().max(120).optional(),
+      offset: z.number().int().min(0).max(100_000).default(0),
+      limit: z.number().int().min(1).max(100).default(50),
+    }),
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true},
+  }, async (parameters) => {
+    try { return jsonResult(sanitizeTraffic(await client.list('traffic/relations', parameters))); } catch (error) { return errorResult(error); }
   });
 
   if (config.enableWrites) {

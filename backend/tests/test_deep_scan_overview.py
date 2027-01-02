@@ -140,3 +140,8 @@ def test_vmware_filters_and_counters(api):
     assert names(match_status="ambiguous") == ["test-01", "web-01"]
     assert names(match_status="ambiguous", cluster_id="domain-c1") == ["web-01"]
     assert names(cluster_id="domain-c1", limit=1, offset=1) == ["web-01"]
+    assert names(sort="ips", direction="desc", limit=2) == ["test-01", "web-01"]
+    assert names(sort="match_status", direction="desc") == ["db-01", "test-01", "web-01"]
+    for column in ("host_id", "cluster_id", "equipment", "tags", "disks", "hardware", "attribute:12"):
+        assert sorted(names(sort=column)) == ["db-01", "test-01", "web-01"]
+    assert client.get("/api/vsphere/inventory", params={"sort": "metadata_json"}).status_code == 422

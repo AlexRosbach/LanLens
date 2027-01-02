@@ -1,0 +1,5831 @@
+{
+"description": "Synthetic examples: typical device profiles with randomly missing and misleading observations. They contain no real network. 'calibration' was used to choose the temperature, 'validation' only to measure.",
+"feature_version": 1,
+"examples": [
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Canon Inc.",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Brother Industries",
+"names": [
+"brn30055c1a"
+],
+"ports": [
+80,
+515,
+631,
+9100
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Brother Industries",
+"names": [
+"host-24"
+],
+"ports": [
+515,
+631
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Canon Inc.",
+"names": [
+"office-mfp2"
+],
+"ports": [
+53,
+80,
+443,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Brother Industries",
+"names": [],
+"ports": [
+515,
+3389,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Seiko Epson",
+"names": [],
+"ports": [
+80,
+515
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"office-mfp2"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Brother Industries",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Brother Industries",
+"names": [
+"brn30055c1a"
+],
+"ports": [
+80,
+515,
+631,
+9100
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Canon Inc.",
+"names": [
+"host-180"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Seiko Epson",
+"names": [],
+"ports": [
+515,
+631
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Hewlett Packard",
+"names": [],
+"ports": [
+515,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Hewlett Packard",
+"names": [
+"npi3fa2c1"
+],
+"ports": [
+80,
+443,
+515,
+631,
+9100
+],
+"discovery": [
+"_printer._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Hewlett Packard",
+"names": [],
+"ports": [
+515
+],
+"discovery": [],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+443,
+515,
+3389
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Brother Industries",
+"names": [
+"brn30055c1a"
+],
+"ports": [
+80,
+515,
+631,
+9100
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"npi3fa2c1"
+],
+"ports": [
+80,
+515
+],
+"discovery": [
+"_ipp._tcp"
+],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Hewlett Packard",
+"names": [
+"npi3fa2c1"
+],
+"ports": [
+80,
+443,
+515,
+631,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+443,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "Hewlett Packard",
+"names": [],
+"ports": [
+631,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Brother Industries",
+"names": [
+"brn30055c1a"
+],
+"ports": [
+80,
+515,
+631,
+9100
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+443,
+631,
+9100
+],
+"discovery": [
+"_ipp._tcp",
+"_printer._tcp"
+],
+"dhcp_vendor": "Hewlett-Packard JetDirect",
+"capabilities": []
+}
+},
+{
+"label": "Printer",
+"split": "calibration",
+"features": {
+"vendor": "Canon Inc.",
+"names": [
+"office-mfp2"
+],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [
+"srv-app01"
+],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [],
+"ports": [
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+135,
+445,
+3389
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Dell EMC",
+"names": [
+"sql02"
+],
+"ports": [
+135,
+445,
+1433,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [
+"sql02"
+],
+"ports": [
+53,
+135,
+445,
+1433,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [
+22,
+80,
+5432
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [],
+"ports": [
+135,
+445,
+1433
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"host-157"
+],
+"ports": [
+5432
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+135,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"backup"
+],
+"ports": [
+22,
+80,
+993
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [
+"sql02"
+],
+"ports": [
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+3128,
+8006
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"guests": 7
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"host-64"
+],
+"ports": [
+25,
+443,
+993,
+3306
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [],
+"ports": [
+135,
+445,
+1433,
+3389
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+22,
+25,
+443,
+3389
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [
+22,
+443,
+5432
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Hewlett Packard Enterprise",
+"names": [],
+"ports": [
+53,
+135,
+389
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Dell EMC",
+"names": [],
+"ports": [
+135,
+445,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "validation",
+"features": {
+"vendor": "Hewlett Packard Enterprise",
+"names": [],
+"ports": [
+53,
+80,
+88,
+135,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Server",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+22,
+25,
+80,
+443,
+993
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [
+"app07"
+],
+"ports": [
+135,
+445,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+22,
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "PCS Systemtechnik (VirtualBox)",
+"names": [
+"vm-test"
+],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "Xensource, Inc.",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"web-03"
+],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+445,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "Xensource, Inc.",
+"names": [
+"ci-runner"
+],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "PCS Systemtechnik (VirtualBox)",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+135,
+445,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "Xensource, Inc.",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+135,
+445,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"vm-test"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+135,
+445,
+3389,
+5985
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "PCS Systemtechnik (VirtualBox)",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "PCS Systemtechnik (VirtualBox)",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "Xensource, Inc.",
+"names": [
+"ci-runner"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "PCS Systemtechnik (VirtualBox)",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "validation",
+"features": {
+"vendor": "VMware, Inc.",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "VM",
+"split": "calibration",
+"features": {
+"vendor": "Xensource, Inc.",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"is_guest": true
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"desktop-k3j2"
+],
+"ports": [
+139,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+445
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "ASUSTek Computer",
+"names": [],
+"ports": [
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "ASUSTek Computer",
+"names": [
+"gamer"
+],
+"ports": [
+135,
+139,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"desktop-k3j2"
+],
+"ports": [
+135,
+139,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Dell Inc.",
+"names": [
+"laptop-anna"
+],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+135
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"laptop-anna"
+],
+"ports": [
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [
+"laptop-anna"
+],
+"ports": [
+135
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"desktop-k3j2"
+],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Lenovo",
+"names": [
+"pc-0231"
+],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [],
+"ports": [],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"laptop-anna"
+],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [],
+"ports": [
+445
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Lenovo",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "ASUSTek Computer",
+"names": [],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"laptop-anna"
+],
+"ports": [
+135
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"desktop-k3j2"
+],
+"ports": [
+135,
+139,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [
+"laptop-anna"
+],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+135,
+139,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "validation",
+"features": {
+"vendor": "Dell Inc.",
+"names": [],
+"ports": [
+135,
+445
+],
+"discovery": [],
+"dhcp_vendor": "MSFT 5.0",
+"capabilities": []
+}
+},
+{
+"label": "Workstation",
+"split": "calibration",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [
+"host-68"
+],
+"ports": [
+7000
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Western Digital",
+"names": [
+"mycloudex2"
+],
+"ports": [
+445,
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Synology Incorporated",
+"names": [
+"diskstation"
+],
+"ports": [
+22,
+80,
+139,
+443,
+445,
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "QNAP Systems",
+"names": [],
+"ports": [
+22,
+80,
+443,
+445,
+873,
+8080
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443,
+8080
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"truenas"
+],
+"ports": [
+22,
+80,
+111,
+445,
+2049,
+3260
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Synology Incorporated",
+"names": [
+"diskstation"
+],
+"ports": [
+22,
+139,
+443,
+445,
+548,
+5000,
+5001
+],
+"discovery": [
+"_afpovertcp._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"truenas"
+],
+"ports": [
+22,
+111,
+443,
+2049,
+3260
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+80,
+3260
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443,
+445,
+873,
+8080
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"nas02"
+],
+"ports": [
+80,
+873
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Western Digital",
+"names": [],
+"ports": [
+445
+],
+"discovery": [
+"_afpovertcp._tcp",
+"mediaserver"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "QNAP Systems",
+"names": [
+"nas02"
+],
+"ports": [
+80,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"truenas"
+],
+"ports": [
+22,
+80,
+445,
+3260
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"truenas"
+],
+"ports": [
+80,
+443,
+445,
+3260
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "QNAP Systems",
+"names": [],
+"ports": [
+443,
+873,
+8080
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+111,
+443,
+2049,
+3260
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Western Digital",
+"names": [
+"mycloudex2"
+],
+"ports": [
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"host-159"
+],
+"ports": [
+22,
+111,
+443,
+445,
+2049
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "Western Digital",
+"names": [
+"mycloudex2"
+],
+"ports": [
+80,
+445,
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+548
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80,
+139,
+445,
+548,
+5000,
+5001
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [
+"host-186"
+],
+"ports": [
+22,
+80,
+111,
+445,
+2049,
+3260
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "NAS",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+80,
+445,
+2049,
+3260
+],
+"discovery": [
+"_smb._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"fritz.box"
+],
+"ports": [
+53,
+80,
+443,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "MikroTik",
+"names": [],
+"ports": [
+22,
+80,
+8291
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 10
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"rt-core"
+],
+"ports": [
+22,
+23
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+]
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "TP-Link",
+"names": [],
+"ports": [
+53,
+1900
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+80,
+443
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+23,
+80,
+179
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 12
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [],
+"ports": [
+22,
+23,
+179
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 12
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+53,
+80,
+443,
+5060
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+80,
+443,
+5060
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "AVM GmbH",
+"names": [],
+"ports": [
+80,
+443,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+53,
+80,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "AVM GmbH",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "TP-Link",
+"names": [
+"archer"
+],
+"ports": [
+53,
+80,
+1900
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "TP-Link",
+"names": [
+"host-234"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"rt-core"
+],
+"ports": [
+22,
+179
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+]
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "TP-Link",
+"names": [],
+"ports": [
+53,
+80,
+1900
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "TP-Link",
+"names": [],
+"ports": [
+53,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "MikroTik",
+"names": [
+"gw-branch"
+],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 10
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+53,
+80,
+443,
+5060
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "AVM GmbH",
+"names": [
+"fritz.box"
+],
+"ports": [
+53,
+80,
+443
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "AVM GmbH",
+"names": [],
+"ports": [
+53,
+80,
+443
+],
+"discovery": [
+"internetgatewaydevice"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "TP-Link",
+"names": [],
+"ports": [
+80,
+1900
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Router",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [],
+"ports": [
+22,
+23,
+179
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+]
+}
+},
+{
+"label": "Router",
+"split": "calibration",
+"features": {
+"vendor": "TP-Link",
+"names": [],
+"ports": [
+53,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Netgear",
+"names": [
+"gs724"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 26,
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "HP ProCurve",
+"names": [
+"core"
+],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 52
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "HP ProCurve",
+"names": [],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 52,
+"learned_macs": 200
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"gs724"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 26
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Aruba, a Hewlett Packard Enterprise Company",
+"names": [
+"host-128"
+],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge",
+"router"
+],
+"snmp_interfaces": 48,
+"learned_macs": 44
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"sw-floor2"
+],
+"ports": [
+22,
+23,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 48,
+"learned_macs": 44
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "Netgear",
+"names": [
+"gs724"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 26,
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"host-240"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Netgear",
+"names": [
+"gs724"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 26,
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 26,
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Netgear",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 26,
+"learned_macs": 14
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"learned_macs": 44
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "HP ProCurve",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 52
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "Netgear",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Netgear",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 26
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "Aruba, a Hewlett Packard Enterprise Company",
+"names": [],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge",
+"router"
+],
+"snmp_interfaces": 48,
+"learned_macs": 44
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "HP ProCurve",
+"names": [
+"core"
+],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"learned_macs": 200
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+23,
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 28
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "Netgear",
+"names": [
+"gs724"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "Netgear",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Switch",
+"split": "validation",
+"features": {
+"vendor": "HP ProCurve",
+"names": [
+"core"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+],
+"snmp_interfaces": 52,
+"learned_macs": 200
+}
+},
+{
+"label": "Switch",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"core"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [
+"r550-east"
+],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan",
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [
+"host-185"
+],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [],
+"ports": [
+22,
+3389
+],
+"discovery": [],
+"dhcp_vendor": "ubnt",
+"capabilities": [
+"wlan",
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Aruba",
+"names": [],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "Aruba AP",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Aruba",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [
+"uap-lobby"
+],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan",
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "ubnt",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Aruba",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [
+"uap-lobby"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "ubnt",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [
+"uap-lobby"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [
+"r550-east"
+],
+"ports": [
+443,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"ap-12"
+],
+"ports": [
+22,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"uap-lobby"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "ubnt",
+"capabilities": [
+"wlan",
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ruckus Wireless",
+"names": [
+"r550-east"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"bridge"
+]
+}
+},
+{
+"label": "AP",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"ap-12"
+],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "AP",
+"split": "calibration",
+"features": {
+"vendor": "Ubiquiti Networks",
+"names": [],
+"ports": [
+22,
+445
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"wlan",
+"bridge"
+]
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+53
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"pfsense"
+],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [],
+"ports": [
+22,
+53,
+443,
+4444
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Netgate",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Fortinet, Inc.",
+"names": [],
+"ports": [
+22,
+443,
+500,
+10443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 10
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [
+"utm"
+],
+"ports": [
+53,
+443,
+4444
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+22,
+1194
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [
+"utm"
+],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443,
+4444
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Netgate",
+"names": [],
+"ports": [
+53,
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [],
+"ports": [
+4444
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [
+"utm"
+],
+"ports": [
+53,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Fortinet, Inc.",
+"names": [
+"fgt60f"
+],
+"ports": [
+22,
+500
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Fortinet, Inc.",
+"names": [],
+"ports": [
+22,
+500,
+10443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [],
+"snmp_interfaces": 10
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Intel Corporate",
+"names": [],
+"ports": [
+22,
+443,
+1194
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Fortinet, Inc.",
+"names": [],
+"ports": [
+22,
+443,
+500,
+10443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+]
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Netgate",
+"names": [],
+"ports": [
+53,
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Netgate",
+"names": [],
+"ports": [
+22,
+53,
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+443,
+500,
+3389,
+10443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"router"
+],
+"snmp_interfaces": 10
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "Sophos Ltd",
+"names": [
+"utm"
+],
+"ports": [
+22,
+53,
+443,
+4444
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "validation",
+"features": {
+"vendor": "Netgate",
+"names": [],
+"ports": [
+22,
+53,
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Firewall",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+22,
+53,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Zhejiang Dahua",
+"names": [
+"entrance"
+],
+"ports": [
+80,
+554,
+37777
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"cam-garden"
+],
+"ports": [
+80,
+443,
+8554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [],
+"ports": [
+554
+],
+"discovery": [
+"networkvideotransmitter"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Axis Communications",
+"names": [],
+"ports": [
+80,
+443,
+554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [],
+"ports": [
+80,
+554,
+8000
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Zhejiang Dahua",
+"names": [],
+"ports": [
+80,
+554,
+37777
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Reolink",
+"names": [
+"cam-garden"
+],
+"ports": [
+80,
+443,
+8554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [],
+"ports": [
+80,
+554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Zhejiang Dahua",
+"names": [],
+"ports": [
+554,
+37777
+],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Zhejiang Dahua",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [],
+"ports": [],
+"discovery": [
+"networkvideotransmitter"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Axis Communications",
+"names": [
+"host-53"
+],
+"ports": [
+80,
+443,
+554
+],
+"discovery": [
+"_axis-video._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Reolink",
+"names": [],
+"ports": [
+80,
+554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Reolink",
+"names": [
+"cam-garden"
+],
+"ports": [
+80,
+443,
+554,
+8554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "Axis Communications",
+"names": [
+"axis-00408c"
+],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [
+"host-104"
+],
+"ports": [
+554
+],
+"discovery": [
+"networkvideotransmitter"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"entrance"
+],
+"ports": [
+80,
+37777
+],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Hangzhou Hikvision",
+"names": [
+"ipcam3"
+],
+"ports": [
+554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"ipcam3"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"axis-00408c"
+],
+"ports": [
+443
+],
+"discovery": [
+"_axis-video._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Reolink",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"cam-garden"
+],
+"ports": [
+80,
+443,
+554,
+8554
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Camera",
+"split": "calibration",
+"features": {
+"vendor": "Axis Communications",
+"names": [
+"axis-00408c"
+],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Google, Inc.",
+"names": [],
+"ports": [
+8009
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "LG Electronics",
+"names": [
+"lgwebostv"
+],
+"ports": [
+3000,
+3001
+],
+"discovery": [
+"mediarenderer",
+"_airplay._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+3000,
+3001,
+7000
+],
+"discovery": [
+"_airplay._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Google, Inc.",
+"names": [
+"host-46"
+],
+"ports": [
+8008,
+8009
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-12",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Roku, Inc",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Roku, Inc",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Google, Inc.",
+"names": [
+"chromecast-tv"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+8008,
+8009
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"host-131"
+],
+"ports": [],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "LG Electronics",
+"names": [],
+"ports": [
+3000,
+7000
+],
+"discovery": [
+"_airplay._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Google, Inc.",
+"names": [],
+"ports": [
+8009
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Sony Corporation",
+"names": [
+"bravia-55"
+],
+"ports": [
+8008,
+8009
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Google, Inc.",
+"names": [
+"chromecast-tv"
+],
+"ports": [
+8009
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+3000
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Sony Corporation",
+"names": [],
+"ports": [
+8008,
+8009
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Google, Inc.",
+"names": [],
+"ports": [
+8008
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Sony Corporation",
+"names": [],
+"ports": [],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "android-dhcp-12",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Sony Corporation",
+"names": [],
+"ports": [
+8008,
+8009
+],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-12",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Sony Corporation",
+"names": [],
+"ports": [
+8008
+],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-12",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Google, Inc.",
+"names": [
+"chromecast-tv"
+],
+"ports": [
+8008
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Google, Inc.",
+"names": [],
+"ports": [],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "validation",
+"features": {
+"vendor": "Google, Inc.",
+"names": [],
+"ports": [
+8008
+],
+"discovery": [
+"_googlecast._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "TV",
+"split": "calibration",
+"features": {
+"vendor": "Roku, Inc",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Snom Technology",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "snom",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Polycom",
+"names": [
+"conference"
+],
+"ports": [
+22,
+5061
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Yealink",
+"names": [
+"phone-112"
+],
+"ports": [
+80,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"phone-112"
+],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "yealink",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Yealink",
+"names": [
+"phone-112"
+],
+"ports": [
+443,
+5060
+],
+"discovery": [
+"_sip._udp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Snom Technology",
+"names": [
+"snom-d735"
+],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Polycom",
+"names": [
+"conference"
+],
+"ports": [
+53,
+5061
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Snom Technology",
+"names": [],
+"ports": [
+80,
+443,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "snom",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Polycom",
+"names": [],
+"ports": [
+5061
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Yealink",
+"names": [
+"host-236"
+],
+"ports": [
+80,
+443,
+5060
+],
+"discovery": [
+"_sip._udp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Snom Technology",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Cisco Systems",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Yealink",
+"names": [
+"phone-112"
+],
+"ports": [
+443
+],
+"discovery": [
+"_sip._udp"
+],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"phone-112"
+],
+"ports": [
+80,
+443,
+5060
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"sep001122"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Polycom",
+"names": [
+"conference"
+],
+"ports": [
+443,
+5060,
+5061
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"sep001122"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "Cisco Systems, Inc. IP Phone CP-8841",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Snom Technology",
+"names": [
+"snom-d735"
+],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Polycom",
+"names": [],
+"ports": [
+443,
+5060,
+5061
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Snom Technology",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "Yealink",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "Cisco Systems",
+"names": [
+"sep001122"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"sep001122"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "Cisco Systems, Inc. IP Phone CP-8841",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "VoIP",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": [
+"telephone"
+]
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Shelly",
+"names": [
+"shellyplus1"
+],
+"ports": [
+80
+],
+"discovery": [
+"_shelly._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [
+"esp-7f3a21"
+],
+"ports": [
+80
+],
+"discovery": [
+"_esphomelib._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"hue-bridge"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [
+"esp-7f3a21"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Tuya Smart",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Tuya Smart",
+"names": [],
+"ports": [
+6668
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Tuya Smart",
+"names": [
+"host-78"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Raspberry Pi Trading",
+"names": [
+"host-159"
+],
+"ports": [
+22,
+53
+],
+"discovery": [],
+"dhcp_vendor": "dhcpcd-9",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [],
+"ports": [
+80
+],
+"discovery": [
+"_esphomelib._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Raspberry Pi Trading",
+"names": [],
+"ports": [
+22,
+53
+],
+"discovery": [],
+"dhcp_vendor": "dhcpcd-9",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Raspberry Pi Trading",
+"names": [],
+"ports": [
+53
+],
+"discovery": [],
+"dhcp_vendor": "dhcpcd-9",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Signify (Philips)",
+"names": [
+"hue-bridge"
+],
+"ports": [
+80
+],
+"discovery": [
+"_hap._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Shelly",
+"names": [
+"shellyplus1"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Shelly",
+"names": [
+"shellyplus1"
+],
+"ports": [],
+"discovery": [
+"_shelly._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Shelly",
+"names": [
+"shellyplus1"
+],
+"ports": [
+80
+],
+"discovery": [
+"_shelly._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Raspberry Pi Trading",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [
+"_esphomelib._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Raspberry Pi Trading",
+"names": [
+"pi-hole"
+],
+"ports": [
+22,
+80
+],
+"discovery": [],
+"dhcp_vendor": "dhcpcd-9",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "Tuya Smart",
+"names": [
+"plug"
+],
+"ports": [
+6668
+],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Signify (Philips)",
+"names": [],
+"ports": [
+80,
+443
+],
+"discovery": [
+"_hue._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+6668
+],
+"discovery": [],
+"dhcp_vendor": "udhcp 1.2",
+"capabilities": []
+}
+},
+{
+"label": "IoT",
+"split": "calibration",
+"features": {
+"vendor": "Espressif Inc.",
+"names": [],
+"ports": [
+80
+],
+"discovery": [
+"_esphomelib._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [
+"host-145"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"redmi-note"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-13",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-14",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [
+"redmi-note"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-13",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-14",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"galaxy-s24"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-14",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"ipad"
+],
+"ports": [
+62078
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [
+"galaxy-s24"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [],
+"ports": [
+22
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-14",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [
+"redmi-note"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-13",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+62078
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Samsung Electronics",
+"names": [
+"galaxy-s24"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-14",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"ipad"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [
+"redmi-note"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [],
+"ports": [
+62078
+],
+"discovery": [
+"_apple-mobdev2._tcp"
+],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "android-dhcp-13",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "Xiaomi Communications",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "validation",
+"features": {
+"vendor": "Apple, Inc.",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Mobile",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "Private",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"device"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "Texas Instruments",
+"names": [
+"host-17"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "Texas Instruments",
+"names": [
+"host-17"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "Private",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "Private",
+"names": [],
+"ports": [
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [
+"device"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"device"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "Texas Instruments",
+"names": [
+"host-17"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"device"
+],
+"ports": [
+80,
+443
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [
+3389
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "Texas Instruments",
+"names": [
+"host-17"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [
+"device"
+],
+"ports": [
+80
+],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "validation",
+"features": {
+"vendor": "",
+"names": [],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+},
+{
+"label": "Unknown",
+"split": "calibration",
+"features": {
+"vendor": "Texas Instruments",
+"names": [
+"host-17"
+],
+"ports": [],
+"discovery": [],
+"dhcp_vendor": "",
+"capabilities": []
+}
+}
+]
+}

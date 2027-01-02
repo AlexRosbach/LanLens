@@ -1,5 +1,31 @@
 # Category reconciliation and manual sync jobs
 
+## Select devices for bulk sync
+
+Under **Settings → Inventory tools → CMDB → i-doit → Device sync policy**, choose **Custom conditions**. For example, choose **All selected conditions (AND)**, check **Known i-doit SYSID** and **LanLens agent installed**, then save. **Sync all now** and the scheduler use the saved selection. **Any selected condition (OR)** includes devices that meet at least one of the checked conditions.
+
+Only registered devices qualify. A known SYSID is a nonblank SYSID saved in LanLens. An installed agent means an agent identity linked to this device that has not been revoked. It can be offline. **Sync enabled on the device** checks the individual opt-in. Scheduled runs always require that opt-in in addition to the selected policy. The **Sync now** button on a single device still allows an explicit manual sync.
+
+The original three policies keep their behavior. The equivalent custom selection for the example above is a partial update to `PUT /api/idoit/config`.
+
+```json
+{
+  "idoit_sync_scope": "custom",
+  "idoit_sync_match": "all",
+  "idoit_sync_conditions": ["known_sysid", "agent_installed"]
+}
+```
+
+Use `any` for OR and `manual` for the individual opt-in condition. An empty custom selection is rejected.
+
+## What appears in the logbook
+
+LanLens compares the linked object's title with the value from `cmdb.object.read` before sending `cmdb.object.update`. An explicit `C__CATG__GLOBAL.title` mapping takes precedence. Manual syncs and retries still compare categories, even when the local inventory looks unchanged. An unchanged comparison completes successfully with `upstream_write_performed: false`. LanLens keeps its own sync history for diagnostics.
+
+[i-doit records changes in its object logbook](https://kb.i-doit.com/de/grundlagen/logbuch.html). Leave logging enabled. If patch history is enabled, new patches and the initial bounded backfill still generate their own entries. A mapped field that changes every scan, such as a last-seen timestamp, also counts as a change.
+
+## Category comparison
+
 Each target category is read once per sync run; the in-memory snapshot is advanced after acknowledged writes. Missing, ambiguous or duplicate incoming identities are not written. Reads that fail prevent writes to that category. Only changed fields are sent for an existing entry. No deletion of foreign or stale inventory is performed; the only exceptions are the archiving of LanLens' own memory modules on virtual machines and the certificate cleanup an administrator starts, both described below. The category save response must supply an entry ID on create (see https://kb.i-doit.com/en/i-doit-add-ons/api/methods/v1/cmdb.category.html). No speculative retries after failed or uncertain saves.
 
 Applications use object ID plus assigned version; parallel installed versions remain distinct. Old versions are not automatically removed. OS uses object ID. Memory module identity is stored in the title using the slot or valid serial; legacy observations without identity are skipped. Linux total memory is a separate aggregate; individual Linux modules require working dmidecode and sufficient privileges. Disk identity uses serial and the existing locator matching logic. Certificates use serial or common name plus expiry, independent of the date notation i-doit returns (see below); connections use protocol and port range. Unknown categories require a title or a known singleton identity. Unresolved containers never produce raw application rows.
@@ -15,6 +41,12 @@ POST /api/idoit/devices/{id}/sync and POST /api/idoit/sync-all now return HTTP 2
 The device page shows translated status labels with a short explanation. Policy skips and missing object matches are neutral, preview-only states indicate that no write has taken place, and synchronization with notes is amber. Red is reserved for an actual synchronization or mapping failure. Technical diagnostics remain available in collapsed details instead of displaying every stored message as a red error block.
 
 No live i-doit data is included in the regression fixtures.
+
+### Guest operating system
+
+The CSV export, dry run and live sync use the latest usable OS from a successful WinRM, SSH or agent scan. If none is available, LanLens checks the documented device OS, then a [verified VMware guest name](vsphere-discovery.md#guest-operating-system). For example, `Debian GNU/Linux 12 (64-bit)` yields version `12`. The normal match-only or create-missing policy applies to the OS object.
+
+When LanLens creates a VMware fallback assignment, it records the target, entry ID and assigned values locally. A later guest scan can update that row in place if its contents still match. An existing match for the new OS takes precedence. LanLens never redirects an unrelated row or moves a license to another product. Manual edits, an installation date or a license protect the old assignment from redirection. In those cases the new OS can appear alongside the old one. Repeated comparisons of identical values skip the write.
 
 ### Windows operating-system editions
 

@@ -47,15 +47,17 @@ from ..services.mac_vendor import lookup_vendor, normalize_mac
 from ..services.port_scanner import normalize_port_spec, scan_ports_async, scan_single_port_async
 from ..services.scanner import _arp_scan, _get_hostname, _ping_host, add_network_change_notification, record_device_ip_history, record_ping_sample
 from ..services.settings_helpers import is_advanced_feature_enabled, is_advanced_view_enabled, is_os_inference_enabled
+from ..services.device_type_inference import device_estimate
 from ..services.os_inference import infer_os_family
 from ..services.passive_discovery import deduplicate_observations, linked_devices_for_observations, observation_to_response
 from ..services.plugin_registry import is_plugin_enabled
 from ..services.snmp import bulk_identities_for_devices, identity_for_device
 from ..services.dns_names import device_display_name
 from ..services.hostname_authority import apply_hostname
-from ..services.vsphere import device_vsphere_inventory, vmware_dashboard_inventory
+from ..services.vsphere import device_vsphere_inventory, vmware_dashboard_inventory, vmware_hardware_inventory, vmware_hardware_summaries
+from ..services.operating_system import effective_os, latest_guest_os_by_device
 from ..services.reachability import device_reachability_sources
-from ..services.hardware_inventory import hardware_summary, latest_hardware_by_device
+from ..services.hardware_inventory import latest_hardware_by_device
 from .services import _apply_tls_result, _inspect_tls_certificate
 
 logger = logging.getLogger(__name__)
@@ -317,6 +319,16 @@ def _count_new_devices(db: Session, current_user: User) -> int:
     )
 
 
+def _device_inventory(db, devices, advanced):
+    """Share one batch of VM observations across the hardware and OS fields."""
+    ids = [device.id for device in devices]
+    guest_hardware = latest_hardware_by_device(db, ids)
+    guest_os = latest_guest_os_by_device(db, ids)
+    source_ids, vmware = vmware_hardware_inventory(db, ids) if advanced else (set(), {})
+    os_by_device = {d.id: effective_os(d, guest_os.get(d.id), vmware.get(d.id, {})) for d in devices}
+    return source_ids, vmware_hardware_summaries(guest_hardware, vmware), os_by_device
+
+
 def _device_to_response(
     device: Device,
     dhcp_range=None,
@@ -331,6 +343,7 @@ def _device_to_response(
     snmp_identities: Optional[dict] = None,
     os_inference_enabled: Optional[bool] = None,
     discovery_sources: Optional[dict] = None,
+    os_by_device: Optional[dict] = None,
 ) -> DeviceResponse:
     from ..schemas import DeviceIpHistoryResponse, ServiceResponse
 
@@ -373,12 +386,9 @@ def _device_to_response(
     # Detail responses only; list responses leave this unset (null) instead of
     # pretending a device has no active source.
     reachability_sources = device_reachability_sources(db, device) if db is not None else None
-    if hardware_summaries is None and db is not None:
-        guests = latest_hardware_by_device(db, [device.id])
-        if is_advanced_view_enabled(db):
-            hardware_summaries = vmware_dashboard_inventory(db, [device.id], guests)[1]
-        else:
-            hardware_summaries = {device.id: hardware_summary(guests.get(device.id))}
+    if os_by_device is None and db is not None:
+        _, hardware_summaries, os_by_device = _device_inventory(db, [device], is_advanced_view_enabled(db))
+    os_name, os_source = os_by_device[device.id] if os_by_device is not None else effective_os(device, None, {})
     return DeviceResponse(
         id=device.id,
         vsphere_inventory=vmware,
@@ -391,6 +401,7 @@ def _device_to_response(
         display_name=device_display_name(device),
         label=device.label,
         device_class=device.device_class,
+        device_type_estimate=device_estimate(db, device.id) if db is not None else None,
         vendor=device.effective_vendor,
         vendor_detected=device.vendor,
         vendor_override=device.vendor_override,
@@ -404,6 +415,8 @@ def _device_to_response(
         responsible=device.responsible,
         password_location=device.password_location,
         os_info=device.os_info,
+        effective_os_info=os_name,
+        os_info_source=os_source,
         kernel_version=device.kernel_version,
         inferred_os_family=os_inference.family if os_inference else None,
         os_inference_confidence=os_inference.confidence if os_inference else None,
@@ -562,12 +575,7 @@ def list_devices(
     # Source observations stay intact. VMware wins for each available hardware
     # field, while guest scans fill the remaining fields.
     device_ids = [d.id for d in all_devices]
-    guest_hardware = latest_hardware_by_device(db, device_ids)
-    if advanced_view_enabled:
-        vmware_source_ids, hardware_summaries = vmware_dashboard_inventory(db, device_ids, guest_hardware)
-    else:
-        vmware_source_ids = set()
-        hardware_summaries = {device_id: hardware_summary(hw) for device_id, hw in guest_hardware.items()}
+    vmware_source_ids, hardware_summaries, os_by_device = _device_inventory(db, all_devices, advanced_view_enabled)
 
     # Batch-fetch host relationships for VM-class devices
     from ..models import DeviceHostRelationship
@@ -605,6 +613,7 @@ def list_devices(
                 snmp_identities=snmp_identities,
                 os_inference_enabled=os_inference_enabled,
                 discovery_sources=discovery_sources,
+                os_by_device=os_by_device,
             )
             for d in all_devices
         ],
@@ -646,7 +655,9 @@ def get_new_devices(
     viewed_device_ids = _get_viewed_device_ids(db, current_user)
     segment_ranges = _prepare_segment_ranges(db.query(Segment).all())
     idoit_config = get_idoit_config(db)
-    snmp_identities = bulk_identities_for_devices(db, devices) if is_advanced_view_enabled(db) else {}
+    advanced = is_advanced_view_enabled(db)
+    snmp_identities = bulk_identities_for_devices(db, devices) if advanced else {}
+    _, hardware_summaries, os_by_device = _device_inventory(db, devices, advanced)
     os_inference_enabled = is_os_inference_enabled(db)
     return DeviceListResponse(
         items=[
@@ -659,6 +670,8 @@ def get_new_devices(
                 idoit_enabled=idoit_config.enabled,
                 snmp_identities=snmp_identities,
                 os_inference_enabled=os_inference_enabled,
+                hardware_summaries=hardware_summaries,
+                os_by_device=os_by_device,
             )
             for d in devices
         ],
@@ -1275,11 +1288,6 @@ def get_device(
         raise HTTPException(status_code=404, detail="Device not found")
     dhcp_range = _get_dhcp_ranges(db)
     viewed_device_ids = _get_viewed_device_ids(db, current_user)
-    guest_hardware = latest_hardware_by_device(db, [device_id])
-    if is_advanced_view_enabled(db):
-        hw_summary = vmware_dashboard_inventory(db, [device_id], guest_hardware)[1]
-    else:
-        hw_summary = {device_id: hardware_summary(guest_hardware.get(device_id))}
     # Fetch host label for VM-class devices
     from ..models import DeviceHostRelationship
     host_labels: dict = {}
@@ -1297,7 +1305,8 @@ def get_device(
                 host_labels[device_id] = f"Host #{host_rel.host_device_id}"
     segment_ranges = _prepare_segment_ranges(db.query(Segment).all())
     idoit_config = get_idoit_config(db)
-    return _device_to_response(device, dhcp_range, viewed_device_ids, hw_summary, host_labels, segment_ranges, include_ip_history=True, db=db, idoit_portal_url=idoit_config.portal_url, idoit_enabled=idoit_config.enabled)
+    return _device_to_response(device, dhcp_range, viewed_device_ids, host_labels=host_labels, segment_ranges=segment_ranges,
+                               include_ip_history=True, db=db, idoit_portal_url=idoit_config.portal_url, idoit_enabled=idoit_config.enabled)
 
 
 @router.put("/{device_id}", response_model=DeviceResponse)

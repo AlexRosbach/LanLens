@@ -404,7 +404,7 @@ function Register-LanLensUninstaller {
       $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       $properties = @{
         DisplayName = 'LanLens Inventory Agent'
-        DisplayVersion = '1.8.0'
+        DisplayVersion = '1.8.1'
         Publisher = 'LanLens'
         InstallLocation = $installDir
         DisplayIcon = ('"{0}"' -f $iconFile)
