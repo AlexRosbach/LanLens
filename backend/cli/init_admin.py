@@ -10,7 +10,7 @@ os.environ.setdefault("SECRET_KEY", "init-placeholder-32chars-do-not-use")
 
 from backend.database import SessionLocal
 from backend.models import User
-from backend.auth.password import hash_password
+from backend.auth.password import PasswordTooLongError, hash_password
 
 
 def init_admin():
@@ -19,9 +19,13 @@ def init_admin():
         count = db.query(User).count()
         if count == 0:
             default_password = os.environ.get("DEFAULT_ADMIN_PASSWORD", "admin")
+            try:
+                password_hash = hash_password(default_password)
+            except PasswordTooLongError as exc:
+                raise SystemExit(f"DEFAULT_ADMIN_PASSWORD: {exc}") from exc
             admin = User(
                 username="admin",
-                password_hash=hash_password(default_password),
+                password_hash=password_hash,
                 force_password_change=True,
             )
             db.add(admin)

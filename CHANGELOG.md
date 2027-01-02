@@ -79,6 +79,16 @@ The new pages are off by default. Turn them on under **Settings → Features**.
 - The MCP companion can read certificates, the cryptographic inventory, device
   type estimates and communication relations.
 
+### Maintenance: Dependencies
+
+- Integrated the January dependency updates for the backend, frontend and MCP
+  companion, including Node 26 for the Docker builds (#215–#219).
+- Python 3.14 and newer use python-nmap 0.8.3 or later; older Python versions
+  retain the compatible 0.7 series.
+- With bcrypt 5, existing local passwords continue to work. Newly created or
+  changed local passwords must fit within 72 UTF-8 bytes; longer passwords
+  return a validation error instead of being silently truncated.
+
 ## 1.8.0 — 2026-12-18
 
 ### New: User management, LDAP and Microsoft Entra ID

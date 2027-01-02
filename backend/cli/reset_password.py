@@ -18,7 +18,7 @@ os.environ.setdefault("SECRET_KEY", "init-placeholder-32chars-do-not-use")
 from sqlalchemy import MetaData, Table, select, update
 from sqlalchemy.exc import DBAPIError, NoSuchTableError
 
-from backend.auth.password import hash_password
+from backend.auth.password import PasswordTooLongError, hash_password, validate_password_length
 from backend.database import DB_PATH, IS_SQLITE, engine
 
 
@@ -30,6 +30,10 @@ def fail(message: str) -> None:
 def reset_password(new_password: str, bind=None):
     if len(new_password) < 8:
         fail("Password must be at least 8 characters.")
+    try:
+        validate_password_length(new_password)
+    except PasswordTooLongError as exc:
+        fail(str(exc))
     if bind is None:
         bind = engine
         if IS_SQLITE and not os.path.exists(DB_PATH):

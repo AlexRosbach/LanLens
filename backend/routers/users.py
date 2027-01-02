@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from ..auth.dependencies import get_session_user
-from ..auth.password import hash_password
+from ..auth.password import PasswordTooLongError, hash_password, validate_password_length
 from ..database import get_db
 from ..models import User
 from ..schemas import (
@@ -57,6 +57,10 @@ def _keeps_local_admin(db: Session, user: User) -> None:
 def _validate_password(password: str) -> None:
     if len(password or "") < MIN_PASSWORD_LENGTH:
         raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    try:
+        validate_password_length(password)
+    except PasswordTooLongError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("", response_model=list[ManagedUserResponse])

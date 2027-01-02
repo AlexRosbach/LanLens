@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..auth.dependencies import SESSION_COOKIE_NAME, get_current_user, optional_session_user
 from ..auth.jwt_handler import decode_token
-from ..auth.password import hash_password, verify_password
+from ..auth.password import PasswordTooLongError, hash_password, verify_password
 from ..auth.session import issue_session, should_use_secure_cookie
 from ..database import get_db
 from ..models import TokenBlacklist, User
@@ -197,7 +197,10 @@ def change_password(
             detail="New password must be at least 8 characters",
         )
 
-    current_user.password_hash = hash_password(request.new_password)
+    try:
+        current_user.password_hash = hash_password(request.new_password)
+    except PasswordTooLongError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     current_user.force_password_change = False
     current_user.updated_at = datetime.utcnow()
     audit(db, "user.password_changed", actor=current_user, target_type="user",

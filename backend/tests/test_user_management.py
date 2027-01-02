@@ -118,6 +118,27 @@ def test_user_management_is_hidden_until_enabled(env):
     assert client.get("/api/users", headers=as_user("admin")).status_code == 200
 
 
+def test_password_update_endpoints_reject_overlong_utf8_passwords(env):
+    client, sessions = env
+    enable(sessions, "user_management_enabled")
+    admin = as_user("admin")
+    password = "ä" * 37
+    assert client.post("/api/users", headers=admin, json={
+        "username": "toolong", "password": password, "role": "viewer",
+    }).status_code == 400
+    assert client.post("/api/auth/change-password", headers=admin, json={
+        "current_password": "admin-password", "new_password": password,
+    }).status_code == 400
+    with sessions() as db:
+        admin_id = db.query(User).filter_by(username="admin").one().id
+    assert client.post(f"/api/users/{admin_id}/reset-password", headers=admin, json={
+        "new_password": password,
+    }).status_code == 400
+    assert client.post("/api/auth/login", json={
+        "username": "admin", "password": "admin-password",
+    }).status_code == 200
+
+
 def test_admin_manages_users_and_roles_are_enforced(env):
     client, sessions = env
     enable(sessions, "user_management_enabled")
